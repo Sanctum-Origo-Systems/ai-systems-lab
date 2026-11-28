@@ -47,6 +47,63 @@ def test_publish_bind_check_rejects_wildcard_publish():
     assert module.check_config(config, "deploy/compose/app.yaml")
 
 
+def _labelled_port_config(port: dict) -> dict:
+    return {
+        "services": {
+            "api": {
+                "labels": {"lab.publish": "loopback"},
+                "ports": [{"target": 8000, "published": "8000", **port}],
+            }
+        }
+    }
+
+
+@pytest.mark.parametrize(
+    "port",
+    [
+        {"host_ip": "192.168.1.10"},
+        {"host_ip": "10.0.0.5"},
+        {"host_ip": "fe80::1"},
+        {"host_ip": "0:0:0:0:0:0:0:0"},
+        {"host_ip": "::ffff:0.0.0.0"},
+        {"host_ip": ""},
+        {},
+        {"host_ip": "0.0.0.0"},
+        {"host_ip": "::"},
+        {"host_ip": "not-an-ip"},
+    ],
+    ids=lambda port: repr(port.get("host_ip", "<missing>")),
+)
+def test_publish_bind_check_rejects_non_loopback_host_ip(port):
+    violations = _load_publish_binds().check_config(
+        _labelled_port_config(port), "deploy/compose/app.yaml"
+    )
+    assert len(violations) == 1
+    assert "host_ip" in violations[0]
+
+
+@pytest.mark.parametrize("host_ip", ["127.0.0.1", "127.0.0.2", "::1"])
+def test_publish_bind_check_allows_loopback_host_ip(host_ip):
+    config = _labelled_port_config({"host_ip": host_ip})
+    assert _load_publish_binds().check_config(config, "deploy/compose/app.yaml") == []
+
+
+@pytest.mark.parametrize(
+    "service",
+    [
+        {"network_mode": "host"},
+        {"network_mode": "host", "labels": {"lab.publish": "loopback"}},
+    ],
+    ids=["no-ports", "labelled"],
+)
+def test_publish_bind_check_rejects_host_networking(service):
+    violations = _load_publish_binds().check_config(
+        {"services": {"example": service}}, "deploy/compose/app.yaml"
+    )
+    assert len(violations) == 1
+    assert "network_mode host" in violations[0]
+
+
 @pytest.mark.parametrize("config", [{}, {"services": None}, {"services": {}}])
 def test_publish_bind_check_reports_zero_services(config):
     violations = _load_publish_binds().check_config(config, "deploy/compose/app.yaml")
