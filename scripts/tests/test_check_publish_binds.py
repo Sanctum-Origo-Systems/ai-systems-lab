@@ -117,7 +117,7 @@ def test_main_reports_violation_and_returns_one(tmp_path, monkeypatch, capsys):
     ((cmd, kwargs),) = calls
     assert cmd[:5] == ["docker", "compose", "--env-file", ".env.example", "-f"]
     assert cmd[5] == "deploy/compose/app.yaml"
-    assert cmd[6:] == ["config", "--format", "json"]
+    assert cmd[6:] == ["--profile", "*", "config", "--format", "json"]
     assert kwargs["check"] is True
 
 
