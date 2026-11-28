@@ -6,7 +6,8 @@ services:
   test-postgres:
     image: pgvector/pgvector:0.8.7-pg17@sha256:b513c48566e4777cd3370451400000c78eda6a08131d68f4c31d4a76f27bd8fd
     environment:
-      POSTGRES_PASSWORD: example-test-only
+      # Default keeps `make test-deps` working with no .env. pg_url must use the same default.
+      POSTGRES_PASSWORD: ${TEST_POSTGRES_PASSWORD:-example-test-only}
     tmpfs:
       - /var/lib/postgresql/data
     ports: ["127.0.0.1:55432:5432"]

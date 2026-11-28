@@ -6,6 +6,7 @@ publish-bind check itself, goes missing.
 """
 
 import importlib.util
+import re
 import subprocess
 import tomllib
 from pathlib import Path
@@ -86,3 +87,74 @@ def test_publish_bind_main_checks_services_under_a_profile(tmp_path, monkeypatch
 
     assert module.main([]) == 1
     assert "service 'web' port 8080:80 binds host_ip 0.0.0.0" in capsys.readouterr().err
+
+
+COMPOSE_DIR = REPO_ROOT / "deploy" / "compose"
+SECRET_KEY_WORDS = ("PASSWORD", "SECRET", "KEY")
+VARIABLE_REFERENCE = re.compile(r"\$\{[^}]+\}")
+
+
+def _environment_entries(text: str) -> list[tuple[str, str]]:
+    """Return (key, value) pairs from every `environment:` block in raw compose YAML.
+
+    Handles both the map form (`KEY: value`) and the list form (`- KEY=value`).
+    """
+    entries = []
+    block_indent = None
+    for line in text.splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        indent = len(line) - len(line.lstrip())
+        if block_indent is not None and indent <= block_indent:
+            block_indent = None
+        if block_indent is None:
+            if stripped == "environment:":
+                block_indent = indent
+            continue
+        if stripped.startswith("- "):
+            key, _, value = stripped[2:].partition("=")
+        else:
+            key, _, value = stripped.partition(":")
+        entries.append((key.strip().strip("'\""), value.strip().strip("'\"")))
+    return entries
+
+
+def _literal_secrets(text: str) -> list[str]:
+    return [
+        f"{key}={value}"
+        for key, value in _environment_entries(text)
+        if any(word in key.upper() for word in SECRET_KEY_WORDS)
+        and not VARIABLE_REFERENCE.fullmatch(value)
+    ]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "services:\n  db:\n    environment:\n      POSTGRES_PASSWORD: example-test-only\n",
+        "services:\n  db:\n    environment:\n      - API_KEY=example\n",
+        'services:\n  db:\n    environment:\n      "APP_SECRET": "x-${SUFFIX}"\n',
+    ],
+)
+def test_literal_secret_scan_flags_literal_values(text):
+    assert _literal_secrets(text)
+
+
+def test_literal_secret_scan_accepts_variable_references():
+    text = (
+        "services:\n  db:\n    environment:\n"
+        "      POSTGRES_PASSWORD: ${TEST_POSTGRES_PASSWORD:-example-test-only}\n"
+        "      - API_KEY=${API_KEY:?set in .env}\n"
+        "      LOG_LEVEL: debug\n"
+        "    labels:\n      SECRET_LABEL: not-an-env-var\n"
+    )
+    assert _literal_secrets(text) == []
+
+
+def test_compose_secrets_come_from_variables():
+    files = sorted(p for p in COMPOSE_DIR.rglob("*") if p.suffix in (".yaml", ".yml"))
+    texts = {p.relative_to(REPO_ROOT): p.read_text() for p in files}
+    assert any(_environment_entries(t) for t in texts.values()), "scan found no environment keys"
+    violations = {str(path): found for path, t in texts.items() if (found := _literal_secrets(t))}
+    assert violations == {}
