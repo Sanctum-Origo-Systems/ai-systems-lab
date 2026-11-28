@@ -152,7 +152,7 @@ def recipes_by_target() -> dict[str, list[str]]:
     for line in MAKEFILE.read_text().splitlines():
         if line.startswith("\t") and current:
             recipes[current].append(line)
-        elif m := re.match(r"^([a-z][a-z-]*):", line):
+        elif m := re.match(r"^([a-z][a-z0-9-]*):", line):
             current = m.group(1)
             recipes[current] = []
         elif line and not line.startswith("#"):
