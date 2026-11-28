@@ -2,7 +2,9 @@
 
 Published ports must bind 127.0.0.1, and only services labelled
 `lab.publish: "loopback"` may publish at all, so datastores publish nothing by default.
-The check reads the normalized JSON from `docker compose config`.
+The check reads the normalized JSON from `docker compose config` with every profile
+active, because Compose leaves out services whose profile is inactive. A file that yields
+no services is a violation, so the check never passes on nothing.
 """
 
 import json
@@ -24,9 +26,12 @@ def _describe_port(port: dict) -> str:
 
 
 def check_config(config: dict, source: str) -> list[str]:
-    """Return one violation message per port that is not a labelled loopback publish."""
+    """Return one violation message per broken publish rule, or one if there are no services."""
+    services = config.get("services") or {}
+    if not services:
+        return [f"{source}: no services found, so nothing was checked"]
     violations: list[str] = []
-    for name, service in (config.get("services") or {}).items():
+    for name, service in services.items():
         ports = service.get("ports") or []
         labels = service.get("labels") or {}
         labelled = labels.get(PUBLISH_LABEL) == PUBLISH_LABEL_VALUE
@@ -69,6 +74,8 @@ def main(argv: list[str] | None = None) -> int:
                 ".env.example",
                 "-f",
                 source,
+                "--profile",
+                "*",
                 "config",
                 "--format",
                 "json",
