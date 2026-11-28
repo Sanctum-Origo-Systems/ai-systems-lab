@@ -1,0 +1,53 @@
+# Throwaway VersityGW for `make test-s3-live`. Same image and hardening as `objectstore` in
+# base.yaml (a test keeps them equal), plus a loopback publish. `down -v` deletes the data.
+name: ai-systems-lab-test-s3
+
+services:
+  objectstore-init:
+    image: versity/versitygw:v1.11.0@sha256:8319a530d08d537426e2f855bae5280709795dc73a3f0c347973ef915d6343c5
+    entrypoint: ["chown", "65532:65532", "/data"]
+    network_mode: none
+    read_only: true
+    cap_drop: [ALL]
+    cap_add: [CHOWN]
+    security_opt: ["no-new-privileges:true"]
+    volumes:
+      - s3data:/data
+    cpus: 0.5
+    mem_limit: 64m
+
+  objectstore:
+    image: versity/versitygw:v1.11.0@sha256:8319a530d08d537426e2f855bae5280709795dc73a3f0c347973ef915d6343c5
+    depends_on:
+      objectstore-init:
+        condition: service_completed_successfully
+    user: "65532:65532"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      ROOT_ACCESS_KEY: ${TEST_S3_ACCESS_KEY:-example-test-only}
+      ROOT_SECRET_KEY: ${TEST_S3_SECRET_KEY:-example-test-only}
+      VGW_BACKEND: posix
+      VGW_BACKEND_ARG: /data
+      VGW_PORT: ":7070"
+      # Without this the admin API shares the S3 port. Loopback inside the container
+      # keeps it off the network.
+      VGW_ADMIN_PORT: "127.0.0.1:7071"
+      VGW_HEALTH: /health
+      VGW_QUIET: "true"
+    volumes:
+      - s3data:/data
+    ports: ["127.0.0.1:57070:7070"]
+    labels:
+      lab.publish: "loopback"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:7070/health"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    cpus: 2
+    mem_limit: 512m
+
+volumes:
+  s3data:

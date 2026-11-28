@@ -16,6 +16,7 @@ TARGETS = [
     "clean",
     "test-deps",
     "test-deps-down",
+    "test-s3-live",
     "bench",
     "push",
     "tf-plan",
@@ -132,6 +133,16 @@ def test_test_deps(repo: Path):
     assert "docker compose -f deploy/compose/test.yaml up -d --wait" in up
     down = make(repo, "-n", "test-deps-down").stdout
     assert "docker compose -f deploy/compose/test.yaml down" in down
+
+
+def test_s3_live_starts_runs_and_always_tears_down(repo: Path):
+    out = make(repo, "-n", "test-s3-live").stdout
+    up = out.index("docker compose -f deploy/compose/test-s3.yaml up -d --wait")
+    run = out.index("pytest lib/live/tests")
+    down = out.index("docker compose -f deploy/compose/test-s3.yaml down -v")
+    assert up < run < down
+    assert "S3_ENDPOINT=http://127.0.0.1:57070" in out
+    assert out.rstrip().endswith("exit $status")
 
 
 @pytest.mark.parametrize("target", ["bench", "push", "tf-plan", "tf-apply", "tf-destroy"])
