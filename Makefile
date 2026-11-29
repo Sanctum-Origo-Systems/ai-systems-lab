@@ -12,8 +12,9 @@ OBS ?=
 
 STUB_MSG := not yet: arrives with workstream 01 / 00 Task 11
 TEST_COMPOSE := docker compose -f deploy/compose/test.yaml
+TEST_S3_COMPOSE := docker compose -f deploy/compose/test-s3.yaml
 
-.PHONY: help verify up down clean test-deps test-deps-down bench push tf-plan tf-apply tf-destroy
+.PHONY: help verify up down clean test-deps test-deps-down test-s3-live bench push tf-plan tf-apply tf-destroy
 
 # Compose files for WS: 00 is the shared base (plus obs with OBS=1); any other
 # workstream uses its own <WS>-<name>/compose.yaml.
@@ -45,7 +46,7 @@ check_tf = $(if $(WS),,$(error WS is required, e.g. make tf-plan WS=base))$(if $
 check_tfplan = $(if $(wildcard $(TF_DIR)/tfplan),,$(error no saved plan $(TF_DIR)/tfplan: run make tf-plan WS=$(WS) first))
 
 help: ## List targets
-	@grep -E '^[a-z][a-z-]*:.*## ' $(firstword $(MAKEFILE_LIST)) \
+	@grep -E '^[a-z][a-z0-9-]*:.*## ' $(firstword $(MAKEFILE_LIST)) \
 	  | awk -F':.*## ' '{ printf "  %-15s %s\n", $$1, $$2 }'
 
 verify: ## Run the lint, format and test gate
@@ -68,6 +69,14 @@ test-deps: ## Start the test Postgres
 
 test-deps-down: ## Stop the test Postgres
 	$(TEST_COMPOSE) down
+
+test-s3-live: ## Run the live S3 contract suite against a throwaway server
+	$(TEST_S3_COMPOSE) up -d --wait
+	S3_ENDPOINT=http://127.0.0.1:57070 \
+	S3_LIVE_ACCESS_KEY="$${TEST_S3_ACCESS_KEY:-example-test-only}" \
+	S3_LIVE_SECRET_KEY="$${TEST_S3_SECRET_KEY:-example-test-only}" \
+	uv run --locked pytest lib/live/tests -q; status=$$?; \
+	$(TEST_S3_COMPOSE) down -v; exit $$status
 
 bench: ## Run the workstream benchmark (stub)
 	@echo "$(STUB_MSG)" >&2; exit 1

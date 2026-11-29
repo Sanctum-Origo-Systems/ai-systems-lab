@@ -46,9 +46,60 @@ services:
     restart: unless-stopped
     logging: *logging
 
+  # A fresh named volume belongs to root; hand it to the gateway's user once, then exit.
+  objectstore-init:
+    image: versity/versitygw:v1.11.0@sha256:8319a530d08d537426e2f855bae5280709795dc73a3f0c347973ef915d6343c5
+    entrypoint: ["chown", "65532:65532", "/data"]
+    network_mode: none
+    read_only: true
+    cap_drop: [ALL]
+    cap_add: [CHOWN]
+    security_opt: ["no-new-privileges:true"]
+    volumes:
+      - s3data:/data
+    cpus: 0.5
+    mem_limit: 64m
+    logging: *logging
+
+  # Local S3: VersityGW serving the s3data volume. `make test-s3-live` runs the contract suite.
+  objectstore:
+    image: versity/versitygw:v1.11.0@sha256:8319a530d08d537426e2f855bae5280709795dc73a3f0c347973ef915d6343c5
+    depends_on:
+      objectstore-init:
+        condition: service_completed_successfully
+    user: "65532:65532"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      ROOT_ACCESS_KEY: ${OBJECTSTORE_ACCESS_KEY:?set in .env}
+      ROOT_SECRET_KEY: ${OBJECTSTORE_SECRET_KEY:?set in .env}
+      VGW_BACKEND: posix
+      VGW_BACKEND_ARG: /data
+      VGW_PORT: ":7070"
+      # Without this the admin API shares the S3 port. Loopback inside the container
+      # keeps it off the network.
+      VGW_ADMIN_PORT: "127.0.0.1:7071"
+      VGW_HEALTH: /health
+      VGW_QUIET: "true"
+    volumes:
+      - s3data:/data
+    networks:
+      - ai-systems-lab
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:7070/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    cpus: 2
+    mem_limit: 512m
+    restart: unless-stopped
+    logging: *logging
+
 networks:
   ai-systems-lab:
     name: ai-systems-lab
 
 volumes:
   pgdata:
+  s3data:
