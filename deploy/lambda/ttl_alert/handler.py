@@ -12,7 +12,8 @@ from datetime import UTC, date, datetime
 import boto3
 
 TOPIC_ENV = "LAB_TTL_ALERT_TOPIC_ARN"
-PROJECT_TAG_FILTER = [{"Key": "project", "Values": ["ai-systems-lab"]}]
+PROJECT_TAG_ENV = "LAB_TTL_ALERT_PROJECT_TAG"
+DEFAULT_PROJECT_TAG = "ai-systems-lab"
 SUBJECT = "ai-systems-lab: resources past or missing ttl"
 TTL_NONE = "none"
 _DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
@@ -29,12 +30,22 @@ def _parse_ttl(value: str) -> date | None:
         return None
 
 
+def _project_tag_filter() -> list[dict]:
+    project = os.environ.get(PROJECT_TAG_ENV, "") or DEFAULT_PROJECT_TAG
+    return [{"Key": "project", "Values": [project]}]
+
+
 def find_expired(tagging_client, today: date) -> list[Entry]:
-    """Return sorted (ARN, ttl value, reason) entries for resources that need attention."""
+    """Return sorted (ARN, ttl value, reason) entries for resources that need attention.
+
+    Only resources whose `project` tag equals LAB_TTL_ALERT_PROJECT_TAG (default
+    ai-systems-lab) are scanned.
+    """
     entries: list[Entry] = []
     token = ""
+    tag_filter = _project_tag_filter()
     while True:
-        kwargs = {"TagFilters": PROJECT_TAG_FILTER}
+        kwargs = {"TagFilters": tag_filter}
         if token:
             kwargs["PaginationToken"] = token
         page = tagging_client.get_resources(**kwargs)
