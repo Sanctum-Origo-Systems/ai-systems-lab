@@ -1,5 +1,6 @@
 """The root Makefile: targets, WS/OBS handling and stubs, checked with `make -n` in a temp copy."""
 
+import os
 import re
 import shutil
 import subprocess
@@ -32,12 +33,15 @@ def repo(tmp_path: Path) -> Path:
     return tmp_path
 
 
-def make(repo: Path, *args: str) -> subprocess.CompletedProcess[str]:
+def make(
+    repo: Path, *args: str, env: dict[str, str] | None = None
+) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         ["make", "--no-print-directory", "-C", str(repo), *args],
         capture_output=True,
         text=True,
         check=False,
+        env=env,
     )
 
 
@@ -134,7 +138,7 @@ def test_test_deps(repo: Path):
     assert "docker compose -f deploy/compose/test.yaml down" in down
 
 
-@pytest.mark.parametrize("target", ["bench", "push", "tf-plan", "tf-apply", "tf-destroy"])
+@pytest.mark.parametrize("target", ["bench", "push"])
 def test_stubs_exit_1(repo: Path, target: str):
     result = make(repo, target, "WS=00")
     assert result.returncode == 2  # make reports a failed recipe (exit 1) as 2
@@ -142,6 +146,159 @@ def test_stubs_exit_1(repo: Path, target: str):
     assert "Error 1" in result.stderr
 
 
+def recipes_by_target() -> dict[str, list[str]]:
+    recipes: dict[str, list[str]] = {}
+    current = None
+    for line in MAKEFILE.read_text().splitlines():
+        if line.startswith("\t") and current:
+            recipes[current].append(line)
+        elif m := re.match(r"^([a-z][a-z0-9-]*):", line):
+            current = m.group(1)
+            recipes[current] = []
+        elif line and not line.startswith("#"):
+            current = None
+    return recipes
+
+
 def test_no_terraform_or_aws_invocations():
-    recipes = [line for line in MAKEFILE.read_text().splitlines() if line.startswith("\t")]
-    assert not [line for line in recipes if re.search(r"terraform|aws ", line)]
+    recipes = recipes_by_target()
+    assert set(TARGETS) <= set(recipes)
+    other = [line for t, lines in recipes.items() if not t.startswith("tf-") for line in lines]
+    assert not [line for line in other if re.search(r"terraform|aws ", line)]
+
+
+TF_TARGETS = ["tf-plan", "tf-apply", "tf-destroy"]
+
+
+def tf_root(repo: Path, name: str, inputs: tuple[str, ...] = ("backend.hcl", "terraform.tfvars")):
+    root = repo / "deploy" / "terraform" / name
+    root.mkdir(parents=True)
+    for f in inputs:
+        (root / f).write_text("fake = 1\n")
+    return root
+
+
+def tf_lines(stdout: str) -> list[str]:
+    return [line for line in stdout.splitlines() if line.startswith("terraform")]
+
+
+def test_tf_plan_ws_base(repo: Path):
+    tf_root(repo, "base")
+    result = make(repo, "-n", "tf-plan", "WS=base")
+    assert result.returncode == 0, result.stderr
+    assert tf_lines(result.stdout) == [
+        "terraform -chdir=deploy/terraform/base init -backend-config=backend.hcl -input=false",
+        "terraform -chdir=deploy/terraform/base plan -out=tfplan",
+    ]
+
+
+def test_tf_plan_numbered_ws(repo: Path):
+    tf_root(repo, "07-example")
+    result = make(repo, "-n", "tf-plan", "WS=07")
+    assert result.returncode == 0, result.stderr
+    assert all(
+        line.startswith("terraform -chdir=deploy/terraform/07-example ")
+        for line in tf_lines(result.stdout)
+    )
+    assert len(tf_lines(result.stdout)) == 2
+
+
+@pytest.mark.parametrize("target", TF_TARGETS)
+def test_tf_ws_is_required(repo: Path, target: str):
+    result = make(repo, "-n", target)
+    assert result.returncode != 0
+    assert "WS is required, e.g. make tf-plan WS=base" in result.stderr
+    assert "terraform" not in result.stdout
+
+
+@pytest.mark.parametrize("target", TF_TARGETS)
+def test_tf_unknown_ws_fails(repo: Path, target: str):
+    tf_root(repo, "base")
+    result = make(repo, "-n", target, "WS=07")
+    assert result.returncode != 0
+    assert "no single Terraform root deploy/terraform/07-* for workstream 07" in result.stderr
+    assert "terraform" not in result.stdout
+
+
+def test_tf_ambiguous_numbered_ws_fails(repo: Path):
+    tf_root(repo, "07-one")
+    tf_root(repo, "07-two")
+    result = make(repo, "-n", "tf-plan", "WS=07")
+    assert result.returncode != 0
+    assert "no single Terraform root deploy/terraform/07-* for workstream 07" in result.stderr
+
+
+@pytest.mark.parametrize("target", TF_TARGETS)
+@pytest.mark.parametrize("missing", ["backend.hcl", "terraform.tfvars"])
+def test_tf_missing_input_names_the_example(repo: Path, target: str, missing: str):
+    root = tf_root(repo, "base")
+    (root / "tfplan").write_text("fake plan\n")
+    (root / missing).unlink()
+    result = make(repo, "-n", target, "WS=base")
+    assert result.returncode != 0
+    assert f"missing deploy/terraform/base/{missing}" in result.stderr
+    assert f"deploy/terraform/base/{missing}.example" in result.stderr
+    assert "terraform" not in result.stdout
+
+
+def test_tf_apply_without_saved_plan_fails(repo: Path):
+    tf_root(repo, "base")
+    result = make(repo, "-n", "tf-apply", "WS=base")
+    assert result.returncode != 0
+    assert (
+        "no saved plan deploy/terraform/base/tfplan: run make tf-plan WS=base first"
+        in result.stderr
+    )
+    assert "terraform" not in result.stdout
+
+
+def test_tf_apply_applies_only_the_saved_plan_then_removes_it(repo: Path):
+    root = tf_root(repo, "base")
+    (root / "tfplan").write_text("fake plan\n")
+    result = make(repo, "-n", "tf-apply", "WS=base")
+    assert result.returncode == 0, result.stderr
+    [cmd] = tf_lines(result.stdout)
+    assert cmd.startswith("terraform -chdir=deploy/terraform/base apply tfplan;")
+    assert "rm -f deploy/terraform/base/tfplan" in cmd
+    assert cmd.endswith("exit $status")
+
+
+@pytest.mark.parametrize("exit_code", [0, 1])
+def test_tf_apply_removes_the_used_plan(
+    repo: Path, tmp_path_factory: pytest.TempPathFactory, exit_code: int
+):
+    # A fake terraform on PATH: records its args and exits with exit_code. No real terraform runs.
+    bin_dir = tmp_path_factory.mktemp("bin")
+    fake = bin_dir / "terraform"
+    fake.write_text(f'#!/bin/sh\necho "$@" > "{bin_dir}/args"\nexit {exit_code}\n')
+    fake.chmod(0o755)
+    root = tf_root(repo, "base")
+    (root / "tfplan").write_text("fake plan\n")
+    env = {**os.environ, "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}"}
+    result = make(repo, "tf-apply", "WS=base", env=env)
+    assert (result.returncode == 0) == (exit_code == 0), result.stderr
+    assert (bin_dir / "args").read_text().split() == [
+        "-chdir=deploy/terraform/base",
+        "apply",
+        "tfplan",
+    ]
+    assert not (root / "tfplan").exists()
+    again = make(repo, "tf-apply", "WS=base", env=env)
+    assert again.returncode != 0
+    assert "no saved plan" in again.stderr
+
+
+def test_tf_destroy_keeps_confirmation(repo: Path):
+    tf_root(repo, "base")
+    result = make(repo, "-n", "tf-destroy", "WS=base")
+    assert result.returncode == 0, result.stderr
+    assert tf_lines(result.stdout)[-1] == "terraform -chdir=deploy/terraform/base destroy"
+
+
+def test_no_auto_approve():
+    assert "auto-approve" not in MAKEFILE.read_text()
+
+
+def test_tfplan_is_git_ignored():
+    gitignore = MAKEFILE.parent / ".gitignore"
+    assert "tfplan" in gitignore.read_text().splitlines()
