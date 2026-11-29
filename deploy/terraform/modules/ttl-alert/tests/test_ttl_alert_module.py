@@ -74,10 +74,22 @@ def test_log_group_is_named_for_the_function():
     assert re.search(r'^\s*name\s*=\s*"/aws/lambda/\$\{var\.function_name\}"', body, re.MULTILINE)
 
 
+DESTRUCTIVE = re.compile(r"(?i)(delete|terminate|stop|modify|put.*policy|\*)")
+
+
+def _policy_actions() -> list[str]:
+    """Every string in an `Action = "..."` or `Action = [ ... ]` of the role policy."""
+    body = "\n".join(_resource_bodies("aws_iam_role_policy"))
+    actions = []
+    for value in re.findall(r'\bAction\s*=\s*(\[[^\]]*\]|"[^"]*")', body):
+        actions.extend(re.findall(r'"([^"]*)"', value))
+    return actions
+
+
 def test_policy_has_no_wildcard_or_destructive_action():
-    actions = re.findall(
-        r'"([a-z0-9-]+:[A-Za-z*]+)"', "\n".join(_resource_bodies("aws_iam_role_policy"))
-    )
+    actions = _policy_actions()
+    flagged = [a for a in actions if a != "logs:PutLogEvents" and DESTRUCTIVE.search(a)]
+    assert not flagged, flagged
     assert sorted(set(actions)) == [
         "logs:CreateLogStream",
         "logs:PutLogEvents",

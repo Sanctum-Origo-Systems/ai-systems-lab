@@ -21,13 +21,6 @@ override_resource {
 }
 
 override_resource {
-  target = aws_iam_role.this
-  values = {
-    arn = "arn:aws:iam::111111111111:role/ai-systems-lab-ttl-alert"
-  }
-}
-
-override_resource {
   target = aws_lambda_function.this
   values = {
     arn = "arn:aws:lambda:us-east-1:111111111111:function:ai-systems-lab-ttl-alert"
@@ -142,7 +135,7 @@ run "defaults" {
   assert {
     condition = alltrue([
       for s in jsondecode(aws_iam_role_policy.this.policy).Statement :
-      s.Effect == "Allow" && alltrue([for a in s.Action : !strcontains(a, "*") && length(regexall("Delete|Terminate|Stop|Modify", a)) == 0])
+      s.Effect == "Allow" && alltrue([for a in s.Action : a == "logs:PutLogEvents" || length(regexall("(?i)(delete|terminate|stop|modify|put.*policy|\\*)", a)) == 0])
     ])
     error_message = "No wildcard or destructive action may appear in the role policy."
   }
