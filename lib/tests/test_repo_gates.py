@@ -215,3 +215,37 @@ def test_compose_secrets_come_from_variables():
     assert any(_environment_entries(t) for t in texts.values()), "scan found no environment keys"
     violations = {str(path): found for path, t in texts.items() if (found := _literal_secrets(t))}
     assert violations == {}
+
+
+BOOTSTRAP_STATE = REPO_ROOT / "deploy" / "terraform" / "bootstrap-state.sh"
+ACCOUNT_PAB_FLAGS = (
+    "BlockPublicAcls",
+    "IgnorePublicAcls",
+    "BlockPublicPolicy",
+    "RestrictPublicBuckets",
+)
+
+
+def test_pytest_collects_deploy_terraform_tests():
+    config = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text())
+    assert "deploy/terraform/tests" in config["tool"]["pytest"]["ini_options"]["testpaths"]
+
+
+def test_bootstrap_sets_account_block_public_access_before_create_bucket():
+    # Always collected, so it guards bootstrap-state.sh even if the testpaths wiring for
+    # deploy/terraform/tests goes missing.
+    code = "\n".join(
+        "" if line.lstrip().startswith("#") else line
+        for line in BOOTSTRAP_STATE.read_text().splitlines()
+    )
+    put = re.search(
+        r"aws s3control put-public-access-block --account-id \S+"
+        r" --public-access-block-configuration \\\s*\n\s*(\S+)",
+        code,
+    )
+    assert put, "no account-level s3control put-public-access-block call"
+    settings = dict(pair.split("=", 1) for pair in put.group(1).split(","))
+    assert settings == {flag: "true" for flag in ACCOUNT_PAB_FLAGS}
+    assert -1 < code.find("aws sts get-caller-identity") < put.start()
+    read_back = code.find("aws s3control get-public-access-block")
+    assert put.start() < read_back < code.find("create-bucket")
