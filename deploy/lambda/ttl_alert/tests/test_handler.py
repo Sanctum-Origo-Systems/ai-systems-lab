@@ -32,8 +32,8 @@ def _arn(n: int) -> str:
     return f"arn:aws:ec2:us-east-1:000000000000:instance/i-{n:017x}"
 
 
-def _resource(arn: str, ttl_value: str | None) -> dict:
-    tags = [{"Key": "project", "Value": "ai-systems-lab"}]
+def _resource(arn: str, ttl_value: str | None, project: str = "ai-systems-lab") -> dict:
+    tags = [{"Key": "project", "Value": project}]
     if ttl_value is not None:
         tags.append({"Key": "ttl", "Value": ttl_value})
     return {"ResourceARN": arn, "Tags": tags}
@@ -42,6 +42,7 @@ def _resource(arn: str, ttl_value: str | None) -> dict:
 @pytest.fixture
 def stubs(monkeypatch):
     monkeypatch.setenv(ttl.TOPIC_ENV, TOPIC)
+    monkeypatch.delenv("LAB_TTL_ALERT_PROJECT_TAG", raising=False)
     tagging, sns = _client("resourcegroupstaggingapi"), _client("sns")
     with Stubber(tagging) as tag_stub, Stubber(sns) as sns_stub:
         yield tagging, sns, tag_stub, sns_stub
@@ -49,8 +50,8 @@ def stubs(monkeypatch):
         sns_stub.assert_no_pending_responses()
 
 
-def _stub_page(tag_stub, resources, token_in=None, token_out=""):
-    params = {"TagFilters": FILTER}
+def _stub_page(tag_stub, resources, token_in=None, token_out="", tag_filter=FILTER):
+    params = {"TagFilters": tag_filter}
     if token_in:
         params["PaginationToken"] = token_in
     tag_stub.add_response(
@@ -152,6 +153,36 @@ def test_one_publish_lists_every_reported_resource(stubs):
     )
 
     assert ttl.check(tagging, sns, clock) == {"reported": 2}
+
+
+def test_project_tag_comes_from_env(stubs, monkeypatch):
+    tagging, sns, tag_stub, sns_stub = stubs
+    monkeypatch.setenv("LAB_TTL_ALERT_PROJECT_TAG", "example-lab")
+    arn = _arn(1)
+    # The stub only answers a request filtered on project=example-lab, standing in for the
+    # tagging API returning just the resources that carry that tag value.
+    _stub_page(
+        tag_stub,
+        [_resource(arn, "2026-06-14", project="example-lab")],
+        tag_filter=[{"Key": "project", "Values": ["example-lab"]}],
+    )
+
+    assert ttl.find_expired(tagging, TODAY) == [(arn, "2026-06-14", "expired")]
+
+
+@pytest.mark.parametrize("value", [None, ""], ids=["unset", "empty"])
+def test_project_tag_defaults_when_env_unset(stubs, monkeypatch, value):
+    tagging, sns, tag_stub, sns_stub = stubs
+    if value is not None:
+        monkeypatch.setenv("LAB_TTL_ALERT_PROJECT_TAG", value)
+    arn = _arn(1)
+    _stub_page(
+        tag_stub,
+        [_resource(arn, "2026-06-14")],
+        tag_filter=[{"Key": "project", "Values": ["ai-systems-lab"]}],
+    )
+
+    assert ttl.find_expired(tagging, TODAY) == [(arn, "2026-06-14", "expired")]
 
 
 def test_topic_arn_comes_from_env(stubs, monkeypatch):
