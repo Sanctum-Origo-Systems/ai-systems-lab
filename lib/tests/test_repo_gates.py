@@ -6,8 +6,12 @@ publish-bind check itself, goes missing.
 """
 
 import importlib.util
+import re
+import subprocess
 import tomllib
 from pathlib import Path
+
+import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 PUBLISH_BINDS = REPO_ROOT / "scripts" / "check_publish_binds.py"
@@ -18,10 +22,21 @@ def test_pytest_collects_scripts_tests():
     assert "scripts/tests" in config["tool"]["pytest"]["ini_options"]["testpaths"]
 
 
-def test_publish_bind_check_rejects_wildcard_publish():
+def _load_publish_binds():
     spec = importlib.util.spec_from_file_location("check_publish_binds", PUBLISH_BINDS)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
+    return module
+
+
+def _write_compose(root: Path, text: str) -> None:
+    (root / ".env.example").write_text("")
+    (root / "deploy" / "compose").mkdir(parents=True)
+    (root / "deploy" / "compose" / "app.yaml").write_text(text)
+
+
+def test_publish_bind_check_rejects_wildcard_publish():
+    module = _load_publish_binds()
     config = {
         "services": {
             "api": {
@@ -31,3 +46,172 @@ def test_publish_bind_check_rejects_wildcard_publish():
         }
     }
     assert module.check_config(config, "deploy/compose/app.yaml")
+
+
+def _labelled_port_config(port: dict) -> dict:
+    return {
+        "services": {
+            "api": {
+                "labels": {"lab.publish": "loopback"},
+                "ports": [{"target": 8000, "published": "8000", **port}],
+            }
+        }
+    }
+
+
+@pytest.mark.parametrize(
+    "port",
+    [
+        {"host_ip": "192.168.1.10"},
+        {"host_ip": "10.0.0.5"},
+        {"host_ip": "fe80::1"},
+        {"host_ip": "0:0:0:0:0:0:0:0"},
+        {"host_ip": "::ffff:0.0.0.0"},
+        {"host_ip": ""},
+        {},
+        {"host_ip": "0.0.0.0"},
+        {"host_ip": "::"},
+        {"host_ip": "not-an-ip"},
+    ],
+    ids=lambda port: repr(port.get("host_ip", "<missing>")),
+)
+def test_publish_bind_check_rejects_non_loopback_host_ip(port):
+    violations = _load_publish_binds().check_config(
+        _labelled_port_config(port), "deploy/compose/app.yaml"
+    )
+    assert len(violations) == 1
+    assert "host_ip" in violations[0]
+
+
+@pytest.mark.parametrize("host_ip", ["127.0.0.1", "127.0.0.2", "::1"])
+def test_publish_bind_check_allows_loopback_host_ip(host_ip):
+    config = _labelled_port_config({"host_ip": host_ip})
+    assert _load_publish_binds().check_config(config, "deploy/compose/app.yaml") == []
+
+
+@pytest.mark.parametrize(
+    "service",
+    [
+        {"network_mode": "host"},
+        {"network_mode": "host", "labels": {"lab.publish": "loopback"}},
+    ],
+    ids=["no-ports", "labelled"],
+)
+def test_publish_bind_check_rejects_host_networking(service):
+    violations = _load_publish_binds().check_config(
+        {"services": {"example": service}}, "deploy/compose/app.yaml"
+    )
+    assert len(violations) == 1
+    assert "network_mode host" in violations[0]
+
+
+@pytest.mark.parametrize("config", [{}, {"services": None}, {"services": {}}])
+def test_publish_bind_check_reports_zero_services(config):
+    violations = _load_publish_binds().check_config(config, "deploy/compose/app.yaml")
+    assert len(violations) == 1
+    assert "deploy/compose/app.yaml" in violations[0] and "no services" in violations[0]
+
+
+def test_publish_bind_main_fails_when_compose_yields_zero_services(tmp_path, monkeypatch, capsys):
+    module = _load_publish_binds()
+    _write_compose(tmp_path, "services: {}\n")
+    monkeypatch.setattr(module, "REPO_ROOT", tmp_path)
+    monkeypatch.setattr(
+        module.subprocess,
+        "run",
+        lambda cmd, **kwargs: subprocess.CompletedProcess(cmd, 0, stdout="{}", stderr=""),
+    )
+
+    assert module.main([]) == 1
+    assert "no services" in capsys.readouterr().err
+
+
+def test_publish_bind_main_checks_services_under_a_profile(tmp_path, monkeypatch, capsys):
+    """Runs the real `docker compose config`, which only parses and needs no running stack."""
+    module = _load_publish_binds()
+    _write_compose(
+        tmp_path,
+        "name: publish-binds-test\n"
+        "services:\n"
+        "  web:\n"
+        "    image: example/web\n"
+        "    profiles: [extra]\n"
+        "    labels:\n"
+        '      lab.publish: "loopback"\n'
+        '    ports: ["0.0.0.0:8080:80"]\n',
+    )
+    monkeypatch.setattr(module, "REPO_ROOT", tmp_path)
+
+    assert module.main([]) == 1
+    assert "service 'web' port 8080:80 binds host_ip 0.0.0.0" in capsys.readouterr().err
+
+
+COMPOSE_DIR = REPO_ROOT / "deploy" / "compose"
+SECRET_KEY_WORDS = ("PASSWORD", "SECRET", "KEY")
+VARIABLE_REFERENCE = re.compile(r"\$\{[^}]+\}")
+
+
+def _environment_entries(text: str) -> list[tuple[str, str]]:
+    """Return (key, value) pairs from every `environment:` block in raw compose YAML.
+
+    Handles both the map form (`KEY: value`) and the list form (`- KEY=value`).
+    """
+    entries = []
+    block_indent = None
+    for line in text.splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        indent = len(line) - len(line.lstrip())
+        if block_indent is not None and indent <= block_indent:
+            block_indent = None
+        if block_indent is None:
+            if stripped == "environment:":
+                block_indent = indent
+            continue
+        if stripped.startswith("- "):
+            key, _, value = stripped[2:].partition("=")
+        else:
+            key, _, value = stripped.partition(":")
+        entries.append((key.strip().strip("'\""), value.strip().strip("'\"")))
+    return entries
+
+
+def _literal_secrets(text: str) -> list[str]:
+    return [
+        f"{key}={value}"
+        for key, value in _environment_entries(text)
+        if any(word in key.upper() for word in SECRET_KEY_WORDS)
+        and not VARIABLE_REFERENCE.fullmatch(value)
+    ]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "services:\n  db:\n    environment:\n      POSTGRES_PASSWORD: example-test-only\n",
+        "services:\n  db:\n    environment:\n      - API_KEY=example\n",
+        'services:\n  db:\n    environment:\n      "APP_SECRET": "x-${SUFFIX}"\n',
+    ],
+)
+def test_literal_secret_scan_flags_literal_values(text):
+    assert _literal_secrets(text)
+
+
+def test_literal_secret_scan_accepts_variable_references():
+    text = (
+        "services:\n  db:\n    environment:\n"
+        "      POSTGRES_PASSWORD: ${TEST_POSTGRES_PASSWORD:-example-test-only}\n"
+        "      - API_KEY=${API_KEY:?set in .env}\n"
+        "      LOG_LEVEL: debug\n"
+        "    labels:\n      SECRET_LABEL: not-an-env-var\n"
+    )
+    assert _literal_secrets(text) == []
+
+
+def test_compose_secrets_come_from_variables():
+    files = sorted(p for p in COMPOSE_DIR.rglob("*") if p.suffix in (".yaml", ".yml"))
+    texts = {p.relative_to(REPO_ROOT): p.read_text() for p in files}
+    assert any(_environment_entries(t) for t in texts.values()), "scan found no environment keys"
+    violations = {str(path): found for path, t in texts.items() if (found := _literal_secrets(t))}
+    assert violations == {}

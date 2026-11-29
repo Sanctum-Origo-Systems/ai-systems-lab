@@ -1,6 +1,7 @@
 # One way to start, stop and test every workstream.
 #   make up WS=00 [OBS=1]   start a workstream's stack
 #   make test-deps          start the test Postgres used by the pg_url fixture
+#   make tf-plan WS=base    plan a Terraform root; make tf-apply WS=base applies that plan
 # Requires GNU make.
 
 SHELL := /usr/bin/env bash
@@ -28,6 +29,21 @@ endif
 check_ws = $(if $(WS),,$(error WS is required, e.g. make up WS=00))$(if $(COMPOSE_FILES),,$(error no compose.yaml for workstream $(WS) yet))
 check_env = test -f .env || { echo "missing .env: run 'cp .env.example .env' first" >&2; exit 1; }
 COMPOSE = docker compose --env-file .env $(COMPOSE_FILES)
+
+# Terraform root for WS: base is deploy/terraform/base; NN is the single
+# deploy/terraform/NN-* directory.
+ifeq ($(WS),base)
+  TF_DIR := deploy/terraform/base
+else ifneq ($(WS),)
+  TF_MATCHES := $(patsubst %/,%,$(wildcard deploy/terraform/$(WS)-*/))
+  TF_DIR := $(if $(filter 1,$(words $(TF_MATCHES))),$(TF_MATCHES))
+endif
+TF = terraform -chdir=$(TF_DIR)
+TF_INPUTS := backend.hcl terraform.tfvars
+
+# Expanded inside a recipe, so the checks fire under `make -n` too.
+check_tf = $(if $(WS),,$(error WS is required, e.g. make tf-plan WS=base))$(if $(TF_DIR),,$(error no single Terraform root deploy/terraform/$(WS)-* for workstream $(WS)))$(foreach f,$(TF_INPUTS),$(if $(wildcard $(TF_DIR)/$(f)),,$(error missing $(TF_DIR)/$(f): copy $(TF_DIR)/$(f).example to $(TF_DIR)/$(f) and fill it in)))
+check_tfplan = $(if $(wildcard $(TF_DIR)/tfplan),,$(error no saved plan $(TF_DIR)/tfplan: run make tf-plan WS=$(WS) first))
 
 help: ## List targets
 	@grep -E '^[a-z][a-z0-9-]*:.*## ' $(firstword $(MAKEFILE_LIST)) \
@@ -68,11 +84,17 @@ bench: ## Run the workstream benchmark (stub)
 push: ## Push images to the registry (stub)
 	@echo "$(STUB_MSG)" >&2; exit 1
 
-tf-plan: ## Plan cloud infrastructure (stub)
-	@echo "$(STUB_MSG)" >&2; exit 1
+tf-plan: ## Plan Terraform root WS (base or NN) into a saved tfplan
+	$(check_tf)
+	$(TF) init -backend-config=backend.hcl -input=false
+	$(TF) plan -out=tfplan
 
-tf-apply: ## Apply cloud infrastructure (stub)
-	@echo "$(STUB_MSG)" >&2; exit 1
+# The saved plan is removed whether or not apply succeeds: once used, it is stale.
+tf-apply: ## Apply the saved tfplan of Terraform root WS
+	$(check_tf)$(check_tfplan)
+	$(TF) apply tfplan; status=$$?; rm -f $(TF_DIR)/tfplan; exit $$status
 
-tf-destroy: ## Destroy cloud infrastructure (stub)
-	@echo "$(STUB_MSG)" >&2; exit 1
+tf-destroy: ## Destroy Terraform root WS (asks for confirmation)
+	$(check_tf)
+	$(TF) init -backend-config=backend.hcl -input=false
+	$(TF) destroy

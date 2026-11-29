@@ -236,3 +236,5 @@ autoloop/run_history.jsonl
 !*.tfvars.example
 backend.hcl
 crash.log
+# A saved plan (make tf-plan) can contain sensitive values.
+tfplan
