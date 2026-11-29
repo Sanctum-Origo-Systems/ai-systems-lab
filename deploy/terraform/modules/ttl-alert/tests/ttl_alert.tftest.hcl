@@ -3,7 +3,16 @@
 # Run with: terraform -chdir=deploy/terraform/modules/ttl-alert init -backend=false && terraform -chdir=deploy/terraform/modules/ttl-alert test
 # The alert address below is a placeholder; the real one lives only in an uncommitted terraform.tfvars.
 
-mock_provider "aws" {}
+mock_provider "aws" {
+  # Only the provider-computed role ARN is mocked, because aws_lambda_function validates
+  # its role argument as an ARN. The role's name, trust policy and inline policy stay
+  # as the module computes them, so every assertion on them reads real values.
+  mock_resource "aws_iam_role" {
+    defaults = {
+      arn = "arn:aws:iam::123456789012:role/ttl-alert-test"
+    }
+  }
+}
 
 # Computed ARNs must look like ARNs, or the provider's own validation rejects the generated values.
 override_resource {
