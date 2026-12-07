@@ -8,7 +8,7 @@ with measured trade-offs, not just a diagram.
 
 | # | Workstream | What it shows | Status |
 |---|---|---|---|
-| 00 | Foundation | One layout, one config, one gate, so adding a workstream is copy-and-fill | in progress |
+| 00 | Foundation | One layout, one config, one gate, so adding a workstream is copy-and-fill | done |
 | 01 | Inference serving | An open-weights LLM behind an admission layer: what admission control buys under overload, and what it costs | planned |
 | 02 | Distributed job scheduler | Leases, retries, a dead-letter queue and DAG dependencies on Postgres: what "at least once" means when workers die | planned |
 | 03 | GPU scheduling | Bin-packing, gang scheduling, preemption and quotas, compared on one workload trace | planned |
