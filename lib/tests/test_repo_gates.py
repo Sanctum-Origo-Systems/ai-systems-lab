@@ -249,3 +249,60 @@ def test_bootstrap_sets_account_block_public_access_before_create_bucket():
     assert -1 < code.find("aws sts get-caller-identity") < put.start()
     read_back = code.find("aws s3control get-public-access-block")
     assert put.start() < read_back < code.find("create-bucket")
+
+
+# Bash 4+ constructs that bash 3.2 (the macOS /bin/bash) rejects, mostly at runtime only,
+# so `bash -n` does not catch them. `make check-bash32` and CI run the scripts under 3.2;
+# this is the cheap offline guard that verify.sh runs everywhere.
+BASH4_ONLY = {
+    "case-conversion expansion": re.compile(r"\$\{[^}]*?(?:,,|\^\^|[A-Za-z0-9_\]](?:,|\^))\}"),
+    "mapfile/readarray": re.compile(r"\b(?:mapfile|readarray)\b"),
+    "associative or nameref declare": re.compile(r"\b(?:declare|local|typeset)\s+-[a-zA-Z]*[An]"),
+    "|& or &>> redirection": re.compile(r"\|&|&>>"),
+}
+
+
+def _shell_scripts() -> list[Path]:
+    tracked = subprocess.run(
+        ["git", "-C", str(REPO_ROOT), "ls-files", "*.sh"],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.split()
+    return [REPO_ROOT / path for path in tracked]
+
+
+def test_shell_scripts_use_no_bash4_only_constructs():
+    scripts = _shell_scripts()
+    assert BOOTSTRAP_STATE in scripts
+    violations = []
+    for path in scripts:
+        for lineno, line in enumerate(path.read_text().splitlines(), 1):
+            if line.lstrip().startswith("#"):
+                continue
+            for name, pattern in BASH4_ONLY.items():
+                if pattern.search(line):
+                    violations.append(f"{path.relative_to(REPO_ROOT)}:{lineno}: {name}")
+    assert violations == []
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        '[ "${value,,}" != "true" ]',
+        'echo "${name^^}"',
+        'x="${v,}"',
+        "mapfile -t a < f",
+        "declare -A m",
+    ],
+)
+def test_bash4_guard_catches(line):
+    assert any(p.search(line) for p in BASH4_ONLY.values())
+
+
+@pytest.mark.parametrize(
+    "line",
+    ['value="${values[$i]:-missing}"', 'for i in "${!settings[@]}"; do', 'echo "${1:?usage}"'],
+)
+def test_bash4_guard_allows_bash32_forms(line):
+    assert not any(p.search(line) for p in BASH4_ONLY.values())

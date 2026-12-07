@@ -15,6 +15,7 @@
 #   - a bucket policy that denies any request not made over TLS
 # Locking uses Terraform's S3 native lockfile (use_lockfile = true), so there's no DynamoDB table.
 # Safe to re-run: every step is a put of the desired state.
+# Runs under bash 3.2 (the macOS /bin/bash); CI checks that with scripts/check_bash32.sh.
 set -euo pipefail
 
 bucket="${1:?usage: bootstrap-state.sh <bucket-name> [region]}"
@@ -31,10 +32,14 @@ read -r -a values <<<"$(aws s3control get-public-access-block --account-id "$acc
   --output text)"
 for i in "${!settings[@]}"; do
   value="${values[$i]:-missing}"
-  if [ "${value,,}" != "true" ]; then
-    echo "error: account-level Block Public Access ${settings[$i]} is ${value}, want true" >&2
-    exit 1
-  fi
+  # A case pattern, not ${value,,}: macOS ships bash 3.2, which has no case-conversion expansions.
+  case "$value" in
+    [Tt][Rr][Uu][Ee]) ;;
+    *)
+      echo "error: account-level Block Public Access ${settings[$i]} is ${value}, want true" >&2
+      exit 1
+      ;;
+  esac
 done
 echo "account $account_id: account-level Block Public Access is on"
 

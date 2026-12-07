@@ -12,6 +12,7 @@ MAKEFILE = Path(__file__).resolve().parents[2] / "Makefile"
 TARGETS = [
     "help",
     "verify",
+    "check-bash32",
     "up",
     "down",
     "clean",

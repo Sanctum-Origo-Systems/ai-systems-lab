@@ -13,8 +13,10 @@ OBS ?=
 STUB_MSG := not yet: arrives with workstream 01 / 00 Task 11
 TEST_COMPOSE := docker compose -f deploy/compose/test.yaml
 TEST_S3_COMPOSE := docker compose -f deploy/compose/test-s3.yaml
+# macOS ships bash 3.2; check-bash32 runs the scripts under it. Pinned by digest (bash:3.2).
+BASH32_IMAGE := bash:3.2@sha256:2556c2da19c32c1614d318645c73a7bf64d38be21cf69e98e3ca51f053983719
 
-.PHONY: help verify up down clean test-deps test-deps-down test-s3-live bench push tf-plan tf-apply tf-destroy
+.PHONY: help verify check-bash32 up down clean test-deps test-deps-down test-s3-live bench push tf-plan tf-apply tf-destroy
 
 # Compose files for WS: 00 is the shared base (plus obs with OBS=1); any other
 # workstream uses its own <WS>-<name>/compose.yaml.
@@ -51,6 +53,9 @@ help: ## List targets
 
 verify: ## Run the lint, format and test gate
 	./scripts/verify.sh
+
+check-bash32: ## Check the shell scripts under bash 3.2 (the macOS bash)
+	docker run --rm --network none -v "$(CURDIR):/repo:ro" -w /repo $(BASH32_IMAGE) sh scripts/check_bash32.sh
 
 up: ## Start workstream WS (OBS=1 adds observability for WS=00)
 	$(check_ws)@$(check_env)

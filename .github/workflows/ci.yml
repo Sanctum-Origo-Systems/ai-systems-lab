@@ -42,6 +42,17 @@ jobs:
       - name: Run scripts/verify.sh
         run: ./scripts/verify.sh
 
+  # macOS ships bash 3.2. `bash -n` alone misses bash-4-only expansions (they fail at
+  # runtime), so this runs the scripts under the pinned bash:3.2 image with a stub aws.
+  bash32:
+    name: bash 3.2
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Run scripts/check_bash32.sh under bash 3.2
+        run: make check-bash32
+
   terraform-validate:
     name: terraform validate
     runs-on: ubuntu-24.04
