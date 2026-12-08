@@ -266,3 +266,27 @@ def test_engine_imports_no_time_random_or_asyncio():
         elif isinstance(node, ast.ImportFrom) and node.module:
             imported.add(node.module.split(".")[0])
     assert not imported & {"time", "random", "asyncio"}
+
+
+def test_preempted_sequence_goes_to_the_front_of_waiting_ahead_of_older_waiters():
+    sim = EngineSim(_config(total_blocks=3, max_num_seqs=2))
+    sim.add("a", prompt_tokens=3, max_tokens=5)  # 1 block to start, 2 to finish
+    sim.add("b", prompt_tokens=3, max_tokens=5)
+    sim.add("e", prompt_tokens=1, max_tokens=1)  # waits: the batch is full
+
+    assert sim.step().emitted == {"a": 0, "b": 0}
+
+    second = sim.step()  # a takes the last free block, b finds none and preempts itself
+    assert second.preempted == ["b"]
+    assert second.emitted == {"a": 1}
+
+    # b is now the head of waiting, ahead of e. It needs 2 blocks and only 1 is free,
+    # so FIFO admission stops there and e, which would fit, stays behind it.
+    third = sim.step()
+    assert third.emitted == {"a": 2}
+    assert sim.snapshot().waiting == 2
+
+    results = [third, *_run_to_completion(sim)]
+    resumed = next(r for r in results if "b" in r.emitted)
+    assert list(resumed.emitted) == ["b", "e"]
+    assert resumed.emitted == {"b": 1, "e": 0}
