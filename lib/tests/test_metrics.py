@@ -1,5 +1,5 @@
 import pytest
-from labkit.metrics import ALLOWED_LABELS, counter, histogram, render
+from labkit.metrics import ALLOWED_LABELS, counter, gauge, histogram, render
 from prometheus_client import CollectorRegistry
 
 
@@ -94,3 +94,75 @@ def test_histogram_accepts_tokens_suffix_and_custom_buckets():
     text = render(registry).decode()
     assert 'lab_prompt_tokens_bucket{backend="fake",le="100.0"} 1.0' in text
     assert 'lab_prompt_tokens_bucket{backend="fake",le="10.0"} 0.0' in text
+
+
+def test_valid_gauge_renders_through_render():
+    registry = CollectorRegistry()
+    inflight = gauge("lab_inflight_tokens", "In-flight tokens.", registry=registry)
+
+    inflight.set(0)
+
+    text = render(registry).decode()
+    assert "# TYPE lab_inflight_tokens gauge" in text
+    assert "lab_inflight_tokens 0.0" in text
+
+
+def test_gauge_set_inc_and_dec_change_rendered_value():
+    registry = CollectorRegistry()
+    running = gauge(
+        "lab_running_requests", "Running requests.", labels=("backend",), registry=registry
+    )
+    child = running.labels(backend="fake")
+
+    child.set(5)
+    assert 'lab_running_requests{backend="fake"} 5.0' in render(registry).decode()
+
+    child.inc()
+    child.inc(2)
+    assert 'lab_running_requests{backend="fake"} 8.0' in render(registry).decode()
+
+    child.dec(3)
+    assert 'lab_running_requests{backend="fake"} 5.0' in render(registry).decode()
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "lab_inflight_tokens",
+        "lab_running_requests",
+        "lab_queue_wait_seconds",
+        "lab_cache_hit_ratio",
+        "lab_ready_replicas",
+    ],
+)
+def test_gauge_accepts_each_allowed_suffix(name):
+    registry = CollectorRegistry()
+    gauge(name, "Gauge.", registry=registry).set(1)
+
+    assert f"{name} 1.0" in render(registry).decode()
+
+
+def test_gauge_rejects_name_without_lab_prefix():
+    with pytest.raises(ValueError, match="lab_"):
+        gauge("inflight_tokens", "In-flight tokens.", registry=CollectorRegistry())
+
+
+def test_gauge_rejects_name_ending_in_total():
+    with pytest.raises(ValueError, match="must not end in '_total'"):
+        gauge("lab_requests_total", "Requests.", registry=CollectorRegistry())
+
+
+@pytest.mark.parametrize("name", ["lab_inflight", "lab_queue_depth", "lab_latency_ms"])
+def test_gauge_rejects_name_without_allowed_suffix(name):
+    with pytest.raises(ValueError, match="_replicas"):
+        gauge(name, "Gauge.", registry=CollectorRegistry())
+
+
+def test_gauge_rejects_label_outside_allowed_labels():
+    with pytest.raises(ValueError, match="request_id"):
+        gauge(
+            "lab_inflight_tokens",
+            "In-flight tokens.",
+            labels=("service", "request_id"),
+            registry=CollectorRegistry(),
+        )
