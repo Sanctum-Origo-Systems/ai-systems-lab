@@ -39,6 +39,10 @@ class Queue(Protocol):
 
     def change_visibility(self, receipt: str, timeout: float) -> None: ...
 
+    def approximate_depth(self) -> int:
+        """Return how many messages are visible now, not counting those in flight."""
+        ...
+
 
 @dataclass
 class _Entry:
@@ -120,6 +124,10 @@ class InMemoryQueue:
 
     def change_visibility(self, receipt: str, timeout: float) -> None:
         self._lookup(receipt).visible_at = self._clock() + timeout
+
+    def approximate_depth(self) -> int:
+        now = self._clock()
+        return sum(1 for entry in self._entries.values() if now >= entry.visible_at)
 
     def _lookup(self, receipt: str) -> _Entry:
         message_id = self._by_receipt.get(receipt)
