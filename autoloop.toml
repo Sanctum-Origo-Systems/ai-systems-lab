@@ -34,8 +34,8 @@ protected_paths = [
 ]
 
 auto_merge = false
-# AutoLoop's per-module metrics only recognize src/<app>/ at the repo root. Here every PR
-# would land in one "other" bucket, so use repo-level metrics.
+# Promotion stays repo-level: per-module volume is too low to reach the floor. Per-module
+# eval metrics come from [eval] module_prefixes below.
 auto_merge_promotion_level = "repo"
 
 triage_labels = [
@@ -53,7 +53,12 @@ triage_labels = [
 isolation = "worktree"   # each run gets its own worktree under ~/.autoloop/<hash>/worktrees/
 
 [jev]
-mode = "off"             # no OpenRouter key on the home PC
+# Shadow: log a Jev prediction next to each triage and auto-merge decision, change nothing.
+# The key comes from the OPENROUTER_API_KEY env var and is never stored in the repo.
+# Without it, AutoLoop logs the error and carries on.
+mode = "shadow"
 
 [eval]
 fixup_ignore = ["uv.lock", "**/RESULTS.md"]
+# Longest matching prefix wins; anything else counts as "other".
+module_prefixes = ["lib/", "01-inference-serving/", "deploy/"]
