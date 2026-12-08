@@ -30,8 +30,41 @@ tail latency and goodput.
 
 ## Backends and the engine simulator
 
-TODO: the backend interface, the real model server, the fake backend, and how the
-simulator models batching and token throughput.
+TODO: the backend interface, the real model server and the fake backend.
+
+### Engine simulator
+
+`sim/engine.py` holds `EngineSim`, a deterministic model of an engine that schedules
+once per iteration. A fake backend with a fixed delay never queues and never runs out
+of KV cache, so the admission layer, the autoscaler and diagnosis code can't fail
+against it the way they fail against a real engine. The simulator can.
+
+It has no clock, no randomness and no asyncio. The caller calls `step()`, and each
+call is one engine iteration. Identical inputs give identical `StepResult`s, so tests
+can assert exact token and preemption sequences.
+
+KV memory is a pool of `total_blocks = kv_budget_bytes // (kv_bytes_per_token * block_size)`
+blocks, and `kv_bytes_per_token(layers, kv_heads, head_dim)` sizes a model's cache.
+Each step:
+
+1. **Admit.** While fewer than `max_num_seqs` run, the head of the waiting queue is
+   admitted if blocks for its prompt, its generated tokens and one more fit.
+   Admission is strictly FIFO, so a large head blocks smaller sequences behind it.
+   Admitted tokens count as `prefill_tokens`, so a re-admitted preempted sequence
+   pays for recomputing its context.
+2. **Decode.** Each running sequence emits one token in admission order. When a token
+   needs a new block and none is free, the most recently admitted sequence is
+   preempted: its blocks are freed and it goes back to the front of the queue.
+3. **Finish.** Sequences that reach `max_tokens` free their blocks, and the next step
+   refills their slots (continuous batching).
+
+`add()` rejects a sequence that can't fit in the whole cache even alone, because it
+would preempt itself forever and stall the FIFO queue. `abort()` frees blocks at once.
+
+Trade-offs: every token costs one step whatever the batch size, prefill costs no
+extra steps, and preemption always recomputes rather than swaps. The simulator
+models scheduling and memory pressure, not latency. Callers that need time map
+steps to seconds themselves.
 
 ## Async jobs
 
