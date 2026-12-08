@@ -1,13 +1,15 @@
 """Prometheus metrics that follow the lab naming and label rules.
 
 Every metric name starts with `lab_`. Counters end in `_total`; histograms end in
-`_seconds` or `_tokens`. Labels come from a fixed, bounded set so no metric can grow
-one time series per request. Services serve `render(registry)` from `/metrics`.
+`_seconds` or `_tokens`. Gauges never end in `_total` and end in `_tokens`,
+`_requests`, `_seconds`, `_ratio` or `_replicas`. Labels come from a fixed, bounded
+set so no metric can grow one time series per request. Services serve
+`render(registry)` from `/metrics`.
 """
 
 from collections.abc import Sequence
 
-from prometheus_client import CollectorRegistry, Counter, Histogram, generate_latest
+from prometheus_client import CollectorRegistry, Counter, Gauge, Histogram, generate_latest
 from prometheus_client.registry import REGISTRY
 
 ALLOWED_LABELS = frozenset({"service", "backend", "priority", "decision", "status"})
@@ -15,6 +17,7 @@ ALLOWED_LABELS = frozenset({"service", "backend", "priority", "decision", "statu
 PREFIX = "lab_"
 COUNTER_SUFFIX = "_total"
 HISTOGRAM_SUFFIXES = ("_seconds", "_tokens")
+GAUGE_SUFFIXES = ("_tokens", "_requests", "_seconds", "_ratio", "_replicas")
 
 
 def _registry(registry: CollectorRegistry | None) -> CollectorRegistry:
@@ -57,6 +60,21 @@ def histogram(
         raise ValueError(f"histogram name {name!r} must end in one of {HISTOGRAM_SUFFIXES}")
     kwargs = {} if buckets is None else {"buckets": tuple(buckets)}
     return Histogram(name, doc, labelnames=tuple(labels), registry=_registry(registry), **kwargs)
+
+
+def gauge(
+    name: str,
+    documentation: str,
+    labels: Sequence[str] = (),
+    registry: CollectorRegistry | None = None,
+) -> Gauge:
+    """Create a Gauge named `lab_*` with a unit or count suffix and bounded labels."""
+    _check_common(name, labels)
+    if name.endswith(COUNTER_SUFFIX):
+        raise ValueError(f"gauge name {name!r} must not end in {COUNTER_SUFFIX!r}")
+    if not name.endswith(GAUGE_SUFFIXES):
+        raise ValueError(f"gauge name {name!r} must end in one of {GAUGE_SUFFIXES}")
+    return Gauge(name, documentation, labelnames=tuple(labels), registry=_registry(registry))
 
 
 def render(registry: CollectorRegistry) -> bytes:
