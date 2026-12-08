@@ -4,7 +4,7 @@ version = "0.1.0"
 description = "Small, working versions of common AI system designs, with measured trade-offs."
 readme = "README.md"
 requires-python = ">=3.13"
-dependencies = ["labkit"]
+dependencies = ["labkit", "lab-serving"]
 
 [dependency-groups]
 dev = ["pytest>=8", "ruff>=0.8"]
@@ -14,11 +14,12 @@ package = false
 
 [tool.uv.sources]
 labkit = { workspace = true }
+lab-serving = { workspace = true }
 
 [tool.uv.workspace]
 # Explicit members only: uv rejects a member without a pyproject.toml.
 # Add each workstream when it starts. 00-foundation is docs only.
-members = ["lib"]
+members = ["lib", "01-inference-serving"]
 
 [tool.ruff]
 line-length = 100
@@ -29,7 +30,7 @@ select = ["E", "F", "W", "I", "B", "UP"]
 
 [tool.pytest.ini_options]
 addopts = "--import-mode=importlib -m 'not gpu and not aws'"
-testpaths = ["lib/tests", "scripts/tests", "deploy/lambda/ttl_alert/tests", "deploy/terraform/modules/ttl-alert/tests", "deploy/terraform/tests"]       # add each workstream's tests/ when it starts
+testpaths = ["lib/tests", "01-inference-serving/tests", "scripts/tests", "deploy/lambda/ttl_alert/tests", "deploy/terraform/modules/ttl-alert/tests", "deploy/terraform/tests"]       # add each workstream's tests/ when it starts
 markers = [
   "gpu: needs the 4090 and a running model server (run by hand)",
   "aws: needs the lab AWS profile (run by hand)",
