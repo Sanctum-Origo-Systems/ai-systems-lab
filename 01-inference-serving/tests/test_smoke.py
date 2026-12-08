@@ -20,6 +20,8 @@ def test_version_is_semver():
 def test_subpackage_imports(name):
     module = importlib.import_module(f"lab_serving.{name}")
     assert module.__name__ == f"lab_serving.{name}"
+    # A directory without __init__.py imports as a namespace package (__file__ is None).
+    assert module.__file__ is not None, f"lab_serving/{name}/__init__.py is missing"
 
 
 @pytest.mark.anyio
