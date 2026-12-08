@@ -66,6 +66,12 @@ class SqsQueue:
                 QueueUrl=self._url, ReceiptHandle=receipt, VisibilityTimeout=int(timeout)
             )
 
+    def approximate_depth(self) -> int:
+        response = self._client.get_queue_attributes(
+            QueueUrl=self._url, AttributeNames=["ApproximateNumberOfMessages"]
+        )
+        return int(response["Attributes"]["ApproximateNumberOfMessages"])
+
 
 def _to_message(raw: dict[str, Any]) -> Message:
     return Message(
