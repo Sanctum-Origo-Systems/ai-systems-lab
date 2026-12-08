@@ -148,7 +148,7 @@ def test_gauge_rejects_name_without_lab_prefix():
 
 
 def test_gauge_rejects_name_ending_in_total():
-    with pytest.raises(ValueError, match="_total"):
+    with pytest.raises(ValueError, match="must not end in '_total'"):
         gauge("lab_requests_total", "Requests.", registry=CollectorRegistry())
 
 
