@@ -16,7 +16,7 @@ TEST_S3_COMPOSE := docker compose -f deploy/compose/test-s3.yaml
 # macOS ships bash 3.2; check-bash32 runs the scripts under it. Pinned by digest (bash:3.2).
 BASH32_IMAGE := bash:3.2@sha256:2556c2da19c32c1614d318645c73a7bf64d38be21cf69e98e3ca51f053983719
 
-.PHONY: help verify check-bash32 up down clean test-deps test-deps-down test-s3-live bench push tf-plan tf-apply tf-destroy
+.PHONY: help verify check-bash32 up down clean test-deps test-deps-down test-s3-live bench push tf-plan tf-apply tf-destroy loop-report
 
 # Compose files for WS: 00 is the shared base (plus obs with OBS=1); any other
 # workstream uses its own <WS>-<name>/compose.yaml.
@@ -103,3 +103,9 @@ tf-destroy: ## Destroy Terraform root WS (asks for confirmation)
 	$(check_tf)
 	$(TF) init -backend-config=backend.hcl -input=false
 	$(TF) destroy
+
+# The Jev report needs OPENROUTER_API_KEY. The key is tested at make level with
+# $(value ...), so the recipe (and `make -n`) changes with it but never contains it.
+loop-report: ## Publish EVAL.md, then JEV.md (skipped without OPENROUTER_API_KEY)
+	autoloop eval --publish --pr
+	$(if $(strip $(value OPENROUTER_API_KEY)),autoloop jev-report --publish --pr,@echo "OPENROUTER_API_KEY is not set: skipping the Jev report (JEV.md)" >&2)

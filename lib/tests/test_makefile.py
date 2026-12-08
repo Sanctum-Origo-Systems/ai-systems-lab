@@ -24,6 +24,7 @@ TARGETS = [
     "tf-plan",
     "tf-apply",
     "tf-destroy",
+    "loop-report",
 ]
 STUB_MSG = "not yet: arrives with workstream 01 / 00 Task 11"
 
@@ -314,3 +315,74 @@ def test_no_auto_approve():
 def test_tfplan_is_git_ignored():
     gitignore = MAKEFILE.parent / ".gitignore"
     assert "tfplan" in gitignore.read_text().splitlines()
+
+
+EVAL_CMD = "autoloop eval --publish --pr"
+JEV_CMD = "autoloop jev-report --publish --pr"
+FAKE_KEY = "fake-openrouter-key-not-real"
+JEV_SKIP_MSG = "skipping the Jev report"
+
+
+def key_env(key: str | None) -> dict[str, str]:
+    env = {k: v for k, v in os.environ.items() if k != "OPENROUTER_API_KEY"}
+    if key is not None:
+        env["OPENROUTER_API_KEY"] = key
+    return env
+
+
+def test_loop_report_is_in_help(repo: Path):
+    out = make(repo, "help").stdout
+    [line] = [line for line in out.splitlines() if line.split()[:1] == ["loop-report"]]
+    assert "EVAL.md" in line
+    assert "JEV.md" in line
+
+
+def test_loop_report_with_key_publishes_eval_then_jev(repo: Path):
+    result = make(repo, "-n", "loop-report", env=key_env(FAKE_KEY))
+    assert result.returncode == 0, result.stderr
+    out = result.stdout
+    assert out.index(EVAL_CMD) < out.index(JEV_CMD)
+    assert JEV_SKIP_MSG not in out
+    assert FAKE_KEY not in out + result.stderr
+
+
+@pytest.mark.parametrize("key", [None, "", "   "])
+def test_loop_report_without_key_skips_jev(repo: Path, key: str | None):
+    result = make(repo, "-n", "loop-report", env=key_env(key))
+    assert result.returncode == 0, result.stderr
+    assert EVAL_CMD in result.stdout
+    assert "jev-report" not in result.stdout
+    assert JEV_SKIP_MSG in result.stdout
+
+
+def test_loop_report_key_with_make_syntax_is_not_expanded(repo: Path):
+    # A key that looks like make syntax must neither run nor reach the recipe text.
+    key = "$(error leaked)$(shell echo leaked)"
+    result = make(repo, "-n", "loop-report", env=key_env(key))
+    assert result.returncode == 0, result.stderr
+    assert JEV_CMD in result.stdout
+    assert "leaked" not in result.stdout + result.stderr
+
+
+@pytest.mark.parametrize("key", [None, FAKE_KEY])
+def test_loop_report_runs_from_repo_root_and_never_prints_the_key(
+    repo: Path, tmp_path_factory: pytest.TempPathFactory, key: str | None
+):
+    # A fake autoloop on PATH: logs its cwd and args, then exits 0. No real autoloop runs.
+    bin_dir = tmp_path_factory.mktemp("bin")
+    log = bin_dir / "calls"
+    fake = bin_dir / "autoloop"
+    fake.write_text(f'#!/bin/sh\necho "$(pwd -P) $*" >> "{log}"\n')
+    fake.chmod(0o755)
+    env = key_env(key)
+    env["PATH"] = f"{bin_dir}{os.pathsep}{env['PATH']}"
+    result = make(repo, "loop-report", env=env)
+    assert result.returncode == 0, result.stderr
+    root = repo.resolve()
+    expected = [f"{root} eval --publish --pr"]
+    if key:
+        expected.append(f"{root} jev-report --publish --pr")
+    else:
+        assert JEV_SKIP_MSG in result.stderr
+    assert log.read_text().splitlines() == expected
+    assert FAKE_KEY not in result.stdout + result.stderr
