@@ -23,6 +23,33 @@ All Python lives in `src/lab_serving/`:
 Tests live in `tests/` and run offline with the fake backend and labkit's in-memory
 Queue and ObjectStore.
 
+## Configuration
+
+Every 01 service loads `ServingSettings` (`settings.py`) from `LAB_*` environment
+variables and builds its parts in `composition.py`, the one place that reads settings
+to choose adapters. Business code takes the built objects and never reads the
+environment.
+
+| Variable | Default | Choices | Requires |
+|---|---|---|---|
+| `LAB_INFERENCE_BACKEND` | `fake` | `fake`, `vllm`, `bedrock` | `LAB_VLLM_BASE_URL` for `vllm`, `LAB_BEDROCK_MODEL_ID` for `bedrock` |
+| `LAB_ADMISSION_POLICY` | `token_budget` | `token_budget` | |
+| `LAB_QUEUE_BACKEND` | `memory` | `memory`, `sqs` | `LAB_JOB_QUEUE_URL` for `sqs` |
+| `LAB_OBJECT_STORE_BACKEND` | `memory` | `memory`, `s3` | `LAB_RESULTS_BUCKET` for `s3` |
+| `LAB_AUTOSCALER_ACTUATOR` | `dry_run` | `dry_run`, `asg` | `LAB_ASG_NAME` for `asg` |
+| `LAB_HTTP_HOST`, `LAB_HTTP_PORT` | `127.0.0.1`, `8080` | | |
+| `LAB_SERVICE_NAME` | `lab-serving` | | |
+
+A missing required variable, or a value outside the choices, raises `SettingsError`
+at startup naming the variable, so a bad combination fails before the service takes
+traffic. `build_backend` looks the backend up in `BACKEND_BUILDERS`. Only `fake` is
+registered so far, so a valid `vllm` or `bedrock` configuration still fails in
+`build_backend` with an error naming `LAB_INFERENCE_BACKEND`. The fake backend uses a
+Qwen2.5-7B-shaped KV cache (57,344 bytes per token) sized by `LAB_FAKE_KV_BUDGET_TOKENS`
+(default 131,072), with `LAB_FAKE_MAX_NUM_SEQS` (default 256) and `LAB_FAKE_STEP_MS`
+(default 10). Building the SQS and S3 adapters only creates boto3 clients, which make
+no network call until first use.
+
 ## Admission
 
 TODO: what is admitted, queued or rejected, on what signal, and the trade-off between
