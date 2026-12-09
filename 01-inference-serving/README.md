@@ -175,22 +175,29 @@ python -m lab_serving.bench.replay bench/traces/burst.jsonl
 ```
 
 `bench/traces/burst.jsonl` is synthetic: steady load, a burst where queue depth rises
-first, then engine waiting, then KV usage, and then a decline. Demand first exceeds one
-replica at t=120. With the CLI's policy (target 4, `kv_high` 0.8, `kv_low` 0.3,
+first, then engine waiting, then KV usage, then a decline and a quiet tail long enough
+for every signal to scale back to one replica. Demand first exceeds one replica at
+t=120 and peaks at 4. With the CLI's policy (target 4, `kv_high` 0.8, `kv_low` 0.3,
 cooldown 60 s, 1 to 8 replicas):
 
-| Signal | Lead time (s) | Decisions |
-|---|---|---|
-| `queue_depth` | 20 | 9 |
-| `waiting` | 10 | 8 |
-| `kv` | -10 | 10 |
+| Signal | Lead time (s) | Decisions | Peak replicas | Back to 1 at (s) |
+|---|---|---|---|---|
+| `queue_depth` | 20 | 11 | 8 | 610 |
+| `waiting` | 10 | 8 | 5 | 430 |
+| `kv` | -10 | 12 | 7 | 590 |
 
 Queue depth leads because jobs pile up before an engine admits them. KV usage crosses
-`kv_high` only once the engines are full, which is after the need. It also adds just one
-replica per decision while it stays high, so it overshoots: it reached 7 replicas
-against a peak demand of 4, and then needed more scale-downs to recover. The replay
-measures each signal alone and with instant actuation. It shows which signal moves
-first, not how the combined policy behaves or how long a cold start takes.
+`kv_high` only once the engines are full, which is after the need, and then adds one
+replica per decision while it stays high.
+
+All three signals overshoot the peak demand of 4. The trace's `demand_replicas` is a
+separate estimate of need, and the policy's target of 4 per replica is not calibrated
+to it: at the peak queue depth of 34, the target asks for 9 replicas, clamped to 8.
+Overshoot here measures the target setting as much as the signal. Each extra replica
+also takes one cooldown (60 s) to remove, so the Decisions column grows with the
+overshoot. The replay measures each signal alone, with instant actuation. It shows
+which signal moves first, not how the combined policy behaves or how long a cold start
+takes.
 
 ## Experiments
 

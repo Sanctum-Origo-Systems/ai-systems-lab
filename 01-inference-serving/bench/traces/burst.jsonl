@@ -35,3 +35,12 @@
 {"t": 470, "queue_depth": 1, "waiting": 1, "kv_cache_usage": 0.25, "demand_replicas": 1}
 {"t": 490, "queue_depth": 1, "waiting": 1, "kv_cache_usage": 0.25, "demand_replicas": 1}
 {"t": 510, "queue_depth": 1, "waiting": 1, "kv_cache_usage": 0.25, "demand_replicas": 1}
+{"t": 530, "queue_depth": 1, "waiting": 1, "kv_cache_usage": 0.25, "demand_replicas": 1}
+{"t": 550, "queue_depth": 1, "waiting": 1, "kv_cache_usage": 0.25, "demand_replicas": 1}
+{"t": 570, "queue_depth": 1, "waiting": 1, "kv_cache_usage": 0.25, "demand_replicas": 1}
+{"t": 590, "queue_depth": 1, "waiting": 1, "kv_cache_usage": 0.25, "demand_replicas": 1}
+{"t": 610, "queue_depth": 1, "waiting": 1, "kv_cache_usage": 0.25, "demand_replicas": 1}
+{"t": 630, "queue_depth": 1, "waiting": 1, "kv_cache_usage": 0.25, "demand_replicas": 1}
+{"t": 650, "queue_depth": 1, "waiting": 1, "kv_cache_usage": 0.25, "demand_replicas": 1}
+{"t": 670, "queue_depth": 1, "waiting": 1, "kv_cache_usage": 0.25, "demand_replicas": 1}
+{"t": 690, "queue_depth": 1, "waiting": 1, "kv_cache_usage": 0.25, "demand_replicas": 1}

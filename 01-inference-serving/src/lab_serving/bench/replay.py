@@ -1,7 +1,7 @@
 """Replay a load trace through the autoscaler policy, one signal at a time.
 
-Experiment 8 asks which leading signal scales up earliest under the same load.
-replay() answers that without services: it feeds each trace row to a
+Which leading signal scales up earliest under the same load? replay() answers
+that without services: it feeds each trace row to a
 ScalePolicy built on a VirtualClock, with only the chosen signal non-zero, and
 records every change in replica count.
 

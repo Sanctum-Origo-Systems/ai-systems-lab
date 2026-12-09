@@ -242,10 +242,17 @@ def test_cli_prints_signal_lead_time_and_decision_count_per_signal():
         assert table[signal] == [f"{lead_time_s(trace, decisions):g}", str(len(decisions))]
     # Burst trace: demand exceeds 1 replica at t=120.
     assert table == {
-        "queue_depth": ["20", "9"],
+        "queue_depth": ["20", "11"],
         "waiting": ["10", "8"],
-        "kv": ["-10", "10"],
+        "kv": ["-10", "12"],
     }
+
+
+@pytest.mark.parametrize("signal", SIGNALS)
+def test_burst_trace_tail_lets_every_signal_return_to_one_replica(signal):
+    decisions = replay(load_trace(BURST), default_policy, signal)
+    assert decisions[-1].desired == 1
+    assert max(d.desired for d in decisions) <= 8
 
 
 def test_cli_prints_a_dash_when_there_is_no_lead_time(tmp_path):
