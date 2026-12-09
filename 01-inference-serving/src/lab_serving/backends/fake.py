@@ -17,7 +17,9 @@ Each stream yields one ``token`` event per emitted token, with text ``" tok{n}"`
 for the 0-based token index n, then ``usage`` and ``done`` with
 ``finish_reason="length"``: the simulator always generates max_tokens. Closing a
 stream before ``done``, with ``aclose()`` or by cancelling the consuming task,
-calls ``sim.abort()`` so its batch slot and KV blocks are freed at once.
+calls ``sim.abort()`` so its batch slot and KV blocks are freed at once. A
+request_id can be reused once its stream ends, but not while it is open. If the
+driver fails, every open stream raises BackendError and the next stream restarts it.
 """
 
 import asyncio
@@ -34,8 +36,9 @@ from lab_serving.clock import Clock
 from lab_serving.sim.engine import EngineSim, SimConfig
 from lab_serving.sim.metrics import kv_cache_usage, render_vllm_metrics
 
-# Queue item that tells a stream its sequence has finished.
+# Queue items that tell a stream its sequence has finished, or that the driver failed.
 _FINISHED = -1
+_DRIVER_FAILED = -2
 
 
 class FakeBackend:
@@ -65,6 +68,14 @@ class FakeBackend:
 
     async def stream(self, request: GenerateRequest) -> AsyncIterator[StreamEvent]:
         seq_id = request.request_id
+        if seq_id in self._streams:
+            raise BackendError(f"request_id {seq_id!r} already has an open stream")
+        context = request.prompt_tokens + request.max_tokens
+        if context > self.capabilities.max_context_tokens:
+            raise BackendError(
+                f"prompt_tokens + max_tokens = {context} exceeds max_context_tokens "
+                f"{self.capabilities.max_context_tokens}"
+            )
         try:
             self.sim.add(seq_id, request.prompt_tokens, request.max_tokens)
         except ValueError as exc:
@@ -81,10 +92,14 @@ class FakeBackend:
                 if index == _FINISHED:
                     finished = True
                     break
+                if index == _DRIVER_FAILED:
+                    raise BackendError("fake engine driver failed")
                 output_tokens += 1
                 yield StreamEvent(kind="token", text=f" tok{index}")
         finally:
-            del self._streams[seq_id]
+            # Only remove our own entry: never another stream's.
+            if self._streams.get(seq_id) is inbox:
+                del self._streams[seq_id]
             if not finished:
                 self.sim.abort(seq_id)
         yield StreamEvent(
@@ -109,19 +124,29 @@ class FakeBackend:
         return True
 
     async def _drive(self) -> None:
-        while True:
-            snapshot = self.sim.snapshot()
-            if snapshot.running == 0 and snapshot.waiting == 0:
-                self._driver = None
-                return
-            result = self.sim.step()
-            # Bind tokens to the streams that exist now, so a stream that closes during
-            # the sleep and a new stream reusing its request_id never get mixed up.
-            inboxes = dict(self._streams)
-            await self._clock.sleep(
-                self._step_seconds + result.prefill_tokens * self._prefill_seconds_per_token
-            )
-            for seq_id, index in result.emitted.items():
-                inboxes[seq_id].put_nowait(index)
-            for seq_id in result.finished:
-                inboxes[seq_id].put_nowait(_FINISHED)
+        try:
+            while True:
+                snapshot = self.sim.snapshot()
+                if snapshot.running == 0 and snapshot.waiting == 0:
+                    return
+                result = self.sim.step()
+                # Bind tokens to the streams that exist now, so a stream that closes
+                # during the sleep and a new stream reusing its request_id never get
+                # mixed up.
+                inboxes = dict(self._streams)
+                await self._clock.sleep(
+                    self._step_seconds + result.prefill_tokens * self._prefill_seconds_per_token
+                )
+                for seq_id, index in result.emitted.items():
+                    if (inbox := inboxes.get(seq_id)) is not None:
+                        inbox.put_nowait(index)
+                for seq_id in result.finished:
+                    if (inbox := inboxes.get(seq_id)) is not None:
+                        inbox.put_nowait(_FINISHED)
+        except Exception:
+            # Wake every open stream with an error instead of leaving it waiting forever.
+            for inbox in self._streams.values():
+                inbox.put_nowait(_DRIVER_FAILED)
+            raise
+        finally:
+            self._driver = None

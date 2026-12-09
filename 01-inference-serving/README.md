@@ -122,13 +122,18 @@ use. It runs an `EngineSim` and maps its steps to time on the injected clock.
 
 - `stream(request)` adds the request to the simulator. The stream yields one `token`
   event per emitted token (text `" tok{n}"`), then `usage` and `done` with
-  `finish_reason="length"`. A request the cache could never hold raises `BackendError`.
+  `finish_reason="length"`. `stream()` raises `BackendError` for a request the cache
+  could never hold, one whose `prompt_tokens + max_tokens` exceeds `max_context_tokens`,
+  or a `request_id` that still has an open stream. An id can be reused once its stream
+  ends.
 - One driver task advances the simulator while it holds any sequence: `step()`, then
   `clock.sleep(step_seconds + prefill_tokens * prefill_seconds_per_token)`, then each
   stream gets the tokens of that step. A step that admits a long prompt delays the next
   token of every running stream.
 - Closing a stream before `done`, with `aclose()` or by cancelling the consuming task,
-  calls `sim.abort()`, which frees its batch slot and KV blocks at once.
+  calls `sim.abort()`, which frees its batch slot and KV blocks at once. If the driver
+  task fails, every open stream raises `BackendError`, and the next stream starts a new
+  driver.
 - `engine_metrics()` converts the simulator snapshot to `EngineMetrics`, and
   `metrics_text()` renders it with `render_vllm_metrics`. Capabilities report
   `engine_metrics=True` and `prefix_caching=False`. `health()` is always true.

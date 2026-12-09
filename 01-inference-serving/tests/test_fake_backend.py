@@ -276,3 +276,117 @@ def test_request_the_cache_cannot_hold_raises_backend_error():
             await anext(backend.stream(req("huge", max_tokens=100)))
 
     asyncio.run(main())
+
+
+def test_request_id_can_be_reused_after_its_stream_finishes():
+    async def main():
+        backend, clock = make()
+        log = []
+        first = await collect(backend, clock, req("x", max_tokens=2), log)
+        second = await collect(backend, clock, req("x", max_tokens=3), log)
+        third = await collect(backend, clock, req("y", max_tokens=1), log)
+        return first, second, third
+
+    first, second, third = asyncio.run(main())
+    for events in (first, second, third):
+        check_stream_contract(events)
+    assert [e.text for e in second if e.kind == "token"] == [" tok0", " tok1", " tok2"]
+    assert [e.text for e in third if e.kind == "token"] == [" tok0"]
+
+
+async def _drain(stream):
+    return [event async for event in stream]
+
+
+def test_reusing_an_open_request_id_is_rejected_and_later_streams_still_run():
+    async def main():
+        backend, clock = make()
+        first = backend.stream(req("x", max_tokens=2))
+        # Read both tokens but not the end marker, so the simulator has dropped "x"
+        # while its stream is still open.
+        tokens = [await anext(first), await anext(first)]
+        await clock.sleep(STEP * 5)
+        with pytest.raises(BackendError):
+            await anext(backend.stream(req("x", max_tokens=2)))
+        rest = await asyncio.wait_for(_drain(first), 5)
+        log = []
+        later = await asyncio.wait_for(collect(backend, clock, req("y", max_tokens=2), log), 5)
+        return tokens + rest, later
+
+    first_events, later = asyncio.run(main())
+    check_stream_contract(first_events)
+    check_stream_contract(later)
+    assert [e.kind for e in later].count("token") == 2
+
+
+def test_driver_failure_errors_open_streams_and_the_next_stream_restarts_it():
+    async def main():
+        backend, clock = make()
+        real_step = backend.sim.step
+        calls = 0
+
+        def failing_step():
+            nonlocal calls
+            calls += 1
+            if calls == 2:
+                raise RuntimeError("boom")
+            return real_step()
+
+        backend.sim.step = failing_step
+
+        async def drain():
+            async for _ in backend.stream(req("a", max_tokens=5)):
+                pass
+
+        with pytest.raises(BackendError):
+            await asyncio.wait_for(drain(), 5)
+        log = []
+        later = await asyncio.wait_for(collect(backend, clock, req("b", max_tokens=2), log), 5)
+        return later
+
+    later = asyncio.run(main())
+    check_stream_contract(later)
+
+
+def test_request_longer_than_max_context_tokens_raises_backend_error():
+    async def main():
+        backend, clock = make(max_context_tokens=10)
+        with pytest.raises(BackendError):
+            await anext(backend.stream(req("long", max_tokens=7, prompt_tokens=4)))
+        assert backend.sim.snapshot().waiting == 0
+        assert backend.sim.snapshot().running == 0
+        log = []
+        return await collect(backend, clock, req("fits", max_tokens=6, prompt_tokens=4), log)
+
+    events = asyncio.run(main())
+    check_stream_contract(events)
+
+
+def test_a_stream_reopened_while_the_driver_sleeps_gets_only_its_own_tokens():
+    async def main():
+        backend, clock = make()
+        first = backend.stream(req("x", max_tokens=5))
+        await anext(first)
+        # The driver has already stepped "x" again and is sleeping on the clock.
+        await first.aclose()
+        log = []
+        return await asyncio.wait_for(collect(backend, clock, req("x", max_tokens=3), log), 5)
+
+    events = asyncio.run(main())
+    check_stream_contract(events)
+    assert [e.text for e in events if e.kind == "token"] == [" tok0", " tok1", " tok2"]
+
+
+@pytest.mark.parametrize(
+    "kwargs", [{"step_seconds": -0.001}, {"prefill_seconds_per_token": -0.001}]
+)
+def test_negative_timings_are_rejected(kwargs):
+    with pytest.raises(ValueError):
+        FakeBackend(ROOMY, VirtualClock(start=START), **kwargs)
+
+
+def test_zero_timings_are_allowed():
+    backend = FakeBackend(
+        ROOMY, VirtualClock(start=START), step_seconds=0.0, prefill_seconds_per_token=0.0
+    )
+    assert backend.name == "fake"
