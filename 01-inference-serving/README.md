@@ -73,7 +73,35 @@ guarantees.
 
 ## Autoscaler
 
-TODO: the scaling signal, the policy, and the cost of reacting too fast or too slow.
+`autoscaler/policy.py` holds `ScalePolicy`, which turns `Signals` into a
+`ScaleDecision(desired, reason)`. GPU and CPU utilization rise only after work is
+already running, so they show demand late. The policy reads signals that rise first:
+`queue_depth` (jobs in the job queue), `waiting` (requests the engines have admitted
+but not started) and `kv_cache_usage`. `Signals` has no utilization field.
+
+Each `decide(signals)`:
+
+1. **From zero.** With 0 replicas, any backlog (`queue_depth + waiting`) above 0
+   asks for 1 replica. The next decision sizes the pool.
+2. **Up.** If backlog per replica is above `target_backlog_per_replica`, ask for
+   `ceil(backlog / target)`. If `kv_cache_usage` is above `kv_high`, ask for one
+   more replica. When both fire, the larger count wins.
+3. **Down.** Every signal has a low mark. For KV it is `kv_low`. For backlog it is
+   what one fewer replica can hold at the target, so a scale-down can't trigger a
+   scale-up on the next call. Once every signal has stayed below its low mark for
+   `scale_down_cooldown_s` on the injected clock, ask for one fewer replica.
+   Each scale-down starts a new cooldown.
+4. **Hold** otherwise. The result is always clamped to `[min_replicas, max_replicas]`.
+
+Scale-up happens right away and scale-down is slow and one replica at a time. After a
+quiet spell, idle replicas cost money for the cooldown, but each brief dip doesn't
+lead to a cold start. The cooldown and `kv_low < kv_high` gap stop the policy from
+flapping.
+
+`autoscaler/actuator.py` defines the `ScaleActuator` port, `set_desired(n, reason)`.
+Locally the only implementation is `DryRunActuator(stream)`. It writes one JSON line
+`{"ts", "desired", "reason"}` per decision and changes nothing else, so running the
+autoscaler locally only logs its decisions.
 
 ## Experiments
 
