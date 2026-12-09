@@ -256,3 +256,9 @@ def test_cli_prints_a_dash_when_there_is_no_lead_time(tmp_path):
     main([str(trace)], out=out)
     rows = [line.split() for line in out.getvalue().splitlines()[1:]]
     assert rows == [["queue_depth", "-", "0"], ["waiting", "-", "0"], ["kv", "-", "0"]]
+
+
+def test_is_scale_up_only_when_desired_exceeds_previous():
+    assert ReplayDecision(t=0, previous=1, desired=2, reason="up").is_scale_up
+    assert not ReplayDecision(t=0, previous=2, desired=2, reason="same").is_scale_up
+    assert not ReplayDecision(t=0, previous=2, desired=1, reason="down").is_scale_up
