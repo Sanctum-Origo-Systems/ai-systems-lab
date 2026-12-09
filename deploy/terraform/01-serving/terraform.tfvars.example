@@ -4,5 +4,12 @@ inference_backend  = "vllm"
 vpc_id             = "vpc-0123456789abcdef0"
 private_subnet_ids = ["subnet-0123456789abcdef0", "subnet-0fedcba9876543210"]
 
+# Single ARNs that the IAM policies are scoped to. Replace every <...> placeholder.
+ecr_repository_arn = "arn:aws:ecr:us-east-1:<account-id>:repository/ai-systems-lab-01"
+# Required when inference_backend = "vllm".
+gpu_asg_arn = "arn:aws:autoscaling:us-east-1:<account-id>:autoScalingGroup:<asg-id>:autoScalingGroupName/ai-systems-lab-01-gpu"
+# Required when inference_backend = "bedrock".
+# bedrock_model_arn = "arn:aws:bedrock:us-east-1::foundation-model/<model-id>"
+
 # aws_region        = "us-east-1"
 # max_receive_count = 3
