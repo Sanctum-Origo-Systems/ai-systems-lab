@@ -33,12 +33,17 @@ environment.
 | Variable | Default | Choices | Requires |
 |---|---|---|---|
 | `LAB_INFERENCE_BACKEND` | `fake` | `fake`, `vllm`, `bedrock` | `LAB_VLLM_BASE_URL` for `vllm`, `LAB_BEDROCK_MODEL_ID` for `bedrock` |
-| `LAB_ADMISSION_POLICY` | `token_budget` | `token_budget` | |
+| `LAB_ADMISSION_POLICY` | `token_budget` | `engine_metrics`, `token_budget`, `off` | |
 | `LAB_QUEUE_BACKEND` | `memory` | `memory`, `sqs` | `LAB_JOB_QUEUE_URL` for `sqs` |
 | `LAB_OBJECT_STORE_BACKEND` | `memory` | `memory`, `s3` | `LAB_RESULTS_BUCKET` for `s3` |
 | `LAB_AUTOSCALER_ACTUATOR` | `dry_run` | `dry_run`, `asg` | `LAB_ASG_NAME` for `asg` |
 | `LAB_HTTP_HOST`, `LAB_HTTP_PORT` | `127.0.0.1`, `8080` | | |
 | `LAB_SERVICE_NAME` | `lab-serving` | | |
+| `LAB_ADMISSION_MAX_WAITING`, `LAB_ADMISSION_MAX_KV_USAGE`, `LAB_ADMISSION_RETRY_AFTER_S` | `4`, `0.9`, `1` | | |
+| `LAB_TOKEN_BUDGET_TOKENS`, `LAB_TOKEN_BUDGET_CONCURRENCY` | `32768`, `32` | | |
+| `LAB_DISPATCH_CONCURRENCY` | `16` | | |
+| `LAB_QUOTA_FILE` | unset | | |
+| `LAB_LOG_PAYLOADS` | `false` | | |
 
 A missing required variable, or a value outside the choices, raises `SettingsError`
 at startup naming the variable, so a bad combination fails before the service takes
@@ -46,8 +51,9 @@ traffic. `build_backend` looks the backend up in `BACKEND_BUILDERS`. Only `fake`
 registered so far, so a valid `vllm` or `bedrock` configuration still fails in
 `build_backend` with an error naming `LAB_INFERENCE_BACKEND`. The fake backend uses a
 Qwen2.5-7B-shaped KV cache (57,344 bytes per token) sized by `LAB_FAKE_KV_BUDGET_TOKENS`
-(default 131,072), with `LAB_FAKE_MAX_NUM_SEQS` (default 256) and `LAB_FAKE_STEP_MS`
-(default 10). Building the SQS and S3 adapters only creates boto3 clients, which make
+(default 4,096), with `LAB_FAKE_MAX_NUM_SEQS` (default 8) and `LAB_FAKE_STEP_MS`
+(default 10). The defaults are deliberately small, so preemption and admission pressure
+show up in tests and demos. Building the SQS and S3 adapters only creates boto3 clients, which make
 no network call until first use.
 
 ## Admission

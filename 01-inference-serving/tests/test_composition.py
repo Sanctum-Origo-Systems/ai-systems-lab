@@ -81,6 +81,62 @@ def test_defaults_with_no_lab_variables():
     assert settings.autoscaler_actuator == "dry_run"
     assert settings.http_host == "127.0.0.1"
     assert settings.http_port == 8080
+    assert settings.admission_max_waiting == 4
+    assert settings.admission_max_kv_usage == 0.9
+    assert settings.admission_retry_after_s == 1
+    assert settings.token_budget_tokens == 32768
+    assert settings.token_budget_concurrency == 32
+    assert settings.dispatch_concurrency == 16
+    assert settings.quota_file is None
+    assert settings.log_payloads is False
+    assert settings.fake_max_num_seqs == 8
+    assert settings.fake_kv_budget_tokens == 4096
+    assert settings.fake_step_ms == 10
+
+
+@pytest.mark.parametrize("policy", ["engine_metrics", "token_budget", "off"])
+def test_every_admission_policy_is_a_valid_choice(monkeypatch, policy):
+    monkeypatch.setenv("LAB_ADMISSION_POLICY", policy)
+
+    assert load().admission_policy == policy
+
+
+@pytest.mark.parametrize(
+    ("variable", "value"),
+    [
+        ("LAB_ADMISSION_POLICY", "fifo"),
+        ("LAB_ADMISSION_MAX_WAITING", "0"),
+        ("LAB_ADMISSION_MAX_KV_USAGE", "0"),
+        ("LAB_ADMISSION_MAX_KV_USAGE", "1.5"),
+        ("LAB_ADMISSION_RETRY_AFTER_S", "-1"),
+        ("LAB_TOKEN_BUDGET_TOKENS", "0"),
+        ("LAB_TOKEN_BUDGET_CONCURRENCY", "0"),
+        ("LAB_DISPATCH_CONCURRENCY", "0"),
+        ("LAB_FAKE_MAX_NUM_SEQS", "0"),
+        ("LAB_HTTP_PORT", "70000"),
+    ],
+)
+def test_out_of_range_tuning_value_names_the_variable(monkeypatch, variable, value):
+    monkeypatch.setenv(variable, value)
+
+    with pytest.raises(SettingsError, match=variable):
+        load()
+
+
+def test_tuning_values_come_from_env(monkeypatch):
+    monkeypatch.setenv("LAB_ADMISSION_MAX_WAITING", "9")
+    monkeypatch.setenv("LAB_ADMISSION_MAX_KV_USAGE", "0.75")
+    monkeypatch.setenv("LAB_DISPATCH_CONCURRENCY", "3")
+    monkeypatch.setenv("LAB_QUOTA_FILE", "/etc/lab/quotas.json")
+    monkeypatch.setenv("LAB_LOG_PAYLOADS", "true")
+
+    settings = load()
+
+    assert settings.admission_max_waiting == 9
+    assert settings.admission_max_kv_usage == 0.75
+    assert settings.dispatch_concurrency == 3
+    assert settings.quota_file == "/etc/lab/quotas.json"
+    assert settings.log_payloads is True
 
 
 def test_service_name_comes_from_env(monkeypatch):

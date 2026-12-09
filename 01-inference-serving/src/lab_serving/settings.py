@@ -32,11 +32,22 @@ class ServingSettings(LabSettings):
     service_name: str = "lab-serving"
 
     inference_backend: Literal["fake", "vllm", "bedrock"] = "fake"
-    admission_policy: Literal["token_budget"] = "token_budget"
+    admission_policy: Literal["engine_metrics", "token_budget", "off"] = "token_budget"
     queue_backend: Literal["memory", "sqs"] = "memory"
     object_store_backend: Literal["memory", "s3"] = "memory"
     autoscaler_actuator: Literal["dry_run", "asg"] = "dry_run"
 
+    # Admission and dispatch tuning, read by the admission policies and the dispatcher.
+    admission_max_waiting: int = Field(default=4, ge=1)
+    admission_max_kv_usage: float = Field(default=0.9, gt=0, le=1)
+    admission_retry_after_s: int = Field(default=1, ge=0)
+    token_budget_tokens: int = Field(default=32_768, ge=1)
+    token_budget_concurrency: int = Field(default=32, ge=1)
+    dispatch_concurrency: int = Field(default=16, ge=1)
+    quota_file: str | None = None
+
+    # Off by default so prompts and outputs never reach the logs.
+    log_payloads: bool = False
     http_host: str = "127.0.0.1"
     http_port: int = Field(default=8080, ge=1, le=65535)
 
@@ -47,10 +58,11 @@ class ServingSettings(LabSettings):
     results_bucket: str | None = None
     asg_name: str | None = None
 
-    # Shape of the simulated engine behind the fake backend.
-    fake_max_num_seqs: int = Field(default=256, ge=1)
-    fake_kv_budget_tokens: int = Field(default=131_072, ge=0)
-    fake_step_ms: float = Field(default=10.0, ge=0)
+    # Shape of the simulated engine behind the fake backend. Deliberately small, so
+    # preemption and admission pressure show up in tests and demos.
+    fake_max_num_seqs: int = Field(default=8, ge=1)
+    fake_kv_budget_tokens: int = Field(default=4096, ge=0)
+    fake_step_ms: int = Field(default=10, ge=0)
 
     @model_validator(mode="after")
     def _check_required_locations(self) -> Self:
