@@ -1,0 +1,28 @@
+# HELP vllm:cache_config_info Information of the LLMEngine CacheConfig
+# TYPE vllm:cache_config_info gauge
+vllm:cache_config_info{block_size="16",cache_dtype="auto",num_gpu_blocks="2048"} 1.0
+# HELP vllm:num_requests_running Number of requests currently running on GPU.
+# TYPE vllm:num_requests_running gauge
+vllm:num_requests_running{model_name="examplelab/quill-chat-7b"} 9.0
+# HELP vllm:num_requests_swapped Number of requests swapped to CPU.
+# TYPE vllm:num_requests_swapped gauge
+vllm:num_requests_swapped{model_name="examplelab/quill-chat-7b"} 0.0
+# HELP vllm:num_requests_waiting Number of requests waiting to be processed.
+# TYPE vllm:num_requests_waiting gauge
+vllm:num_requests_waiting{model_name="examplelab/quill-chat-7b"} 4.0
+# HELP vllm:gpu_cache_usage_perc GPU KV-cache usage. 1 means 100 percent usage.
+# TYPE vllm:gpu_cache_usage_perc gauge
+vllm:gpu_cache_usage_perc{model_name="examplelab/quill-chat-7b"} 0.8125
+# HELP vllm:cpu_cache_usage_perc CPU KV-cache usage. 1 means 100 percent usage.
+# TYPE vllm:cpu_cache_usage_perc gauge
+vllm:cpu_cache_usage_perc{model_name="examplelab/quill-chat-7b"} 0.0
+# HELP vllm:num_preemptions_total Cumulative number of preemption from the engine.
+# TYPE vllm:num_preemptions_total counter
+vllm:num_preemptions_total{model_name="examplelab/quill-chat-7b"} 12.0
+# HELP vllm:e2e_request_latency_seconds Histogram of end to end request latency in seconds.
+# TYPE vllm:e2e_request_latency_seconds histogram
+vllm:e2e_request_latency_seconds_bucket{le="1.0",model_name="examplelab/quill-chat-7b"} 40.0
+vllm:e2e_request_latency_seconds_bucket{le="5.0",model_name="examplelab/quill-chat-7b"} 93.0
+vllm:e2e_request_latency_seconds_bucket{le="+Inf",model_name="examplelab/quill-chat-7b"} 97.0
+vllm:e2e_request_latency_seconds_count{model_name="examplelab/quill-chat-7b"} 97.0
+vllm:e2e_request_latency_seconds_sum{model_name="examplelab/quill-chat-7b"} 211.4
