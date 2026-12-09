@@ -66,6 +66,31 @@ extra steps, and preemption always recomputes rather than swaps. The simulator
 models scheduling and memory pressure, not latency. Callers that need time map
 steps to seconds themselves.
 
+### Engine metrics
+
+The admission layer reads engine state from the model server's Prometheus `/metrics`
+page. `backends/vllm_metrics.py` has `parse_engine_metrics(text)`, which returns an
+`EngineMetrics`:
+
+| Field | Source series | Rule |
+|---|---|---|
+| `num_requests_running` | `vllm:num_requests_running` | summed over label sets; required |
+| `num_requests_waiting` | `vllm:num_requests_waiting` | summed over label sets; required |
+| `kv_cache_usage` | `vllm:kv_cache_usage_perc`, else `vllm:gpu_cache_usage_perc` | highest value over label sets; required |
+| `num_preemptions` | `vllm:num_preemptions_total` | summed over label sets; 0 when absent |
+
+Newer servers name the KV metric `kv_cache_usage_perc` and older ones
+`gpu_cache_usage_perc`. The parser reads either one and prefers the newer name when
+both appear. Its value is a fraction from 0 to 1, whatever the name says. Samples are
+matched by name, so histograms and other families are ignored. A missing required
+series raises `MetricsParseError`. Defaulting it to 0 would make an overloaded engine
+look idle.
+
+`sim/metrics.py` has `render_vllm_metrics(snapshot, model_name="sim", legacy=False)`.
+It writes an `EngineSim` snapshot in the same format, with KV usage equal to
+`used_blocks / total_blocks`. `legacy=True` writes the older KV metric name. Tests run
+the simulator's state through the same parser production uses.
+
 ## Async jobs
 
 TODO: the submit/poll contract, where jobs and results are stored, and the delivery
