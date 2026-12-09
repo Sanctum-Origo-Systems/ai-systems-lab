@@ -114,6 +114,35 @@ It writes an `EngineSim` snapshot in the same format, with KV usage equal to
 `used_blocks / total_blocks`. `legacy=True` writes the older KV metric name. Tests run
 the simulator's state through the same parser production uses.
 
+### Fake backend
+
+`backends/fake.py` holds `FakeBackend(sim_config, clock, step_seconds=0.01,
+prefill_seconds_per_token=0.0, max_context_tokens=8192)`, the `InferenceBackend` tests
+use. It runs an `EngineSim` and maps its steps to time on the injected clock.
+
+- `stream(request)` adds the request to the simulator. The stream yields one `token`
+  event per emitted token (text `" tok{n}"`), then `usage` and `done` with
+  `finish_reason="length"`. `stream()` raises `BackendError` for a request the cache
+  could never hold, one whose `prompt_tokens + max_tokens` exceeds `max_context_tokens`,
+  or a `request_id` that still has an open stream. An id can be reused once its stream
+  ends.
+- One driver task advances the simulator while it holds any sequence: `step()`, then
+  `clock.sleep(step_seconds + prefill_tokens * prefill_seconds_per_token)`, then each
+  stream gets the tokens of that step. A step that admits a long prompt delays the next
+  token of every running stream.
+- Closing a stream before `done`, with `aclose()` or by cancelling the consuming task,
+  calls `sim.abort()`, which frees its batch slot and KV blocks at once. If the driver
+  task fails, every open stream raises `BackendError`, and the next stream starts a new
+  driver.
+- `engine_metrics()` converts the simulator snapshot to `EngineMetrics`, and
+  `metrics_text()` renders it with `render_vllm_metrics`. Capabilities report
+  `engine_metrics=True` and `prefix_caching=False`. `health()` is always true.
+
+With a `VirtualClock`, two runs with the same requests give the same events at the
+same times. Trade-off: there is one fixed cost per step and one per prefill token. Batch
+size doesn't slow decoding, so the fake shows queueing and preemption but not how
+throughput bends as the batch grows.
+
 ## Async jobs
 
 TODO: the submit/poll contract, where jobs and results are stored, and the delivery
