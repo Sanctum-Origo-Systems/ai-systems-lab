@@ -315,3 +315,47 @@ def test_dry_run_actuator_logs_policy_decisions_end_to_end():
     record = json.loads(stream.getvalue())
     assert record["desired"] == 3
     assert record["reason"] == decision.reason
+
+
+def test_dry_run_actuator_logs_a_scale_to_zero_as_desired_0():
+    stream = io.StringIO()
+    DryRunActuator(stream, clock=VirtualClock(start=START)).set_desired(0, "scale down")
+    assert json.loads(stream.getvalue()) == {"ts": START, "desired": 0, "reason": "scale down"}
+
+
+def test_dry_run_path_makes_no_aws_or_network_calls(monkeypatch):
+    import socket
+    import sys
+
+    # The dry-run path must work with no AWS SDK and no network at all.
+    for name in ("boto3", "botocore"):
+        monkeypatch.setitem(sys.modules, name, None)
+
+    def no_network(*args, **kwargs):
+        raise AssertionError("dry run opened a network connection")
+
+    monkeypatch.setattr(socket, "socket", no_network)
+    monkeypatch.setattr(socket, "create_connection", no_network)
+
+    clock = VirtualClock(start=START)
+    policy = make_policy(clock)
+    stream = io.StringIO()
+    actuator = DryRunActuator(stream, clock=clock)
+    for queue_depth, current in [(12, 1), (0, 3), (0, 3)]:
+        decision = policy.decide(sig(queue_depth=queue_depth, current=current))
+        actuator.set_desired(decision.desired, decision.reason)
+        clock.advance(COOLDOWN)
+    assert [json.loads(line)["desired"] for line in stream.getvalue().splitlines()] == [3, 3, 2]
+
+
+def test_policy_and_dry_run_modules_import_without_the_aws_sdk():
+    import subprocess
+    import sys
+
+    code = (
+        "import sys\n"
+        "sys.modules['boto3'] = None\n"
+        "sys.modules['botocore'] = None\n"
+        "import lab_serving.autoscaler.actuator, lab_serving.autoscaler.policy\n"
+    )
+    subprocess.run([sys.executable, "-c", code], check=True)
