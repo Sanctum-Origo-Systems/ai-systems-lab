@@ -220,3 +220,36 @@ def test_invalid_arguments_are_rejected():
     with pytest.raises(ValueError):
         sched.enqueue(item, "a", "batch", 10)
     assert len(sched) == 1
+
+
+def test_callers_take_turns_in_arrival_order():
+    sched = FairScheduler(quantum_tokens=100)
+    for n in range(3):
+        for caller in ("a", "b", "c"):
+            _enqueue(sched, Req(caller, n, cost=100))
+    assert [sched.next().caller for _ in range(9)] == ["a", "b", "c"] * 3
+
+
+def test_a_newly_arrived_caller_waits_behind_callers_already_waiting():
+    sched = FairScheduler(quantum_tokens=100)
+    for n in range(5):
+        _enqueue(sched, Req("a", n, cost=100))
+        _enqueue(sched, Req("b", n, cost=100))
+    assert sched.next().caller == "a"
+    # c arrives during a's turn. b has been waiting longer, so b goes before c.
+    for n in range(5):
+        _enqueue(sched, Req("c", n, cost=100))
+    assert [sched.next().caller for _ in range(6)] == ["b", "c", "a", "b", "c", "a"]
+
+
+def test_a_stream_of_new_callers_cannot_starve_a_waiting_caller():
+    sched = FairScheduler(quantum_tokens=100)
+    _enqueue(sched, Req("a", 0, cost=100))
+    _enqueue(sched, Req("a", 1, cost=100))
+    _enqueue(sched, Req("waiting", 0, cost=100))
+    served = []
+    for n in range(4):
+        # A new one-item caller arrives before every pick.
+        _enqueue(sched, Req(f"new{n}", 0, cost=100))
+        served.append(sched.next().caller)
+    assert "waiting" in served[:2]
