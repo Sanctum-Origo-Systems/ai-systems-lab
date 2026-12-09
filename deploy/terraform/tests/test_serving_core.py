@@ -3,6 +3,8 @@
 import re
 from pathlib import Path
 
+import pytest
+
 TERRAFORM = Path(__file__).resolve().parent.parent
 ROOT = TERRAFORM / "01-serving"
 BASE = TERRAFORM / "base"
@@ -122,13 +124,14 @@ def test_both_queues_use_sqs_managed_sse():
         assert _attr(_resource("aws_sqs_queue", name), "sqs_managed_sse_enabled") == "true", name
 
 
-def test_jobs_queue_policy_denies_insecure_transport_and_allows_nothing():
-    policy = _resource("aws_sqs_queue_policy", "jobs")
-    assert _attr(policy, "queue_url") == "aws_sqs_queue.jobs.id"
+@pytest.mark.parametrize("queue", ["jobs", "jobs_dlq"])
+def test_queue_policy_denies_insecure_transport_and_allows_nothing(queue):
+    policy = _resource("aws_sqs_queue_policy", queue)
+    assert _attr(policy, "queue_url") == f"aws_sqs_queue.{queue}.id"
     assert not re.search(r'"Allow"', policy), "queue policy must grant nothing"
     statement = _block_body(policy, r"Statement\s*=\s*\[\s*")
     assert _attr(statement, "Effect") == '"Deny"'
-    assert _attr(statement, "Resource") == "aws_sqs_queue.jobs.arn"
+    assert _attr(statement, "Resource") == f"aws_sqs_queue.{queue}.arn"
     condition = _block_body(statement, r"Condition\s*=")
     secure = _block_body(condition, r"Bool\s*=")
     assert _attr(secure, "aws:SecureTransport") == '"false"'
@@ -162,12 +165,14 @@ def test_aws_region_is_declared():
 
 def test_outputs_expose_jobs_queue_url_and_arn_and_dlq_arn():
     outputs = _strip_comments((ROOT / "outputs.tf").read_text())
-    values = set(re.findall(r"^\s*value\s*=\s*(\S+)\s*$", outputs, re.MULTILINE))
-    assert {
-        "aws_sqs_queue.jobs.url",
-        "aws_sqs_queue.jobs.arn",
-        "aws_sqs_queue.jobs_dlq.arn",
-    } <= values
+    # Pin names as well as values: later roots and scripts read these outputs by name.
+    expected = {
+        "jobs_queue_url": "aws_sqs_queue.jobs.url",
+        "jobs_queue_arn": "aws_sqs_queue.jobs.arn",
+        "jobs_dlq_arn": "aws_sqs_queue.jobs_dlq.arn",
+    }
+    for name, value in expected.items():
+        assert _attr(_block_body(outputs, rf'output\s+"{name}"'), "value") == value, name
 
 
 def _files_with_open_cidr(root: Path) -> list[str]:

@@ -52,3 +52,26 @@ resource "aws_sqs_queue_policy" "jobs" {
     ]
   })
 }
+
+# The DLQ holds failed jobs' payloads, so it gets the same TLS-only rule.
+resource "aws_sqs_queue_policy" "jobs_dlq" {
+  queue_url = aws_sqs_queue.jobs_dlq.id
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Sid       = "DenyInsecureTransport"
+        Effect    = "Deny"
+        Principal = "*"
+        Action    = "sqs:*"
+        Resource  = aws_sqs_queue.jobs_dlq.arn
+        Condition = {
+          Bool = {
+            "aws:SecureTransport" = "false"
+          }
+        }
+      },
+    ]
+  })
+}
