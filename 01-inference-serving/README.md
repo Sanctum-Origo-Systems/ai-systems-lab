@@ -180,6 +180,54 @@ Locally the only implementation is `DryRunActuator(stream)`. It writes one JSON 
 `{"ts", "desired", "reason"}` per decision and changes nothing else, so running the
 autoscaler locally only logs its decisions.
 
+### Trace replay
+
+`bench/replay.py` replays a load trace through `ScalePolicy` to compare signals without
+running services. A trace is JSONL, one row per observation:
+`{"t", "queue_depth", "waiting", "kv_cache_usage", "demand_replicas"}`, with `t` in
+seconds and never decreasing. `demand_replicas` is how many replicas the load really
+needs. The policy never sees it.
+
+`replay(trace, policy_factory, signal, initial_replicas=1)` builds the policy on a
+`VirtualClock`, moves the clock to each row's `t`, and feeds only the chosen signal
+(`queue_depth`, `waiting` or `kv`), with the other two set to 0. Each decision applies
+at once, like a dry-run actuator with no start-up delay. It returns the rows where the
+replica count changed, as `ReplayDecision(t, previous, desired, reason)`. The same
+trace and signal always give the same decisions.
+
+`lead_time_s(trace, decisions)` is the `t` of the first row whose `demand_replicas`
+exceeds the initial count minus the `t` of the first scale-up. A positive value means
+the policy scaled up before it was needed. It is `None` if either event never happens.
+
+```
+python -m lab_serving.bench.replay bench/traces/burst.jsonl
+```
+
+`bench/traces/burst.jsonl` is synthetic: steady load, a burst where queue depth rises
+first, then engine waiting, then KV usage, then a decline and a quiet tail long enough
+for every signal to scale back to one replica. Demand first exceeds one replica at
+t=120 and peaks at 4. With the CLI's policy (target 4, `kv_high` 0.8, `kv_low` 0.3,
+cooldown 60 s, 1 to 8 replicas):
+
+| Signal | Lead time (s) | Decisions | Peak replicas | Back to 1 at (s) |
+|---|---|---|---|---|
+| `queue_depth` | 20 | 11 | 8 | 610 |
+| `waiting` | 10 | 8 | 5 | 430 |
+| `kv` | -10 | 12 | 7 | 590 |
+
+Queue depth leads because jobs pile up before an engine admits them. KV usage crosses
+`kv_high` only once the engines are full, which is after the need, and then adds one
+replica per decision while it stays high.
+
+All three signals overshoot the peak demand of 4. The trace's `demand_replicas` is a
+separate estimate of need, and the policy's target of 4 per replica is not calibrated
+to it: at the peak queue depth of 34, the target asks for 9 replicas, clamped to 8.
+Overshoot here measures the target setting as much as the signal. Each extra replica
+also takes one cooldown (60 s) to remove, so the Decisions column grows with the
+overshoot. The replay measures each signal alone, with instant actuation. It shows
+which signal moves first, not how the combined policy behaves or how long a cold start
+takes.
+
 ## Experiments
 
 TODO: the workloads, what each experiment varies, and how to rerun it. Results are in
