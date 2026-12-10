@@ -306,3 +306,31 @@ Trade-offs: a closed loop holds the number of in-flight requests fixed, not the 
 rate, so when the server slows down the offered load drops with it and queueing delay
 is understated compared with an open-loop client. Up to `concurrency` requests can be
 backing off at once, so a level with many retries runs below its nominal concurrency.
+
+### Results report
+
+`bench/report.py` turns results JSON into the markdown tables quoted in RESULTS.md, so
+the numbers there always come from the raw files.
+
+```
+python -m lab_serving.bench.report results/*.json
+python -m lab_serving.bench.report --compare A.json B.json
+```
+
+For each file it prints one header line (base name, backend, settings as `key=value`
+sorted by key, Python version, package versions sorted by name, the first 12 characters
+of the prompt-file hash) and a table with one row per level, sorted by concurrency:
+backend, concurrency, requests, ok %, p50/p99 TTFT and TPOT in ms, and output tok/s.
+Several files print in the order given, separated by a blank line. `--compare` prints
+both header lines, prefixed `A:` and `B:`, then one table with rows matched by
+concurrency: each side's ok %, p50 and p99 TTFT and tok/s, and `Δ p99 TTFT` as B minus A
+in ms and as a percentage of A (`+12.3 ms (+30.8%)`). A concurrency present in only one
+file shows `n/a` on the other side and in the delta. A concurrency repeated within one
+file can't be matched and is an error in compare mode.
+
+Values are rounded half up on their decimal string (`ROUND_HALF_UP` on `str(value)`),
+not with float formatting: 0.00125 s prints as 1.3 ms, where `f"{1.25:.1f}"` gives 1.2.
+Latencies and ok % keep 1 decimal place and tok/s is a whole number. `null`, or ok %
+when `count` is 0, prints `n/a`. Output goes to stdout and is byte-stable. A missing
+file, invalid JSON or a file without `levels` prints `error: <path>: <reason>` to stderr
+and exits with status 2.
