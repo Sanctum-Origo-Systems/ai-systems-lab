@@ -292,6 +292,17 @@ def test_vllm_backend_client_has_the_specified_timeouts(monkeypatch, clock, no_n
     assert timeout.pool == 5.0
 
 
+def test_vllm_backend_client_transport_does_not_retry(monkeypatch, clock, no_network):
+    # Retry policy belongs to the caller, so the transport must not retry on its own.
+    # httpx exposes retries only on the transport's private connection pool.
+    set_vllm_env(monkeypatch)
+
+    transport = build_backend(load(), clock)._client._transport
+
+    assert isinstance(transport, httpx.AsyncHTTPTransport)
+    assert transport._pool._retries == 0
+
+
 def test_vllm_max_context_tokens_comes_from_max_model_len(monkeypatch, clock, no_network):
     set_vllm_env(monkeypatch, max_model_len=4096)
 
