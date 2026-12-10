@@ -1,0 +1,424 @@
+"""Offline guards on 01-serving/iam.tf: no terraform binary, AWS or network needed.
+
+The test reads every inline policy statement out of the .tf source, works out which
+role it lands on and which inference_backend it depends on, and checks the resulting
+grants per role against the spec.
+"""
+
+import re
+from dataclasses import dataclass
+from pathlib import Path
+
+import pytest
+
+IAM = Path(__file__).resolve().parent.parent / "01-serving" / "iam.tf"
+SERVICES = ("admission", "worker", "autoscaler")
+ROLES = ("execution", *SERVICES)
+BACKENDS = ("vllm", "bedrock")
+OPEN_TO_CLOSE = {"{": "}", "[": "]", "(": ")"}
+
+EXECUTION_ACTIONS = {
+    "ecr:GetAuthorizationToken",
+    "ecr:BatchGetImage",
+    "ecr:GetDownloadUrlForLayer",
+    "ecr:BatchCheckLayerAvailability",
+    "logs:CreateLogStream",
+    "logs:PutLogEvents",
+}
+JOB_OBJECTS = {"s3:GetObject", "s3:PutObject"}
+BEDROCK = "bedrock:InvokeModelWithResponseStream"
+SCALE = "autoscaling:SetDesiredCapacity"
+ALWAYS = {
+    "execution": EXECUTION_ACTIONS,
+    "admission": {"sqs:SendMessage"} | JOB_OBJECTS,
+    "worker": {
+        "sqs:ReceiveMessage",
+        "sqs:DeleteMessage",
+        "sqs:ChangeMessageVisibility",
+        "sqs:GetQueueAttributes",
+    }
+    | JOB_OBJECTS,
+    "autoscaler": {"sqs:GetQueueAttributes"},
+}
+EXPECTED = {
+    "vllm": {**ALWAYS, "autoscaler": ALWAYS["autoscaler"] | {SCALE}},
+    "bedrock": {
+        **ALWAYS,
+        "admission": ALWAYS["admission"] | {BEDROCK},
+        "worker": ALWAYS["worker"] | {BEDROCK},
+    },
+}
+# Every task-role statement grants one service's actions on exactly these resources.
+TASK_RESOURCES = {
+    "sqs": ["aws_sqs_queue.jobs.arn"],
+    "s3": ["local.job_objects_arn"],
+    "bedrock": ["var.bedrock_model_arn"],
+    "autoscaling": ["var.gpu_asg_arn"],
+}
+
+
+# ---------------------------------------------------------------------------
+# A small reader for the HCL subset iam.tf uses.
+# ---------------------------------------------------------------------------
+
+
+def _strip_comments(text: str) -> str:
+    return "\n".join(
+        "" if line.lstrip().startswith(("#", "//")) else line for line in text.splitlines()
+    )
+
+
+def _source() -> str:
+    assert IAM.is_file(), f"missing {IAM}"
+    return _strip_comments(IAM.read_text())
+
+
+def _scan(text: str):
+    """Yield (index, char, bracket depth) for each char outside a quoted string.
+
+    Quotes toggle naively, so `"${x["k"]}"` reads as two strings around `k`; brackets
+    and commas inside either part are skipped, which keeps the depth right.
+    """
+    depth, in_string, escaped = 0, False, False
+    for i, ch in enumerate(text):
+        if in_string:
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == '"':
+                in_string = False
+            continue
+        if ch == '"':
+            in_string = True
+            continue
+        if ch in OPEN_TO_CLOSE.values():
+            depth -= 1
+        yield i, ch, depth
+        if ch in OPEN_TO_CLOSE:
+            depth += 1
+
+
+def _enclosed(text: str, start: int) -> str:
+    """The text between the bracket at text[start] and its matching close."""
+    assert text[start] in OPEN_TO_CLOSE, f"no bracket at {start}"
+    for i, ch, depth in _scan(text[start:]):
+        if depth == 0 and i > 0:
+            assert ch == OPEN_TO_CLOSE[text[start]], f"mismatched bracket {ch}"
+            return text[start + 1 : start + i]
+    raise AssertionError("unbalanced brackets")
+
+
+def _blocks(source: str, header: str) -> list[tuple[re.Match, str]]:
+    """(header match, body) for every block whose header matches the regex `header`."""
+    return [(m, _enclosed(source, m.end() - 1)) for m in re.finditer(header + r"\s*\{", source)]
+
+
+def _block(source: str, header: str) -> str:
+    blocks = _blocks(source, header)
+    assert len(blocks) == 1, f"expected exactly one block matching {header!r}, got {len(blocks)}"
+    return blocks[0][1]
+
+
+def _split_top_level(text: str, separators: str) -> list[str]:
+    """Split text on any of `separators` that sit outside every bracket and string."""
+    cuts = [i for i, ch, depth in _scan(text) if depth == 0 and ch in separators]
+    bounds = zip([-1, *cuts], [*cuts, len(text)], strict=True)
+    parts = [text[start + 1 : end].strip() for start, end in bounds]
+    return [part for part in parts if part]
+
+
+def _entries(body: str) -> dict[str, str]:
+    """The top-level `key = value` entries of a block or object body."""
+    entries = {}
+    for entry in _split_top_level(body, "\n,"):
+        match = re.fullmatch(r'"?([\w:.-]+)"?\s*=\s*(.+)', entry, re.DOTALL)
+        if match:
+            assert match[1] not in entries, f"duplicate key {match[1]}"
+            entries[match[1]] = match[2].strip()
+    return entries
+
+
+def _items(value: str) -> list[str]:
+    """A `[a, b]` list as its raw items; a single value as a one-item list."""
+    if value.startswith("["):
+        return _split_top_level(_enclosed(value, 0), ",")
+    return [value]
+
+
+def _literal(value: str) -> str:
+    match = re.fullmatch(r'"([^"$]*)"', value)
+    assert match, f"expected a plain string literal, got {value}"
+    return match[1]
+
+
+def _statements(body: str) -> list[dict[str, str]]:
+    """Each object in the `Statement = [ ... ]` list of a jsonencode'd policy."""
+    lists = list(re.finditer(r"Statement\s*=\s*\[", body))
+    assert len(lists) == 1, "expected exactly one Statement list"
+    return [_entries(_enclosed(obj, 0)) for obj in _items(body[lists[0].end() - 1 :].strip())]
+
+
+@dataclass(frozen=True)
+class Statement:
+    policy: str  # name of the aws_iam_role_policy resource
+    roles: tuple[str, ...]
+    backend: str | None  # the inference_backend the statement exists for, or None if always
+    entries: dict
+
+    @property
+    def actions(self) -> list[str]:
+        return [_literal(a) for a in _items(self.entries["Action"])]
+
+    @property
+    def resources(self) -> list[str]:
+        return _items(self.entries["Resource"])
+
+
+def _guard(entries: dict[str, str]) -> tuple[str | None, list[str] | None]:
+    """(backend, for_each keys) of a policy resource's count or for_each guard."""
+    if "count" in entries:
+        match = re.fullmatch(
+            r'var\.inference_backend\s*==\s*"(\w+)"\s*\?\s*1\s*:\s*0', entries["count"]
+        )
+        assert match, f"unrecognised count guard: {entries['count']}"
+        return match[1], None
+    if "for_each" in entries:
+        match = re.fullmatch(
+            r'var\.inference_backend\s*==\s*"(\w+)"\s*\?\s*toset\((\[[^\]]*\])\)\s*:\s*toset\(\[\s*\]\)',
+            entries["for_each"],
+        )
+        assert match, f"unrecognised for_each guard: {entries['for_each']}"
+        return match[1], [_literal(key) for key in _items(match[2])]
+    return None, None
+
+
+def _roles(role: str, keys: list[str] | None) -> tuple[str, ...]:
+    if role == "aws_iam_role.execution.id":
+        return ("execution",)
+    if match := re.fullmatch(r'aws_iam_role\.task\["(\w+)"\]\.id', role):
+        return (match[1],)
+    assert role == "aws_iam_role.task[each.key].id" and keys, f"unrecognised role: {role}"
+    return tuple(keys)
+
+
+def _policy_statements(source: str) -> list[Statement]:
+    statements = []
+    for header, body in _blocks(source, r'resource\s+"aws_iam_role_policy"\s+"(\w+)"'):
+        entries = _entries(body)
+        backend, keys = _guard(entries)
+        roles = _roles(entries["role"], keys)
+        for statement in _statements(body):
+            statements.append(Statement(header[1], roles, backend, statement))
+    return statements
+
+
+def _grants(backend: str) -> dict[str, set[str]]:
+    grants = {role: set() for role in ROLES}
+    for statement in _policy_statements(_source()):
+        if statement.backend in (None, backend):
+            for role in statement.roles:
+                grants[role] |= set(statement.actions)
+    return grants
+
+
+def _wildcards(source: str) -> list[str]:
+    """Every wildcard action, and every bare "*" resource outside the ECR token statement."""
+    found = []
+    for s in _policy_statements(source):
+        found += [f"{s.policy}: action {a}" for a in s.actions if "*" in a]
+        token_only = s.roles == ("execution",) and s.actions == ["ecr:GetAuthorizationToken"]
+        if not token_only:
+            found += [f"{s.policy}: resource {r}" for r in s.resources if r == '"*"']
+    return found
+
+
+# ---------------------------------------------------------------------------
+# Wildcards
+# ---------------------------------------------------------------------------
+
+
+def test_no_wildcard_action_or_resource():
+    assert _policy_statements(_source()), "iam.tf defines no policy statements"
+    assert _wildcards(_source()) == []
+
+
+def test_wildcard_scan_catches_star_actions_and_resources():
+    source = """
+    resource "aws_iam_role_policy" "bad" {
+      role = aws_iam_role.task["worker"].id
+      policy = jsonencode({
+        Statement = [
+          { Effect = "Allow", Action = ["s3:*"], Resource = ["arn:aws:s3:::x/jobs/*"] },
+          { Effect = "Allow", Action = "sqs:SendMessage", Resource = "*" },
+        ]
+      })
+    }
+    resource "aws_iam_role_policy" "ok" {
+      role = aws_iam_role.execution.id
+      policy = jsonencode({
+        Statement = [
+          { Effect = "Allow", Action = ["ecr:GetAuthorizationToken"], Resource = ["*"] },
+        ]
+      })
+    }
+    """
+    assert _wildcards(source) == ["bad: action s3:*", 'bad: resource "*"']
+
+
+def test_only_bare_star_resource_is_the_ecr_auth_token_statement():
+    starred = [s for s in _policy_statements(_source()) if '"*"' in s.resources]
+    assert len(starred) == 1
+    (statement,) = starred
+    assert statement.roles == ("execution",)
+    assert statement.backend is None
+    assert statement.actions == ["ecr:GetAuthorizationToken"]
+    assert statement.resources == ['"*"']
+
+
+def test_every_statement_allows_with_plain_action_and_resource():
+    for s in _policy_statements(_source()):
+        assert _literal(s.entries["Effect"]) == "Allow", s.policy
+        assert s.actions and s.resources, s.policy
+    # NotAction and NotResource grant everything except a list, which is a wildcard in disguise.
+    assert "NotAction" not in _source()
+    assert "NotResource" not in _source()
+
+
+# ---------------------------------------------------------------------------
+# Roles and their grants
+# ---------------------------------------------------------------------------
+
+
+def test_iam_surface_is_only_roles_and_inline_policies():
+    # No managed policies or attachments, so the inline policies are every grant there is.
+    types = set(re.findall(r'resource\s+"(aws_iam_\w+)"', _source()))
+    assert types == {"aws_iam_role", "aws_iam_role_policy"}
+    roles = [m[1] for m, _ in _blocks(_source(), r'resource\s+"aws_iam_role"\s+"(\w+)"')]
+    assert sorted(roles) == ["execution", "task"]
+    task = _entries(_block(_source(), r'resource\s+"aws_iam_role"\s+"task"'))
+    assert sorted(re.findall(r'"(\w+)"', task["for_each"])) == sorted(SERVICES)
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_each_role_has_exactly_the_spec_actions(backend):
+    assert _grants(backend) == EXPECTED[backend]
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_no_task_role_has_ecr_or_logs_actions(backend):
+    for service in SERVICES:
+        leaked = [a for a in _grants(backend)[service] if a.startswith(("ecr:", "logs:"))]
+        assert leaked == [], service
+
+
+def test_execution_role_pulls_one_repository_and_writes_three_log_groups():
+    statements = [s for s in _policy_statements(_source()) if s.roles == ("execution",)]
+    by_resource = {tuple(s.resources): set(s.actions) for s in statements}
+    log_streams = tuple(
+        f'"${{aws_cloudwatch_log_group.service["{service}"].arn}}:*"' for service in SERVICES
+    )
+    assert by_resource == {
+        ('"*"',): {"ecr:GetAuthorizationToken"},
+        ("var.ecr_repository_arn",): {
+            "ecr:BatchGetImage",
+            "ecr:GetDownloadUrlForLayer",
+            "ecr:BatchCheckLayerAvailability",
+        },
+        log_streams: {"logs:CreateLogStream", "logs:PutLogEvents"},
+    }
+
+
+def test_task_statements_are_scoped_to_their_own_resources():
+    for s in _policy_statements(_source()):
+        if s.roles == ("execution",):
+            continue
+        services = {a.split(":")[0] for a in s.actions}
+        assert len(services) == 1, f"{s.policy}: one AWS service per statement"
+        (service,) = services
+        assert s.resources == TASK_RESOURCES[service], s.policy
+
+
+def test_job_objects_are_the_jobs_prefix_of_the_results_bucket():
+    local = _entries(_block(_source(), r"locals"))
+    assert local["job_objects_arn"] == '"${aws_s3_bucket.results.arn}/jobs/*"'
+
+
+# ---------------------------------------------------------------------------
+# Backend guards
+# ---------------------------------------------------------------------------
+
+
+def test_auto_scaling_is_granted_only_to_autoscaler_when_backend_is_vllm():
+    scaling = [s for s in _policy_statements(_source()) if SCALE in s.actions]
+    assert scaling, "no Auto Scaling statement"
+    for s in scaling:
+        assert s.backend == "vllm", s.policy
+        assert s.roles == ("autoscaler",), s.policy
+
+
+def test_bedrock_is_granted_only_to_admission_and_worker_when_backend_is_bedrock():
+    statements = _policy_statements(_source())
+    invoking = [s for s in statements if any(a.startswith("bedrock:") for a in s.actions)]
+    assert invoking, "no Bedrock statement"
+    for s in invoking:
+        assert s.backend == "bedrock", s.policy
+        assert s.actions == [BEDROCK], s.policy
+    roles = {role for s in invoking for role in s.roles}
+    assert roles == {"admission", "worker"}
+
+
+def test_only_backend_specific_statements_are_guarded():
+    for s in _policy_statements(_source()):
+        backend_specific = {SCALE, BEDROCK} & set(s.actions)
+        assert (s.backend is not None) == bool(backend_specific), s.policy
+
+
+# ---------------------------------------------------------------------------
+# Trust policy and inputs
+# ---------------------------------------------------------------------------
+
+
+def test_every_role_trusts_only_ecs_tasks_in_this_account():
+    for _, body in _blocks(_source(), r'resource\s+"aws_iam_role"\s+"\w+"'):
+        assert _entries(body)["assume_role_policy"] == "local.ecs_tasks_assume_role_policy"
+    trust = _entries(_block(_source(), r"locals"))["ecs_tasks_assume_role_policy"]
+    (statement,) = _statements(trust)
+    assert _literal(statement["Effect"]) == "Allow"
+    assert _entries(_enclosed(statement["Principal"], 0)) == {
+        "Service": '"ecs-tasks.amazonaws.com"'
+    }
+    assert _literal(statement["Action"]) == "sts:AssumeRole"
+    condition = _entries(_enclosed(statement["Condition"], 0))
+    assert list(condition) == ["StringEquals"]
+    assert _entries(_enclosed(condition["StringEquals"], 0)) == {
+        "aws:SourceAccount": "data.aws_caller_identity.current.account_id"
+    }
+    assert _blocks(_source(), r'data\s+"aws_caller_identity"\s+"current"')
+
+
+ARNS = {
+    "ecr_repository_arn": (
+        "arn:aws:ecr:us-east-1:111111111111:repository/ai-systems-lab-01",
+        "arn:aws:ecr:us-east-1:111111111111:repository/*",
+    ),
+    "gpu_asg_arn": (
+        "arn:aws:autoscaling:us-east-1:111111111111:autoScalingGroup:"
+        "0a1b2c3d-0000-4000-8000-000000000000:autoScalingGroupName/ai-systems-lab-01-gpu",
+        "arn:aws:autoscaling:us-east-1:111111111111:autoScalingGroup:*",
+    ),
+    "bedrock_model_arn": (
+        "arn:aws:bedrock:us-east-1::foundation-model/example.text-model-v1:0",
+        "arn:aws:bedrock:us-east-1::foundation-model/*",
+    ),
+}
+
+
+@pytest.mark.parametrize("name", ARNS)
+def test_arn_variables_reject_wildcards(name):
+    validation = _block(_block(_source(), rf'variable\s+"{name}"'), r"validation")
+    pattern = re.search(r'regex\("([^"]+)"', _entries(validation)["condition"])
+    assert pattern, f"{name} validation has no regex"
+    single, wildcard = ARNS[name]
+    assert re.search(pattern[1], single)
+    assert not re.search(pattern[1], wildcard)
