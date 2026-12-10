@@ -28,6 +28,19 @@ mock_provider "aws" {
       arn = "arn:aws:logs:us-east-1:111111111111:log-group:/ai-systems-lab-01/service"
     }
   }
+
+  # The listener validates both ARNs, so the mock must return real-shaped ones.
+  mock_resource "aws_lb" {
+    defaults = {
+      arn = "arn:aws:elasticloadbalancing:us-east-1:111111111111:loadbalancer/app/ai-systems-lab-01-admission/0123456789abcdef"
+    }
+  }
+
+  mock_resource "aws_lb_target_group" {
+    defaults = {
+      arn = "arn:aws:elasticloadbalancing:us-east-1:111111111111:targetgroup/ai-systems-lab-01-admission/0123456789abcdef"
+    }
+  }
 }
 
 variables {

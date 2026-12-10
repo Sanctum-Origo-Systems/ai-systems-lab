@@ -30,7 +30,7 @@ variable "vpc_id" {
 }
 
 variable "private_subnet_ids" {
-  description = "Private subnets for workers, from the base stack's outputs."
+  description = "Private subnets for workers and the internal ALB, from the base stack's outputs."
   type        = list(string)
 }
 
