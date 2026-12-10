@@ -21,7 +21,7 @@ ONE_AT_A_TIME = SimConfig(kv_bytes_per_token=1, kv_budget_bytes=160, block_size=
 
 MAX_WAITING = 4
 MAX_KV = 0.9
-RETRY_AFTER = 2.5
+RETRY_AFTER = 3
 
 
 def req(request_id="r1", prompt="hello", max_tokens=8):
@@ -120,7 +120,8 @@ def test_engine_metrics_policy_admits_below_both_thresholds():
     decision = decide(engine_policy(backend))
 
     assert decision.admit is True
-    assert decision.status == 200
+    assert decision.status is None
+    assert decision.retry_after_s is None
 
 
 @pytest.mark.parametrize("waiting", [MAX_WAITING, MAX_WAITING + 3])
@@ -196,13 +197,28 @@ def test_capacity_rejections_use_503_never_429(engine):
         {"max_waiting": 0},
         {"max_kv_usage": 0.0},
         {"max_kv_usage": 1.5},
-        {"retry_after_s": -1.0},
+        {"retry_after_s": -1},
     ],
 )
 def test_engine_metrics_policy_rejects_bad_config(kwargs):
     args = {"max_waiting": MAX_WAITING, "max_kv_usage": MAX_KV, "retry_after_s": RETRY_AFTER}
     with pytest.raises(ValueError):
         EngineMetricsPolicy(StubBackend(metrics()), **(args | kwargs))
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"max_waiting": 1},
+        {"max_kv_usage": 1.0},
+        {"retry_after_s": 0},
+    ],
+)
+def test_engine_metrics_policy_accepts_edge_config(kwargs):
+    # The same edges ServingSettings allows: max_waiting >= 1, 0 < max_kv_usage <= 1,
+    # retry_after_s >= 0.
+    args = {"max_waiting": MAX_WAITING, "max_kv_usage": MAX_KV, "retry_after_s": RETRY_AFTER}
+    EngineMetricsPolicy(StubBackend(metrics()), **(args | kwargs))
 
 
 # --- the protocol and inflight_tokens ---

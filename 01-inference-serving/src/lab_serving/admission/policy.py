@@ -31,11 +31,14 @@ CAPACITY_STATUS = 503
 @dataclass(frozen=True)
 class Decision:
     admit: bool
-    status: int = 200
-    """HTTP status for the caller: 200 when admitted, 503 for a capacity rejection."""
+    status: int | None = None
+    """HTTP status for a rejection (503 for capacity); None when admitted."""
     reason: str = ""
-    retry_after_s: float | None = None
-    """Seconds the caller should wait before retrying, for a rejection."""
+    retry_after_s: int | None = None
+    """Whole seconds the caller should wait before retrying, for a rejection.
+
+    An int because it becomes the HTTP Retry-After header, which takes whole seconds.
+    """
 
 
 @runtime_checkable
@@ -68,7 +71,7 @@ class EngineMetricsPolicy:
         backend: InferenceBackend,
         max_waiting: int,
         max_kv_usage: float,
-        retry_after_s: float,
+        retry_after_s: int,
     ) -> None:
         if max_waiting < 1:
             raise ValueError("max_waiting must be at least 1")
