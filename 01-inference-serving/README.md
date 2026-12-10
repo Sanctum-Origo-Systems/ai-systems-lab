@@ -32,7 +32,8 @@ environment.
 
 | Variable | Default | Choices | Requires |
 |---|---|---|---|
-| `LAB_INFERENCE_BACKEND` | `fake` | `fake`, `vllm`, `bedrock` | `LAB_VLLM_BASE_URL` for `vllm`, `LAB_BEDROCK_MODEL_ID` for `bedrock` |
+| `LAB_INFERENCE_BACKEND` | `fake` | `fake`, `vllm`, `bedrock` | `LAB_VLLM_BASE_URL` and `LAB_VLLM_MODEL` for `vllm`, `LAB_BEDROCK_MODEL_ID` for `bedrock` |
+| `LAB_VLLM_MAX_MODEL_LEN` | `8192` | | must match vLLM's `--max-model-len` |
 | `LAB_ADMISSION_POLICY` | `token_budget` | `engine_metrics`, `token_budget`, `off` | |
 | `LAB_QUEUE_BACKEND` | `memory` | `memory`, `sqs` | `LAB_JOB_QUEUE_URL` for `sqs` |
 | `LAB_OBJECT_STORE_BACKEND` | `memory` | `memory`, `s3` | `LAB_RESULTS_BUCKET` for `s3` |
@@ -47,14 +48,19 @@ environment.
 
 A missing required variable, or a value outside the choices, raises `SettingsError`
 at startup naming the variable, so a bad combination fails before the service takes
-traffic. `build_backend` looks the backend up in `BACKEND_BUILDERS`. Only `fake` is
-registered so far, so a valid `vllm` or `bedrock` configuration still fails in
-`build_backend` with an error naming `LAB_INFERENCE_BACKEND`. The fake backend uses a
+traffic. `build_backend` looks the backend up in `BACKEND_BUILDERS`, which registers
+`fake` and `vllm`. `bedrock` isn't registered yet, so a valid `bedrock` configuration
+still fails in `build_backend` with an error naming `LAB_INFERENCE_BACKEND`. The vllm
+builder serves local and EC2 deployments alike; only `LAB_VLLM_BASE_URL` differs.
+`LAB_VLLM_MODEL` is vLLM's `--served-model-name` and goes out as `model` in every
+request, and `LAB_VLLM_MAX_MODEL_LEN` becomes the backend's `max_context_tokens`. The
+fake backend uses a
 Qwen2.5-7B-shaped KV cache (57,344 bytes per token) sized by `LAB_FAKE_KV_BUDGET_TOKENS`
 (default 4,096), with `LAB_FAKE_MAX_NUM_SEQS` (default 8) and `LAB_FAKE_STEP_MS`
 (default 10). The defaults are deliberately small, so preemption and admission pressure
-show up in tests and demos. Building the SQS and S3 adapters only creates boto3 clients, which make
-no network call until first use.
+show up in tests and demos. Building the SQS and S3 adapters only creates boto3 clients,
+and building the vllm backend only creates an `httpx.AsyncClient`. None of them makes a
+network call until first use.
 
 ## Admission
 
@@ -209,7 +215,10 @@ throughput bends as the batch grows.
 
 `backends/vllm.py` holds `VllmBackend(base_url, model, http_client, max_context_tokens)`,
 the `InferenceBackend` for a vLLM server's OpenAI-compatible API. The caller owns the
-`httpx.AsyncClient` and its timeouts. It isn't registered in `BACKEND_BUILDERS` yet.
+`httpx.AsyncClient` and its timeouts. `composition.build_backend` builds it for
+`LAB_INFERENCE_BACKEND=vllm` with a client bound to `LAB_VLLM_BASE_URL`, timeouts of
+5 s to connect, 60 s to read, 10 s to write and 5 s for a pool slot, and no transport
+retries.
 
 - `stream(request)` POSTs a streaming chat completion to `/v1/chat/completions` with
   `X-Request-Id` set to the request id and `stream_options.include_usage` on. Each

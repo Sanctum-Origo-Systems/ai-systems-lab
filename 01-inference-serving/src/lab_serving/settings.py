@@ -15,6 +15,7 @@ from pydantic import Field, model_validator
 # (selector field, value that needs a location, field that holds the location)
 _REQUIRED_WHEN = (
     ("inference_backend", "vllm", "vllm_base_url"),
+    ("inference_backend", "vllm", "vllm_model"),
     ("inference_backend", "bedrock", "bedrock_model_id"),
     ("queue_backend", "sqs", "job_queue_url"),
     ("object_store_backend", "s3", "results_bucket"),
@@ -53,10 +54,21 @@ class ServingSettings(LabSettings):
 
     # Required only by the adapter that names them; see _REQUIRED_WHEN.
     vllm_base_url: str | None = None
+    # vLLM's --served-model-name, sent as `model` in every request.
+    vllm_model: str | None = None
     bedrock_model_id: str | None = None
     job_queue_url: str | None = None
     results_bucket: str | None = None
     asg_name: str | None = None
+
+    vllm_max_model_len: int = Field(
+        default=8192,
+        ge=1,
+        description=(
+            "Context window the vllm backend reports as max_context_tokens. "
+            "Must match vLLM's --max-model-len."
+        ),
+    )
 
     # Shape of the simulated engine behind the fake backend. Deliberately small, so
     # preemption and admission pressure show up in tests and demos.

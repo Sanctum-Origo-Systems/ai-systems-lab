@@ -1,10 +1,13 @@
 import asyncio
+import json
 import os
 import socket
 
+import httpx
 import pytest
 from lab_serving.backends.base import GenerateRequest
 from lab_serving.backends.fake import FakeBackend
+from lab_serving.backends.vllm import VllmBackend
 from lab_serving.clock import VirtualClock
 from lab_serving.composition import (
     BACKEND_BUILDERS,
@@ -21,6 +24,8 @@ from labkit.queue_sqs import SqsQueue
 from labkit.settings import SettingsError, load_settings
 
 QUEUE_URL = "http://elasticmq.test:9324/000000000000/jobs"
+VLLM_BASE_URL = "http://vllm.test:8000"
+VLLM_MODEL = "lab-fictional-chat-7b"
 
 AWS_ENV_VARS = (
     "AWS_ENDPOINT_URL",
@@ -32,13 +37,18 @@ AWS_ENV_VARS = (
     "AWS_SESSION_TOKEN",
 )
 
+# httpx mounts a proxy transport for these, which would bypass a mocked transport.
+PROXY_ENV_VARS = tuple(
+    name for base in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY") for name in (base, base.lower())
+)
+
 
 @pytest.fixture(autouse=True)
 def clean_env(monkeypatch, tmp_path):
     for name in list(os.environ):
         if name.startswith("LAB_"):
             monkeypatch.delenv(name)
-    for name in ("QUEUE_ENDPOINT", "S3_ENDPOINT", *AWS_ENV_VARS):
+    for name in ("QUEUE_ENDPOINT", "S3_ENDPOINT", *AWS_ENV_VARS, *PROXY_ENV_VARS):
         monkeypatch.delenv(name, raising=False)
     # Keep real ~/.aws files out, and stop botocore probing EC2 metadata for credentials.
     monkeypatch.setenv("AWS_CONFIG_FILE", str(tmp_path / "config"))
@@ -92,6 +102,8 @@ def test_defaults_with_no_lab_variables():
     assert settings.fake_max_num_seqs == 8
     assert settings.fake_kv_budget_tokens == 4096
     assert settings.fake_step_ms == 10
+    assert settings.vllm_model is None
+    assert settings.vllm_max_model_len == 8192
 
 
 @pytest.mark.parametrize("policy", ["engine_metrics", "token_budget", "off"])
@@ -114,6 +126,7 @@ def test_every_admission_policy_is_a_valid_choice(monkeypatch, policy):
         ("LAB_DISPATCH_CONCURRENCY", "0"),
         ("LAB_FAKE_MAX_NUM_SEQS", "0"),
         ("LAB_HTTP_PORT", "70000"),
+        ("LAB_VLLM_MAX_MODEL_LEN", "0"),
     ],
 )
 def test_out_of_range_tuning_value_names_the_variable(monkeypatch, variable, value):
@@ -208,7 +221,6 @@ def test_asg_actuator_with_name_passes_validation(monkeypatch):
 @pytest.mark.parametrize(
     ("backend", "location_var", "location"),
     [
-        ("vllm", "LAB_VLLM_BASE_URL", "http://vllm.test:8000"),
         ("bedrock", "LAB_BEDROCK_MODEL_ID", "example.fictional-model-v1"),
     ],
 )
@@ -222,6 +234,100 @@ def test_valid_unregistered_backend_fails_in_build_backend(
 
     with pytest.raises(SettingsError, match="LAB_INFERENCE_BACKEND"):
         build_backend(settings, clock)
+
+
+def set_vllm_env(monkeypatch, max_model_len=None):
+    monkeypatch.setenv("LAB_INFERENCE_BACKEND", "vllm")
+    monkeypatch.setenv("LAB_VLLM_BASE_URL", VLLM_BASE_URL)
+    monkeypatch.setenv("LAB_VLLM_MODEL", VLLM_MODEL)
+    if max_model_len is not None:
+        monkeypatch.setenv("LAB_VLLM_MAX_MODEL_LEN", str(max_model_len))
+
+
+@pytest.mark.parametrize("model", [None, ""], ids=["unset", "empty"])
+def test_vllm_without_a_model_names_lab_vllm_model(monkeypatch, model):
+    monkeypatch.setenv("LAB_INFERENCE_BACKEND", "vllm")
+    monkeypatch.setenv("LAB_VLLM_BASE_URL", VLLM_BASE_URL)
+    if model is not None:
+        monkeypatch.setenv("LAB_VLLM_MODEL", model)
+
+    with pytest.raises(SettingsError, match="LAB_VLLM_MODEL"):
+        load()
+
+
+def test_vllm_without_url_or_model_names_both_in_one_error(monkeypatch):
+    monkeypatch.setenv("LAB_INFERENCE_BACKEND", "vllm")
+
+    with pytest.raises(SettingsError) as excinfo:
+        load()
+
+    assert "LAB_VLLM_BASE_URL" in str(excinfo.value)
+    assert "LAB_VLLM_MODEL" in str(excinfo.value)
+
+
+def test_vllm_max_model_len_documents_the_matching_vllm_flag():
+    description = ServingSettings.model_fields["vllm_max_model_len"].description
+
+    assert "--max-model-len" in description
+
+
+def test_vllm_backend_is_built_without_a_network_call(monkeypatch, clock, no_network):
+    set_vllm_env(monkeypatch)
+
+    backend = build_backend(load(), clock)
+
+    assert isinstance(backend, VllmBackend)
+    assert str(backend._client.base_url).rstrip("/") == VLLM_BASE_URL
+    assert backend.capabilities.max_context_tokens == 8192
+
+
+def test_vllm_backend_client_has_the_specified_timeouts(monkeypatch, clock, no_network):
+    set_vllm_env(monkeypatch)
+
+    timeout = build_backend(load(), clock)._client.timeout
+
+    assert timeout.connect == 5.0
+    assert timeout.read == 60.0
+    assert timeout.write == 10.0
+    assert timeout.pool == 5.0
+
+
+def test_vllm_max_context_tokens_comes_from_max_model_len(monkeypatch, clock, no_network):
+    set_vllm_env(monkeypatch, max_model_len=4096)
+
+    backend = build_backend(load(), clock)
+
+    assert backend.capabilities.max_context_tokens == 4096
+
+
+def test_built_vllm_backend_sends_to_base_url_with_configured_model(monkeypatch, clock, no_network):
+    set_vllm_env(monkeypatch)
+    backend = build_backend(load(), clock)
+    seen = []
+
+    def handler(request):
+        seen.append(request)
+        body = (
+            'data: {"choices": [{"index": 0, "delta": {"content": "hi"}, '
+            '"finish_reason": "stop"}]}\n\n'
+            'data: {"choices": [], "usage": {"prompt_tokens": 2, "completion_tokens": 1}}\n\n'
+            "data: [DONE]\n\n"
+        )
+        return httpx.Response(200, text=body, headers={"content-type": "text/event-stream"})
+
+    # Swap only the transport, so the built client's base URL and timeouts stay in place.
+    backend._client._transport = httpx.MockTransport(handler)
+
+    async def main():
+        request = GenerateRequest(request_id="r1", prompt="hi", max_tokens=4, prompt_tokens=2)
+        return [event.kind async for event in backend.stream(request)]
+
+    kinds = asyncio.run(main())
+
+    assert kinds == ["token", "usage", "done"]
+    [sent] = seen
+    assert str(sent.url) == f"{VLLM_BASE_URL}/v1/chat/completions"
+    assert json.loads(sent.content)["model"] == VLLM_MODEL
 
 
 def test_fake_backend_is_shaped_by_settings(monkeypatch, clock):

@@ -2,11 +2,13 @@
 
 Services call these builders at startup and pass the results down, so business
 code never reads the environment or picks an adapter itself. Building the SQS
-and S3 adapters creates boto3 clients, which make no network call until used.
+and S3 adapters creates boto3 clients, and building the vllm backend creates an
+httpx client; none of them makes a network call until used.
 """
 
 from collections.abc import Callable
 
+import httpx
 from labkit.objectstore import InMemoryObjectStore, ObjectStore
 from labkit.objectstore_s3 import S3ObjectStore, s3_client
 from labkit.queue import InMemoryQueue, Queue
@@ -15,6 +17,7 @@ from labkit.settings import SettingsError
 
 from lab_serving.backends.base import InferenceBackend
 from lab_serving.backends.fake import FakeBackend
+from lab_serving.backends.vllm import VllmBackend
 from lab_serving.clock import Clock
 from lab_serving.settings import ServingSettings, env_name
 from lab_serving.sim.engine import SimConfig, kv_bytes_per_token
@@ -32,8 +35,34 @@ def _build_fake(settings: ServingSettings, clock: Clock) -> InferenceBackend:
     return FakeBackend(config, clock, step_seconds=settings.fake_step_ms / 1000)
 
 
+VLLM_TIMEOUT = httpx.Timeout(connect=5.0, read=60.0, write=10.0, pool=5.0)
+
+
+def _build_vllm(settings: ServingSettings, clock: Clock) -> InferenceBackend:
+    # ServingSettings' validator already requires both when LAB_INFERENCE_BACKEND=vllm.
+    if not (settings.vllm_base_url and settings.vllm_model):
+        raise SettingsError(
+            f"cannot build a vllm backend without {env_name('vllm_base_url')} "
+            f"and {env_name('vllm_model')}"
+        )
+    # Local and EC2 deployments differ only in the URL. The client opens no connection
+    # until first use, and its transport never retries; retry policy is the caller's.
+    client = httpx.AsyncClient(
+        base_url=settings.vllm_base_url,
+        timeout=VLLM_TIMEOUT,
+        transport=httpx.AsyncHTTPTransport(retries=0),
+    )
+    return VllmBackend(
+        settings.vllm_base_url,
+        settings.vllm_model,
+        client,
+        max_context_tokens=settings.vllm_max_model_len,
+    )
+
+
 BACKEND_BUILDERS: dict[str, Callable[[ServingSettings, Clock], InferenceBackend]] = {
     "fake": _build_fake,
+    "vllm": _build_vllm,
 }
 
 
