@@ -76,8 +76,31 @@ the configured `retry_after_s`. `429` is never used for capacity.
   `kv_cache_full` when `kv_cache_usage >= max_kv_usage`. If the backend returns no
   metrics it fails closed with `engine_metrics_unavailable`: a layer that can't see the
   engine doesn't admit blindly.
+- **`TokenBudgetPolicy(budget_tokens, max_concurrency, clock, retry_after_s,
+  throttle_factor=0.5, throttle_cooldown_s=10)`** reserves `estimate_tokens(request)`
+  for each admitted request and returns it on `release`. A request is admitted when
+  `inflight_tokens + estimate_tokens(request) <= effective budget` (an exact fit is
+  admitted) and fewer than `max_concurrency` requests are in flight. The checks run in
+  order, and the first match is the reason. `request_exceeds_budget` means the request
+  alone is larger than the configured `budget_tokens`, so it can never fit.
+  `concurrency_full` means the cap has been reached. `token_budget_full` means the
+  request doesn't fit the effective budget right now. A release with nothing to return,
+  such as a double release, raises `ValueError`. `on_throttled()` cuts the effective
+  budget to `max(1, floor(budget_tokens * throttle_factor))` until
+  `throttle_cooldown_s` has passed on the injected clock. Each new call restarts the
+  cooldown, and the cuts never compound. Throttling evicts nothing that is already in
+  flight.
 
-Neither policy reserves tokens, so both keep `inflight_tokens` at 0.
+`OffPolicy` and `EngineMetricsPolicy` reserve no tokens, so both keep `inflight_tokens`
+at 0.
+
+`policy_from_settings(settings, backend, clock)` builds the policy that
+`LAB_ADMISSION_POLICY` names. It feeds `TokenBudgetPolicy` from `LAB_TOKEN_BUDGET_*`
+and `LAB_ADMISSION_RETRY_AFTER_S`, and feeds `EngineMetricsPolicy` from
+`LAB_ADMISSION_*`. If `engine_metrics` is selected on a backend whose
+`capabilities.engine_metrics` is False, it raises `SettingsError` at construction, and
+the message names `LAB_ADMISSION_POLICY`, `LAB_INFERENCE_BACKEND` and the backend.
+Without that check, every request would be rejected as `engine_metrics_unavailable`.
 
 `admission/estimate.py` estimates cost without a tokenizer.
 `estimate_prompt_tokens(text)` is `ceil(len(text.encode()) / 4)`. It counts UTF-8
@@ -89,6 +112,9 @@ Trade-offs: `EngineMetricsPolicy` sees the engine only as fresh as its last metr
 so a burst of requests decided at once can all pass before the waiting count rises.
 Failing closed turns a metrics outage into a full outage. The byte estimate is wrong by
 a model-dependent factor, and its error is systematic, not random.
+`TokenBudgetPolicy` needs no engine signal, but it charges every request its full
+`max_tokens` up front. Requests that stop early leave the budget under-used until they
+are released. Its budget is fixed, so it doesn't follow the engine's real KV pressure.
 
 ### Fair scheduling
 
