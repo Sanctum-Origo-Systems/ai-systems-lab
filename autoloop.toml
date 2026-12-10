@@ -9,6 +9,7 @@ impl_model = "claude-opus-5-5"
 impl_timeout = 900       # size the tasks (11.7) before raising this.
 triage_timeout = 90
 test_timeout = 300       # init writes 120; verify.sh does more than pytest, and the mutation gate runs it twice
+spec_truncation = 16000  # default 4000 cuts off our issue bodies (01 issues run 4-6k chars plus comments)
 
 pr_reviewer = "andywidjaja"
 
