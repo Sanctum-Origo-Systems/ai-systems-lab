@@ -6,7 +6,7 @@ from collections import defaultdict
 from pathlib import Path
 
 import pytest
-from lab_serving.backends.base import BackendThrottled, GenerateRequest
+from lab_serving.backends.base import BackendThrottled, GenerateRequest, StreamEvent
 from lab_serving.backends.fake import FakeBackend
 from lab_serving.bench.harness import (
     STATUSES,
@@ -17,6 +17,7 @@ from lab_serving.bench.harness import (
     backoff_delay,
     file_sha256,
     load_prompts,
+    parse_prompts,
     percentile,
     run_sweep,
 )
@@ -351,3 +352,101 @@ def test_run_sweep_rejects_bad_arguments():
     ):
         with pytest.raises(ValueError):
             asyncio.run(call(**overrides))
+
+
+class GapsTarget:
+    """Streams tokens at fixed gaps from the attempt start, with a chosen status."""
+
+    name = "gaps"
+
+    def __init__(self, clock, gaps, status="ok"):
+        self.clock = clock
+        self.gaps = gaps
+        self.status = status
+        self.prompt_ids = []
+
+    async def run(self, request):
+        events = []
+        for gap in self.gaps:
+            await self.clock.sleep(gap)
+            events.append(TimedEvent("token", self.clock.now()))
+        events += [TimedEvent("usage", self.clock.now()), TimedEvent("done", self.clock.now())]
+        return TargetResult(events, self.status)
+
+
+def gaps_level(gaps, status="ok", prompts=None, requests_per_level=1):
+    async def main():
+        clock = VirtualClock(start=START)
+        result = await run_sweep(
+            GapsTarget(clock, gaps, status),
+            prompts or small_prompts(n=1),
+            [1],
+            requests_per_level,
+            clock,
+            random.Random(0),
+        )
+        return result["levels"][0]
+
+    return asyncio.run(main())
+
+
+def test_ttft_and_tpot_match_a_hand_computed_uneven_stream():
+    # Tokens at +0.5, +0.6 and +0.7 s: TTFT 0.5 s, TPOT (0.7 - 0.5) / 2 = 0.1 s.
+    level = gaps_level([0.5, 0.1, 0.1])
+
+    assert level["ttft_p50_s"] == pytest.approx(0.5)
+    assert level["tpot_p50_s"] == pytest.approx(0.1)
+    # 3 tokens over the 0.7 s the level took.
+    assert level["output_tokens_per_s"] == pytest.approx(3 / 0.7)
+
+
+def test_output_tokens_per_second_counts_tokens_not_requests():
+    level = gaps_level([0.1] * 5, requests_per_level=2)
+
+    # 2 sequential requests of 5 tokens each, 0.5 s apiece.
+    assert level["output_tokens_per_s"] == pytest.approx(10 / 1.0)
+
+
+def test_failed_requests_are_left_out_of_latency_and_throughput():
+    level = gaps_level([5.0, 1.0], status="error")
+
+    assert level["statuses"]["error"] == 1
+    assert level["ttft_p50_s"] is None
+    assert level["ttft_p99_s"] is None
+    assert level["tpot_p99_s"] is None
+    assert level["output_tokens_per_s"] == 0
+
+
+def test_request_i_uses_prompt_i_mod_len():
+    prompts = small_prompts(n=3)
+    level = gaps_level([0.1], prompts=prompts, requests_per_level=7)
+
+    assert [r["prompt_id"] for r in level["requests"]] == ["p0", "p1", "p2", "p0", "p1", "p2", "p0"]
+
+
+def test_backend_target_reports_a_stream_without_done_as_error():
+    class NoDone:
+        name = "no-done"
+
+        async def stream(self, request):
+            yield StreamEvent(kind="token", text=" a")
+            yield StreamEvent(kind="usage", prompt_tokens=1, output_tokens=1)
+
+    async def main():
+        clock = VirtualClock(start=START)
+        request = GenerateRequest(request_id="r1", prompt="hi", max_tokens=1, prompt_tokens=1)
+        return await BackendTarget(NoDone(), clock).run(request)
+
+    result = asyncio.run(main())
+
+    assert result.status == "error"
+    assert [e.kind for e in result.events] == ["token", "usage"]
+
+
+def test_parse_prompts_rejects_an_unknown_size():
+    line = json.dumps(
+        {"id": "x1", "size": "huge", "system_prompt": "s", "prompt": "p", "max_tokens": 4}
+    )
+
+    with pytest.raises(ValueError, match="unknown size"):
+        parse_prompts([line])
