@@ -381,6 +381,21 @@ def test_token_budget_double_release_raises():
     assert policy.inflight_count == 0
 
 
+def test_token_budget_double_release_of_a_zero_cost_request_raises():
+    # An empty prompt with max_tokens=0 costs 0 tokens, so only the in-flight count
+    # can catch its double release.
+    policy = budget_policy()
+    request = req(prompt="", max_tokens=0)
+    assert decide(policy, request).admit is True
+    assert policy.inflight_count == 1
+    policy.release(request)
+
+    with pytest.raises(ValueError):
+        policy.release(request)
+    assert policy.inflight_tokens == 0
+    assert policy.inflight_count == 0
+
+
 def test_token_budget_release_larger_than_inflight_tokens_raises():
     policy = budget_policy()
     assert decide(policy, sized(10, "a")).admit is True
