@@ -1,0 +1,63 @@
+{
+  "date": "2026-12-09",
+  "total_prs": 40,
+  "total_implementations": 40,
+  "implement_run_count": 43,
+  "resolved_run_count": 43,
+  "pending_run_count": 0,
+  "first_attempt_count": 37,
+  "first_attempt_rate": 0.86,
+  "avg_cost_usd": 0.67,
+  "avg_review_cost_usd": 0.22,
+  "review_cost_run_count": 43,
+  "avg_duration_seconds": 187,
+  "attempt_distribution": {
+    "1": 38,
+    "2": 3,
+    "3+": 2
+  },
+  "human_edit_rate": 0.15,
+  "human_edit_count": 6,
+  "merged_pr_count": 40,
+  "pending_pr_count": 0,
+  "closed_without_merge": 0,
+  "data_as_of": "2026-12-09T05:39:55.414690+00:00",
+  "history_rows": 172,
+  "modules": {
+    "01-inference-serving/": {
+      "implementations": 9,
+      "implement_run_count": 9,
+      "resolved_run_count": 9,
+      "pending_count": 0,
+      "first_attempt_rate": 1.0,
+      "avg_cost_usd": 0.73,
+      "human_edit_rate": 0.0,
+      "merged_clean_count": 9
+    },
+    "deploy/": {
+      "implementations": 11,
+      "implement_run_count": 11,
+      "resolved_run_count": 11,
+      "pending_count": 0,
+      "first_attempt_rate": 0.82,
+      "avg_cost_usd": 0.76,
+      "human_edit_rate": 0.36,
+      "merged_clean_count": 7
+    },
+    "lib/": {
+      "implementations": 20,
+      "implement_run_count": 20,
+      "resolved_run_count": 20,
+      "pending_count": 0,
+      "first_attempt_rate": 0.95,
+      "avg_cost_usd": 0.48,
+      "human_edit_rate": 0.1,
+      "merged_clean_count": 18
+    }
+  },
+  "fixup_window_days": 7,
+  "period_first_attempt_rate": 0.86,
+  "period_avg_cost_usd": 0.67,
+  "period_human_edit_rate": 0.15,
+  "period_n": 43
+}
