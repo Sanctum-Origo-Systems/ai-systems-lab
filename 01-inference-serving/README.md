@@ -205,6 +205,33 @@ same times. Trade-off: there is one fixed cost per step and one per prefill toke
 size doesn't slow decoding, so the fake shows queueing and preemption but not how
 throughput bends as the batch grows.
 
+### vLLM backend
+
+`backends/vllm.py` holds `VllmBackend(base_url, model, http_client, max_context_tokens)`,
+the `InferenceBackend` for a vLLM server's OpenAI-compatible API. The caller owns the
+`httpx.AsyncClient` and its timeouts. It isn't registered in `BACKEND_BUILDERS` yet.
+
+- `stream(request)` POSTs a streaming chat completion to `/v1/chat/completions` with
+  `X-Request-Id` set to the request id and `stream_options.include_usage` on. Each
+  non-empty content delta is one `token` event. Role-only and empty deltas yield
+  nothing, so they never count as the first token. `[DONE]` yields `usage`, with
+  `completion_tokens` as `output_tokens`, then `done`, carrying the last
+  `finish_reason`. `usage` waits for `[DONE]` because a stream that breaks after the
+  usage chunk has to end in `error`, and the contract forbids `error` after `usage`.
+- Before a 2xx response, failures raise. 429 and 503 raise `BackendThrottled`, with
+  `retry_after_s` from a numeric `Retry-After` header or `None`. Other statuses and
+  transport failures raise `BackendError`. Messages name the status, never the body.
+- After a 2xx response, failures end the stream with an `error` event. That covers a
+  transport failure, a malformed chunk, no `[DONE]`, or `[DONE]` without a usage chunk.
+- Closing the stream early closes the HTTP response, and vLLM aborts the request. The
+  adapter never retries. Retry policy belongs to the caller, which sees `retry_after_s`.
+- `engine_metrics()` reads `/metrics` through `parse_engine_metrics`, and `health()`
+  is true only for a 200 from `/health`. Neither raises: a failure is `None` or `False`.
+  Capabilities report `engine_metrics=True` and `prefix_caching=True`.
+
+Tests replay `tests/fixtures/vllm_chat_stream.txt`, a stream in vLLM's recorded SSE
+format with fictitious content, through `httpx.MockTransport`. No server is needed.
+
 ## Async jobs
 
 TODO: the submit/poll contract, where jobs and results are stored, and the delivery
