@@ -1,0 +1,452 @@
+import asyncio
+import json
+import random
+import re
+from collections import defaultdict
+from pathlib import Path
+
+import pytest
+from lab_serving.backends.base import BackendThrottled, GenerateRequest, StreamEvent
+from lab_serving.backends.fake import FakeBackend
+from lab_serving.bench.harness import (
+    STATUSES,
+    BackendTarget,
+    Prompt,
+    TargetResult,
+    TimedEvent,
+    backoff_delay,
+    file_sha256,
+    load_prompts,
+    parse_prompts,
+    percentile,
+    run_sweep,
+)
+from lab_serving.clock import VirtualClock
+from lab_serving.sim.engine import SimConfig
+
+PROMPTS_FILE = Path(__file__).resolve().parents[1] / "bench" / "prompts.jsonl"
+START = 1_000.0
+
+# 1 byte per token and 16-token blocks: kv_budget_bytes is the cache size in tokens.
+ROOMY = SimConfig(kv_bytes_per_token=1, kv_budget_bytes=64 * 1024, block_size=16)
+
+META_KEYS = {"backend", "settings", "python", "packages", "prompt_file_sha256", "started_at"}
+LEVEL_KEYS = {
+    "concurrency",
+    "count",
+    "statuses",
+    "ttft_p50_s",
+    "ttft_p99_s",
+    "tpot_p50_s",
+    "tpot_p99_s",
+    "output_tokens_per_s",
+    "requests",
+}
+
+
+def small_prompts(n=3, max_tokens=4):
+    return [
+        Prompt(id=f"p{i}", size="short", system_prompt="sys", prompt="hi", max_tokens=max_tokens)
+        for i in range(n)
+    ]
+
+
+class ScriptedTarget:
+    """Replays a status script per request_id, then streams tokens one step apart."""
+
+    name = "scripted"
+
+    def __init__(self, clock, script, retry_after_s=None, tokens=3, step=0.01):
+        self.clock = clock
+        self.script = list(script)
+        self.retry_after_s = retry_after_s
+        self.tokens = tokens
+        self.step = step
+        self.attempts = defaultdict(int)
+        self.starts = defaultdict(list)
+
+    async def run(self, request):
+        attempt = self.attempts[request.request_id]
+        self.attempts[request.request_id] += 1
+        self.starts[request.request_id].append(self.clock.now())
+        if attempt < len(self.script):
+            await self.clock.sleep(self.step)
+            return TargetResult([], self.script[attempt], self.retry_after_s)
+        events = []
+        for _ in range(self.tokens):
+            await self.clock.sleep(self.step)
+            events.append(TimedEvent("token", self.clock.now()))
+        events += [TimedEvent("usage", self.clock.now()), TimedEvent("done", self.clock.now())]
+        return TargetResult(events, "ok")
+
+
+def fake_sweep(config, concurrencies, requests_per_level=16, seed=0):
+    async def main():
+        clock = VirtualClock(start=START)
+        target = BackendTarget(FakeBackend(config, clock, step_seconds=0.01), clock)
+        return await run_sweep(
+            target,
+            load_prompts(PROMPTS_FILE),
+            concurrencies,
+            requests_per_level,
+            clock,
+            random.Random(seed),
+            settings={"fake_max_num_seqs": config.max_num_seqs, "fake_step_seconds": 0.01},
+            prompt_file_sha256=file_sha256(PROMPTS_FILE),
+        )
+
+    return asyncio.run(main())
+
+
+def scripted_sweep(script, seed, requests_per_level=4, concurrency=2, retry_after_s=None, **kw):
+    async def main():
+        clock = VirtualClock(start=START)
+        target = ScriptedTarget(clock, script, retry_after_s=retry_after_s)
+        delays = []
+        result = await run_sweep(
+            target,
+            small_prompts(),
+            [concurrency],
+            requests_per_level,
+            clock,
+            random.Random(seed),
+            on_backoff=delays.append,
+            **kw,
+        )
+        return result, delays, target
+
+    return asyncio.run(main())
+
+
+def test_p99_is_at_least_p50_for_ttft_and_tpot_at_every_level():
+    result = fake_sweep(ROOMY, [1, 2, 4, 8])
+    assert [level["concurrency"] for level in result["levels"]] == [1, 2, 4, 8]
+    for level in result["levels"]:
+        assert level["statuses"]["ok"] == level["count"] == 16
+        assert level["ttft_p50_s"] is not None and level["tpot_p50_s"] is not None
+        assert level["ttft_p99_s"] >= level["ttft_p50_s"]
+        assert level["tpot_p99_s"] >= level["tpot_p50_s"]
+
+
+def test_max_num_seqs_below_top_concurrency_raises_p99_ttft_at_the_top_level():
+    config = SimConfig(
+        kv_bytes_per_token=1, kv_budget_bytes=64 * 1024, block_size=16, max_num_seqs=2
+    )
+    result = fake_sweep(config, [1, 8])
+    low, top = result["levels"]
+    # Alone, a request is admitted at once and its first token takes one step.
+    assert low["ttft_p99_s"] == pytest.approx(0.01)
+    assert top["ttft_p99_s"] > low["ttft_p99_s"]
+
+
+def test_fake_sweep_is_deterministic():
+    assert fake_sweep(ROOMY, [1, 4]) == fake_sweep(ROOMY, [1, 4])
+
+
+def test_same_seed_gives_identical_backoff_delay_sequences():
+    _, first, _ = scripted_sweep(["429", "503"], seed=7)
+    _, second, _ = scripted_sweep(["429", "503"], seed=7)
+    _, other, _ = scripted_sweep(["429", "503"], seed=8)
+    assert len(first) == 8  # 4 requests, 2 retries each
+    assert first == second
+    assert first != other
+
+
+def test_target_returning_503_twice_then_ok_has_retry_count_2_and_status_ok():
+    result, delays, target = scripted_sweep(
+        ["503", "503"], seed=1, requests_per_level=1, concurrency=1
+    )
+    [level] = result["levels"]
+    [request] = level["requests"]
+    assert request["status"] == "ok"
+    assert request["retries"] == 2
+    assert level["statuses"] == {"ok": 1, "429": 0, "503": 0, "504": 0, "error": 0}
+    # TTFT and TPOT come from the final attempt: one step to the first token, one per token.
+    assert request["ttft_s"] == pytest.approx(0.01)
+    assert request["tpot_s"] == pytest.approx(0.01)
+    starts = target.starts["c1-r0"]
+    assert len(starts) == 3
+    assert starts[2] - starts[1] == pytest.approx(0.01 + delays[1])
+
+
+def test_backoff_uses_full_jitter_capped_at_base_times_two_to_the_retry():
+    _, delays, _ = scripted_sweep(["503", "503", "503"], seed=3, requests_per_level=20)
+    assert len(delays) == 60
+    # Retry n draws from [0, 0.1 * 2**n], so nothing exceeds 0.8 s for retry 3.
+    assert all(0 <= delay <= 0.8 for delay in delays)
+    assert max(delays) > 0.4  # only retry 3 can draw above 0.4 s
+
+
+def test_backoff_delay_formula():
+    rng = random.Random(5)
+    expected = random.Random(5)
+    assert backoff_delay(1, None, rng) == expected.uniform(0, 0.2)
+    assert backoff_delay(10, None, rng) == expected.uniform(0, 5.0)
+    assert backoff_delay(1, 10.0, rng, base=0.5, cap=1.0) == 10.0
+    expected.uniform(0, 1.0)
+    assert backoff_delay(2, 0.0, rng, base=1.0, cap=2.0) == expected.uniform(0, 2.0)
+
+
+def test_retry_after_is_a_floor_on_the_delay():
+    _, delays, target = scripted_sweep(
+        ["429"], seed=2, requests_per_level=1, concurrency=1, retry_after_s=3.0
+    )
+    assert delays == [3.0]
+    first, second = target.starts["c1-r0"]
+    assert second - first == pytest.approx(0.01 + 3.0)
+
+
+def test_after_max_retries_the_request_keeps_its_last_status():
+    result, delays, _ = scripted_sweep(["503"] * 10, seed=4, requests_per_level=1, max_retries=3)
+    [request] = result["levels"][0]["requests"]
+    assert request["status"] == "503"
+    assert request["retries"] == 3
+    assert len(delays) == 3
+    assert request["ttft_s"] is None and request["tpot_s"] is None
+    level = result["levels"][0]
+    assert level["ttft_p50_s"] is None and level["output_tokens_per_s"] == 0
+
+
+def test_504_and_error_are_not_retried():
+    for status in ("504", "error"):
+        result, delays, _ = scripted_sweep([status], seed=0, requests_per_level=1)
+        [request] = result["levels"][0]["requests"]
+        assert request["status"] == status
+        assert request["retries"] == 0
+        assert delays == []
+
+
+def test_result_has_meta_and_level_keys_and_is_json_serializable():
+    result = fake_sweep(ROOMY, [1, 2], requests_per_level=4)
+    assert META_KEYS <= result["meta"].keys()
+    meta = result["meta"]
+    assert meta["backend"] == "fake"
+    assert meta["settings"] == {"fake_max_num_seqs": 256, "fake_step_seconds": 0.01}
+    assert re.fullmatch(r"\d+\.\d+\.\d+.*", meta["python"])
+    assert set(meta["packages"]) == {"lab-serving", "labkit"}
+    assert meta["packages"]["lab-serving"]
+    assert meta["prompt_file_sha256"] == file_sha256(PROMPTS_FILE)
+    assert re.fullmatch(r"[0-9a-f]{64}", meta["prompt_file_sha256"])
+    assert meta["started_at"] == START
+    for level in result["levels"]:
+        assert LEVEL_KEYS <= level.keys()
+        assert set(level["statuses"]) == set(STATUSES)
+        assert level["output_tokens_per_s"] > 0
+    assert json.loads(json.dumps(result)) == result
+
+
+def test_prompt_hash_defaults_to_a_hash_of_the_prompts():
+    first, _, _ = scripted_sweep([], seed=0, requests_per_level=1)
+    second, _, _ = scripted_sweep([], seed=0, requests_per_level=1)
+    assert first["meta"]["prompt_file_sha256"] == second["meta"]["prompt_file_sha256"]
+    assert re.fullmatch(r"[0-9a-f]{64}", first["meta"]["prompt_file_sha256"])
+
+
+def test_backend_target_maps_throttled_to_503_with_retry_after():
+    class ThrottlingBackend:
+        name = "throttling"
+
+        async def stream(self, request):
+            raise BackendThrottled(retry_after_s=2.5)
+            yield  # makes this an async generator
+
+    async def main():
+        clock = VirtualClock(start=START)
+        target = BackendTarget(ThrottlingBackend(), clock)
+        request = GenerateRequest(request_id="r", prompt="p", max_tokens=1, prompt_tokens=1)
+        return await target.run(request)
+
+    result = asyncio.run(main())
+    assert result.status == "503"
+    assert result.retry_after_s == 2.5
+    assert result.events == []
+
+
+def test_backend_target_maps_other_backend_errors_to_error():
+    async def main():
+        clock = VirtualClock(start=START)
+        backend = FakeBackend(ROOMY, clock, max_context_tokens=8)
+        request = GenerateRequest(request_id="r", prompt="p", max_tokens=8, prompt_tokens=8)
+        return await BackendTarget(backend, clock).run(request)
+
+    assert asyncio.run(main()).status == "error"
+
+
+def test_backend_target_stamps_events_with_the_clock():
+    async def main():
+        clock = VirtualClock(start=START)
+        backend = FakeBackend(ROOMY, clock, step_seconds=0.5)
+        request = GenerateRequest(request_id="r", prompt="p", max_tokens=2, prompt_tokens=4)
+        return await BackendTarget(backend, clock).run(request)
+
+    result = asyncio.run(main())
+    assert result.status == "ok"
+    assert [(e.kind, e.t) for e in result.events] == [
+        ("token", START + 0.5),
+        ("token", START + 1.0),
+        ("usage", START + 1.0),
+        ("done", START + 1.0),
+    ]
+
+
+def test_tpot_is_none_for_a_single_token():
+    async def main():
+        clock = VirtualClock(start=START)
+        target = BackendTarget(FakeBackend(ROOMY, clock), clock)
+        return await run_sweep(target, small_prompts(max_tokens=1), [1], 2, clock, random.Random(0))
+
+    level = asyncio.run(main())["levels"][0]
+    assert all(r["tpot_s"] is None for r in level["requests"])
+    assert level["tpot_p50_s"] is None and level["ttft_p50_s"] == pytest.approx(0.01)
+
+
+def test_percentile_is_nearest_rank():
+    values = [5, 1, 4, 2, 3]
+    assert percentile(values, 50) == 3
+    assert percentile(values, 99) == 5
+    assert percentile(values, 20) == 1
+    assert percentile(list(range(1, 101)), 99) == 99
+    assert percentile([], 50) is None
+
+
+def test_prompts_file_has_30_fictitious_prompts_of_three_sizes_sharing_a_system_prompt():
+    lines = PROMPTS_FILE.read_text(encoding="utf-8").splitlines()
+    assert len(lines) == 30
+    rows = [json.loads(line) for line in lines]
+    assert len({r["id"] for r in rows}) == 30
+    sizes = defaultdict(list)
+    for r in rows:
+        sizes[r["size"]].append(len(r["prompt"].split()))
+    assert {k: len(v) for k, v in sizes.items()} == {"short": 10, "medium": 10, "long": 10}
+    assert max(sizes["short"]) < min(sizes["medium"])
+    assert max(sizes["medium"]) < min(sizes["long"])
+    system_prompts = {r["system_prompt"] for r in rows}
+    assert len(system_prompts) == 1 and system_prompts.pop()
+    assert load_prompts(PROMPTS_FILE) and len(load_prompts(PROMPTS_FILE)) == 30
+    # Fictitious only: no email addresses, links or phone numbers.
+    text = PROMPTS_FILE.read_text(encoding="utf-8")
+    assert not re.search(r"[\w.+-]+@[\w-]+\.\w+", text)
+    assert not re.search(r"https?://|www\.", text)
+    assert not re.search(r"\+?\d[\d\s()-]{8,}\d", text)
+
+
+def test_run_sweep_rejects_bad_arguments():
+    async def call(**overrides):
+        clock = VirtualClock(start=START)
+        args = {
+            "target": ScriptedTarget(clock, []),
+            "prompts": small_prompts(),
+            "concurrencies": [1],
+            "requests_per_level": 1,
+            "clock": clock,
+            "rng": random.Random(0),
+        }
+        args.update(overrides)
+        return await run_sweep(**args)
+
+    for overrides in (
+        {"prompts": []},
+        {"requests_per_level": 0},
+        {"concurrencies": [0]},
+        {"max_retries": -1},
+    ):
+        with pytest.raises(ValueError):
+            asyncio.run(call(**overrides))
+
+
+class GapsTarget:
+    """Streams tokens at fixed gaps from the attempt start, with a chosen status."""
+
+    name = "gaps"
+
+    def __init__(self, clock, gaps, status="ok"):
+        self.clock = clock
+        self.gaps = gaps
+        self.status = status
+        self.prompt_ids = []
+
+    async def run(self, request):
+        events = []
+        for gap in self.gaps:
+            await self.clock.sleep(gap)
+            events.append(TimedEvent("token", self.clock.now()))
+        events += [TimedEvent("usage", self.clock.now()), TimedEvent("done", self.clock.now())]
+        return TargetResult(events, self.status)
+
+
+def gaps_level(gaps, status="ok", prompts=None, requests_per_level=1):
+    async def main():
+        clock = VirtualClock(start=START)
+        result = await run_sweep(
+            GapsTarget(clock, gaps, status),
+            prompts or small_prompts(n=1),
+            [1],
+            requests_per_level,
+            clock,
+            random.Random(0),
+        )
+        return result["levels"][0]
+
+    return asyncio.run(main())
+
+
+def test_ttft_and_tpot_match_a_hand_computed_uneven_stream():
+    # Tokens at +0.5, +0.6 and +0.7 s: TTFT 0.5 s, TPOT (0.7 - 0.5) / 2 = 0.1 s.
+    level = gaps_level([0.5, 0.1, 0.1])
+
+    assert level["ttft_p50_s"] == pytest.approx(0.5)
+    assert level["tpot_p50_s"] == pytest.approx(0.1)
+    # 3 tokens over the 0.7 s the level took.
+    assert level["output_tokens_per_s"] == pytest.approx(3 / 0.7)
+
+
+def test_output_tokens_per_second_counts_tokens_not_requests():
+    level = gaps_level([0.1] * 5, requests_per_level=2)
+
+    # 2 sequential requests of 5 tokens each, 0.5 s apiece.
+    assert level["output_tokens_per_s"] == pytest.approx(10 / 1.0)
+
+
+def test_failed_requests_are_left_out_of_latency_and_throughput():
+    level = gaps_level([5.0, 1.0], status="error")
+
+    assert level["statuses"]["error"] == 1
+    assert level["ttft_p50_s"] is None
+    assert level["ttft_p99_s"] is None
+    assert level["tpot_p99_s"] is None
+    assert level["output_tokens_per_s"] == 0
+
+
+def test_request_i_uses_prompt_i_mod_len():
+    prompts = small_prompts(n=3)
+    level = gaps_level([0.1], prompts=prompts, requests_per_level=7)
+
+    assert [r["prompt_id"] for r in level["requests"]] == ["p0", "p1", "p2", "p0", "p1", "p2", "p0"]
+
+
+def test_backend_target_reports_a_stream_without_done_as_error():
+    class NoDone:
+        name = "no-done"
+
+        async def stream(self, request):
+            yield StreamEvent(kind="token", text=" a")
+            yield StreamEvent(kind="usage", prompt_tokens=1, output_tokens=1)
+
+    async def main():
+        clock = VirtualClock(start=START)
+        request = GenerateRequest(request_id="r1", prompt="hi", max_tokens=1, prompt_tokens=1)
+        return await BackendTarget(NoDone(), clock).run(request)
+
+    result = asyncio.run(main())
+
+    assert result.status == "error"
+    assert [e.kind for e in result.events] == ["token", "usage"]
+
+
+def test_parse_prompts_rejects_an_unknown_size():
+    line = json.dumps(
+        {"id": "x1", "size": "huge", "system_prompt": "s", "prompt": "p", "max_tokens": 4}
+    )
+
+    with pytest.raises(ValueError, match="unknown size"):
+        parse_prompts([line])
