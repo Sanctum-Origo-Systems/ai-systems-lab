@@ -39,3 +39,21 @@ If a task needs one changed, stop and say so in the PR description.
 ## Commits
 `<type>: <description> (#<issue>)`. Types: fix, feat, refactor, docs, test, chore.
 No attribution lines. Reference function and file names, not line numbers.
+
+## How issues are written
+- An issue is self-contained. The body carries the full contract: types, fields,
+  defaults, error cases, edge semantics and the acceptance tests. The implementer
+  works in a worktree made from git and sees nothing else.
+- AutoLoop truncates issue bodies longer than `spec_truncation` in autoloop.toml.
+  Keep the body within it, or split the issue.
+- Interfaces first. A stage starts with one interfaces issue (protocols, types, fakes).
+  Later issues depend on that issue, not on sibling implementations, unless they need
+  the sibling's code. Keep the dependency graph shallow so independent issues can run
+  in parallel.
+- Settle gaps before implementing. When triage finds an undefined case, edit the issue
+  body (a "Settled before implementation" section) before running implement. Never
+  leave a gap for the implementer to guess.
+- Write dependencies as one `Depends on: #N` line.
+- Name files and functions, never line numbers.
+- Fictitious data only in examples and fixtures.
+- Mark the title of work a person must do by hand with `[manual]`.
