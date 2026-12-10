@@ -232,3 +232,44 @@ takes.
 
 TODO: the workloads, what each experiment varies, and how to rerun it. Results are in
 [RESULTS.md](RESULTS.md).
+
+### Benchmark harness
+
+`bench/harness.py` produces the latency numbers the experiments report. A `Target` sends
+one request and returns a `TargetResult(events, status, retry_after_s)`: stream events as
+`TimedEvent(kind, t)` stamped with the injected clock, and a status of `ok`, `429`, `503`,
+`504` or `error`. `BackendTarget(backend, clock)` wraps any `InferenceBackend` in-process.
+It maps `BackendThrottled` to `503` with its `retry_after_s`, and any other `BackendError`
+to `error`. It never retries.
+
+`run_sweep(target, prompts, concurrencies, requests_per_level, clock, rng, max_retries=3,
+*, settings, prompt_file_sha256, base=0.1, cap=5.0, on_backoff)` runs each concurrency
+level as a closed loop: `concurrency` workers share `requests_per_level` requests, each
+sending its next request when the previous one ends. Request i uses prompt
+`i % len(prompts)`.
+
+- **Retries.** On `429` or `503`, retry n (from 1) waits
+  `max(retry_after_s or 0, rng.uniform(0, min(cap, base * 2**n)))` on the clock. The
+  full jitter spreads throttled clients out, and the server's Retry-After is a floor.
+  After `max_retries` the request keeps its last status. `504` and `error` are not
+  retried.
+- **Per request.** TTFT is the first token's time minus the start of the final attempt,
+  so it excludes backoff. TPOT is the mean gap between tokens after the first, and None
+  with fewer than 2 tokens. Each request also records its status and retry count.
+- **Per level.** `count`, counts by status, p50 and p99 TTFT and TPOT, output tokens per
+  second (tokens of successful requests over the level's elapsed time) and the
+  per-request records. Percentiles are nearest-rank over successful requests with a
+  value: the value at rank `ceil(p / 100 * n)`, always a measured sample.
+- **Meta.** Backend name, the `settings` mapping passed in, the Python version, the
+  `lab-serving` and `labkit` versions, the prompt file's SHA-256 and the start time. The
+  result is plain JSON.
+
+`bench/prompts.jsonl` is the fixed prompt set: 30 fictitious prompts, 10 each of
+`short`, `medium` and `long`, with `id`, `size`, `max_tokens`, `prompt` and one
+`system_prompt` shared by every line, so a prefix-caching experiment can reuse it.
+`prompt_tokens` is estimated at 4 characters per token of system prompt plus prompt.
+
+Trade-offs: a closed loop holds the number of in-flight requests fixed, not the arrival
+rate, so when the server slows down the offered load drops with it and queueing delay
+is understated compared with an open-loop client. Up to `concurrency` requests can be
+backing off at once, so a level with many retries runs below its nominal concurrency.
