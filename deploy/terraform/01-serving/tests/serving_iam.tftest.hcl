@@ -88,9 +88,9 @@ run "exec_disabled_by_default" {
 
   assert {
     condition = (
-      !aws_ecs_service.admission.enable_execute_command
-      && !aws_ecs_service.worker.enable_execute_command
-      && !aws_ecs_service.autoscaler.enable_execute_command
+      !aws_ecs_service.admission.enable_execute_command &&
+      !aws_ecs_service.worker.enable_execute_command &&
+      !aws_ecs_service.autoscaler.enable_execute_command
     )
     error_message = "With admission_exec_enabled at its default, no service may enable ECS Exec."
   }
@@ -122,32 +122,32 @@ run "exec_enabled_on_admission" {
 
   assert {
     condition = (
-      length(jsondecode(aws_iam_role_policy.admission_exec[0].policy).Statement) == 1
-      && toset(jsondecode(aws_iam_role_policy.admission_exec[0].policy).Statement[0].Action) == toset([
+      length(jsondecode(aws_iam_role_policy.admission_exec[0].policy).Statement) == 1 &&
+      toset(jsondecode(aws_iam_role_policy.admission_exec[0].policy).Statement[0].Action) == toset([
         "ssmmessages:CreateControlChannel",
         "ssmmessages:CreateDataChannel",
         "ssmmessages:OpenControlChannel",
         "ssmmessages:OpenDataChannel",
-      ])
-      && jsondecode(aws_iam_role_policy.admission_exec[0].policy).Statement[0].Resource == ["*"]
+      ]) &&
+      jsondecode(aws_iam_role_policy.admission_exec[0].policy).Statement[0].Resource == ["*"]
     )
     error_message = "The ECS Exec grant must be the four ssmmessages channel actions only."
   }
 
   assert {
     condition = (
-      aws_ecs_service.admission.enable_execute_command
-      && !aws_ecs_service.worker.enable_execute_command
-      && !aws_ecs_service.autoscaler.enable_execute_command
+      aws_ecs_service.admission.enable_execute_command &&
+      !aws_ecs_service.worker.enable_execute_command &&
+      !aws_ecs_service.autoscaler.enable_execute_command
     )
     error_message = "With admission_exec_enabled only the admission service may enable ECS Exec."
   }
 
   assert {
     condition = (
-      !jsondecode(aws_ecs_task_definition.admission.container_definitions)[0].readonlyRootFilesystem
-      && jsondecode(aws_ecs_task_definition.worker.container_definitions)[0].readonlyRootFilesystem
-      && jsondecode(aws_ecs_task_definition.autoscaler.container_definitions)[0].readonlyRootFilesystem
+      !jsondecode(aws_ecs_task_definition.admission.container_definitions)[0].readonlyRootFilesystem &&
+      jsondecode(aws_ecs_task_definition.worker.container_definitions)[0].readonlyRootFilesystem &&
+      jsondecode(aws_ecs_task_definition.autoscaler.container_definitions)[0].readonlyRootFilesystem
     )
     error_message = "With admission_exec_enabled only the admission container may have a writable root."
   }
@@ -191,9 +191,9 @@ run "vllm_backend" {
 
   assert {
     condition = (
-      jsondecode(aws_iam_role_policy.autoscaler_scaling[0].policy).Statement[0].Action == ["autoscaling:SetDesiredCapacity"]
-      && jsondecode(aws_iam_role_policy.autoscaler_scaling[0].policy).Statement[0].Resource == [var.gpu_asg_arn]
-      && length(jsondecode(aws_iam_role_policy.autoscaler_scaling[0].policy).Statement) == 1
+      jsondecode(aws_iam_role_policy.autoscaler_scaling[0].policy).Statement[0].Action == ["autoscaling:SetDesiredCapacity"] &&
+      jsondecode(aws_iam_role_policy.autoscaler_scaling[0].policy).Statement[0].Resource == [var.gpu_asg_arn] &&
+      length(jsondecode(aws_iam_role_policy.autoscaler_scaling[0].policy).Statement) == 1
     )
     error_message = "The Auto Scaling grant must be SetDesiredCapacity on the GPU ASG ARN only."
   }
@@ -221,11 +221,11 @@ run "vllm_backend" {
         [aws_iam_role.execution.assume_role_policy],
         [for role in aws_iam_role.task : role.assume_role_policy],
       ) :
-      length(jsondecode(trust).Statement) == 1
-      && jsondecode(trust).Statement[0].Effect == "Allow"
-      && jsondecode(trust).Statement[0].Principal == { Service = "ecs-tasks.amazonaws.com" }
-      && jsondecode(trust).Statement[0].Action == "sts:AssumeRole"
-      && jsondecode(trust).Statement[0].Condition.StringEquals["aws:SourceAccount"] == "111111111111"
+      length(jsondecode(trust).Statement) == 1 &&
+      jsondecode(trust).Statement[0].Effect == "Allow" &&
+      jsondecode(trust).Statement[0].Principal == { Service = "ecs-tasks.amazonaws.com" } &&
+      jsondecode(trust).Statement[0].Action == "sts:AssumeRole" &&
+      jsondecode(trust).Statement[0].Condition.StringEquals["aws:SourceAccount"] == "111111111111"
     ])
     error_message = "Every role must trust only ecs-tasks.amazonaws.com in this account."
   }
@@ -259,10 +259,10 @@ run "bedrock_backend" {
   assert {
     condition = alltrue([
       for service, policy in aws_iam_role_policy.bedrock :
-      policy.role == aws_iam_role.task[service].id
-      && length(jsondecode(policy.policy).Statement) == 1
-      && jsondecode(policy.policy).Statement[0].Action == ["bedrock:InvokeModelWithResponseStream"]
-      && jsondecode(policy.policy).Statement[0].Resource == [var.bedrock_model_arn]
+      policy.role == aws_iam_role.task[service].id &&
+      length(jsondecode(policy.policy).Statement) == 1 &&
+      jsondecode(policy.policy).Statement[0].Action == ["bedrock:InvokeModelWithResponseStream"] &&
+      jsondecode(policy.policy).Statement[0].Resource == [var.bedrock_model_arn]
     ])
     error_message = "Each Bedrock policy must be InvokeModelWithResponseStream on the one model ARN, on its own service's role."
   }
