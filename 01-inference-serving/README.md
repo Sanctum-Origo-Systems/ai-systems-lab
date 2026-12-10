@@ -61,6 +61,35 @@ no network call until first use.
 TODO: what is admitted, queued or rejected, on what signal, and the trade-off between
 tail latency and goodput.
 
+### Policies
+
+`admission/policy.py` defines the `AdmissionPolicy` protocol: `async decide(request)`
+returns a `Decision(admit, status, reason, retry_after_s)`, `release(request)` is called
+once an admitted request ends, and `inflight_tokens` is the number of tokens reserved for
+admitted requests that have not been released. A capacity rejection is always `503` with
+the configured `retry_after_s`. `429` is never used for capacity.
+
+- **`OffPolicy`** admits everything. It is the baseline.
+- **`EngineMetricsPolicy(backend, max_waiting, max_kv_usage, retry_after_s)`** reads
+  `backend.engine_metrics()` on every decision. It rejects with `engine_queue_full` when
+  `num_requests_waiting >= max_waiting` (the primary signal), and otherwise with
+  `kv_cache_full` when `kv_cache_usage >= max_kv_usage`. If the backend returns no
+  metrics it fails closed with `engine_metrics_unavailable`: a layer that can't see the
+  engine doesn't admit blindly.
+
+Neither policy reserves tokens, so both keep `inflight_tokens` at 0.
+
+`admission/estimate.py` estimates cost without a tokenizer.
+`estimate_prompt_tokens(text)` is `ceil(len(text.encode()) / 4)`. It counts UTF-8
+bytes, not characters, so CJK and emoji text is charged more per character.
+`estimate_tokens(request)` adds `max_tokens`, so a request is charged for its longest
+possible output.
+
+Trade-offs: `EngineMetricsPolicy` sees the engine only as fresh as its last metrics read,
+so a burst of requests decided at once can all pass before the waiting count rises.
+Failing closed turns a metrics outage into a full outage. The byte estimate is wrong by
+a model-dependent factor, and its error is systematic, not random.
+
 ### Fair scheduling
 
 Admission decides how much work is accepted. `admission/fairness.py` holds
