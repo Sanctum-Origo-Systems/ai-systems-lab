@@ -33,6 +33,7 @@ mock_provider "aws" {
 variables {
   ttl                = "2026-12-31"
   vpc_id             = "vpc-0123456789abcdef0"
+  vpc_cidr           = "10.40.0.0/16"
   private_subnet_ids = ["subnet-0123456789abcdef0", "subnet-0fedcba9876543210"]
   ecr_repository_arn = "arn:aws:ecr:us-east-1:111111111111:repository/ai-systems-lab-01"
   gpu_asg_arn        = "arn:aws:autoscaling:us-east-1:111111111111:autoScalingGroup:0a1b2c3d-0000-4000-8000-000000000000:autoScalingGroupName/ai-systems-lab-01-gpu"
