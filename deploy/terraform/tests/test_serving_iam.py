@@ -1,8 +1,8 @@
 """Offline guards on 01-serving/iam.tf: no terraform binary, AWS or network needed.
 
 The test reads every inline policy statement out of the .tf source, works out which
-role it lands on and which inference_backend it depends on, and checks the resulting
-grants per role against the spec.
+role it lands on and which inference_backend or admission_exec_enabled guard it depends
+on, and checks the resulting grants per role against the spec.
 """
 
 import re
@@ -28,6 +28,13 @@ EXECUTION_ACTIONS = {
 JOB_OBJECTS = {"s3:GetObject", "s3:PutObject"}
 BEDROCK = "bedrock:InvokeModelWithResponseStream"
 SCALE = "autoscaling:SetDesiredCapacity"
+# ECS Exec channel actions. They have no resource-level permissions, so AWS accepts only "*".
+EXEC_CHANNELS = {
+    "ssmmessages:CreateControlChannel",
+    "ssmmessages:CreateDataChannel",
+    "ssmmessages:OpenControlChannel",
+    "ssmmessages:OpenDataChannel",
+}
 ALWAYS = {
     "execution": EXECUTION_ACTIONS,
     "admission": {"sqs:SendMessage"} | JOB_OBJECTS,
@@ -54,6 +61,7 @@ TASK_RESOURCES = {
     "s3": ["local.job_objects_arn"],
     "bedrock": ["var.bedrock_model_arn"],
     "autoscaling": ["var.gpu_asg_arn"],
+    "ssmmessages": ['"*"'],
 }
 
 
@@ -164,6 +172,7 @@ class Statement:
     policy: str  # name of the aws_iam_role_policy resource
     roles: tuple[str, ...]
     backend: str | None  # the inference_backend the statement exists for, or None if always
+    exec_only: bool  # exists only when admission_exec_enabled is true
     entries: dict
 
     @property
@@ -175,22 +184,27 @@ class Statement:
         return _items(self.entries["Resource"])
 
 
-def _guard(entries: dict[str, str]) -> tuple[str | None, list[str] | None]:
-    """(backend, for_each keys) of a policy resource's count or for_each guard."""
+EXEC_GUARD = re.compile(r"var\.admission_exec_enabled\s*\?\s*1\s*:\s*0")
+
+
+def _guard(entries: dict[str, str]) -> tuple[str | None, list[str] | None, bool]:
+    """(backend, for_each keys, exec_only) of a policy resource's count or for_each guard."""
     if "count" in entries:
+        if EXEC_GUARD.fullmatch(entries["count"]):
+            return None, None, True
         match = re.fullmatch(
             r'var\.inference_backend\s*==\s*"(\w+)"\s*\?\s*1\s*:\s*0', entries["count"]
         )
         assert match, f"unrecognised count guard: {entries['count']}"
-        return match[1], None
+        return match[1], None, False
     if "for_each" in entries:
         match = re.fullmatch(
             r'var\.inference_backend\s*==\s*"(\w+)"\s*\?\s*toset\((\[[^\]]*\])\)\s*:\s*toset\(\[\s*\]\)',
             entries["for_each"],
         )
         assert match, f"unrecognised for_each guard: {entries['for_each']}"
-        return match[1], [_literal(key) for key in _items(match[2])]
-    return None, None
+        return match[1], [_literal(key) for key in _items(match[2])], False
+    return None, None, False
 
 
 def _roles(role: str, keys: list[str] | None) -> tuple[str, ...]:
@@ -206,29 +220,43 @@ def _policy_statements(source: str) -> list[Statement]:
     statements = []
     for header, body in _blocks(source, r'resource\s+"aws_iam_role_policy"\s+"(\w+)"'):
         entries = _entries(body)
-        backend, keys = _guard(entries)
+        backend, keys, exec_only = _guard(entries)
         roles = _roles(entries["role"], keys)
         for statement in _statements(body):
-            statements.append(Statement(header[1], roles, backend, statement))
+            statements.append(Statement(header[1], roles, backend, exec_only, statement))
     return statements
 
 
-def _grants(backend: str) -> dict[str, set[str]]:
+def _grants(backend: str, exec_enabled: bool = False) -> dict[str, set[str]]:
     grants = {role: set() for role in ROLES}
     for statement in _policy_statements(_source()):
-        if statement.backend in (None, backend):
+        if statement.backend in (None, backend) and (exec_enabled or not statement.exec_only):
             for role in statement.roles:
                 grants[role] |= set(statement.actions)
     return grants
 
 
+def _is_ecr_token(s: Statement) -> bool:
+    return s.roles == ("execution",) and s.actions == ["ecr:GetAuthorizationToken"]
+
+
+def _is_exec_channels(s: Statement) -> bool:
+    """The admission-only ECS Exec grant, guarded by admission_exec_enabled."""
+    exact = len(s.actions) == len(EXEC_CHANNELS) and set(s.actions) == EXEC_CHANNELS
+    return s.roles == ("admission",) and s.exec_only and s.backend is None and exact
+
+
 def _wildcards(source: str) -> list[str]:
-    """Every wildcard action, and every bare "*" resource outside the ECR token statement."""
+    """Every wildcard action, and every bare "*" resource outside the two allowed statements.
+
+    Only the ECR token statement on the execution role and the ECS Exec channel statement
+    on the admission task role may use a bare "*" resource: neither has resource-level
+    permissions.
+    """
     found = []
     for s in _policy_statements(source):
         found += [f"{s.policy}: action {a}" for a in s.actions if "*" in a]
-        token_only = s.roles == ("execution",) and s.actions == ["ecr:GetAuthorizationToken"]
-        if not token_only:
+        if not (_is_ecr_token(s) or _is_exec_channels(s)):
             found += [f"{s.policy}: resource {r}" for r in s.resources if r == '"*"']
     return found
 
@@ -266,14 +294,55 @@ def test_wildcard_scan_catches_star_actions_and_resources():
     assert _wildcards(source) == ["bad: action s3:*", 'bad: resource "*"']
 
 
-def test_only_bare_star_resource_is_the_ecr_auth_token_statement():
+def test_only_bare_star_resources_are_ecr_token_and_exec_channels():
     starred = [s for s in _policy_statements(_source()) if '"*"' in s.resources]
-    assert len(starred) == 1
-    (statement,) = starred
-    assert statement.roles == ("execution",)
-    assert statement.backend is None
-    assert statement.actions == ["ecr:GetAuthorizationToken"]
-    assert statement.resources == ['"*"']
+    assert len(starred) == 2, [s.policy for s in starred]
+    token, channels = sorted(starred, key=lambda s: s.roles != ("execution",))
+    assert token.roles == ("execution",)
+    assert token.backend is None and not token.exec_only
+    assert token.actions == ["ecr:GetAuthorizationToken"]
+    assert token.resources == ['"*"']
+    assert channels.roles == ("admission",)
+    assert channels.backend is None and channels.exec_only
+    assert sorted(channels.actions) == sorted(EXEC_CHANNELS)
+    assert channels.resources == ['"*"']
+
+
+def _exec_grant(role: str = "admission", extra_action: str = "", guarded: bool = True) -> str:
+    """An ECS Exec grant resource, optionally on another role, widened or unguarded."""
+    names = sorted(EXEC_CHANNELS) + ([extra_action] if extra_action else [])
+    actions = ", ".join(f'"{a}"' for a in names)
+    count = "count = var.admission_exec_enabled ? 1 : 0" if guarded else ""
+    return f"""
+    resource "aws_iam_role_policy" "exec" {{
+      {count}
+      role = aws_iam_role.task["{role}"].id
+      policy = jsonencode({{
+        Statement = [
+          {{ Effect = "Allow", Action = [{actions}], Resource = ["*"] }},
+        ]
+      }})
+    }}
+    """
+
+
+def test_wildcard_scan_allows_the_exec_grant_only_as_specified():
+    assert _wildcards(_exec_grant()) == []
+    flagged = ['exec: resource "*"']
+    assert _wildcards(_exec_grant(role="worker")) == flagged
+    assert _wildcards(_exec_grant(role="autoscaler")) == flagged
+    assert _wildcards(_exec_grant(extra_action="ssm:StartSession")) == flagged
+    assert _wildcards(_exec_grant(guarded=False)) == flagged
+
+
+def test_exec_grant_is_one_count_guarded_policy_on_the_admission_task_role():
+    header = r'resource\s+"aws_iam_role_policy"\s+"admission_exec"'
+    entries = _entries(_block(_source(), header))
+    assert EXEC_GUARD.fullmatch(entries["count"]), entries["count"]
+    assert entries["role"] == 'aws_iam_role.task["admission"].id'
+    exec_statements = [s for s in _policy_statements(_source()) if s.exec_only]
+    assert [s.policy for s in exec_statements] == ["admission_exec"]
+    assert all(_is_exec_channels(s) for s in exec_statements)
 
 
 def test_every_statement_allows_with_plain_action_and_resource():
@@ -306,9 +375,17 @@ def test_each_role_has_exactly_the_spec_actions(backend):
 
 
 @pytest.mark.parametrize("backend", BACKENDS)
-def test_no_task_role_has_ecr_or_logs_actions(backend):
+def test_exec_adds_only_the_channel_actions_to_admission(backend):
+    expected = {**EXPECTED[backend], "admission": EXPECTED[backend]["admission"] | EXEC_CHANNELS}
+    assert _grants(backend, exec_enabled=True) == expected
+
+
+@pytest.mark.parametrize("exec_enabled", [False, True])
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_no_task_role_has_ecr_or_logs_actions(backend, exec_enabled):
     for service in SERVICES:
-        leaked = [a for a in _grants(backend)[service] if a.startswith(("ecr:", "logs:"))]
+        grants = _grants(backend, exec_enabled)[service]
+        leaked = [a for a in grants if a.startswith(("ecr:", "logs:"))]
         assert leaked == [], service
 
 
@@ -372,6 +449,11 @@ def test_only_backend_specific_statements_are_guarded():
     for s in _policy_statements(_source()):
         backend_specific = {SCALE, BEDROCK} & set(s.actions)
         assert (s.backend is not None) == bool(backend_specific), s.policy
+
+
+def test_only_exec_channel_statements_are_guarded_by_admission_exec_enabled():
+    for s in _policy_statements(_source()):
+        assert s.exec_only == bool(EXEC_CHANNELS & set(s.actions)), s.policy
 
 
 # ---------------------------------------------------------------------------

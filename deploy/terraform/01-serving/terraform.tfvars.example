@@ -11,5 +11,19 @@ gpu_asg_arn = "arn:aws:autoscaling:us-east-1:<account-id>:autoScalingGroup:<asg-
 # Required when inference_backend = "bedrock".
 # bedrock_model_arn = "arn:aws:bedrock:us-east-1::foundation-model/<model-id>"
 
+# The one serving image all three services run, pinned by digest (never a tag).
+ecr_repository_url   = "<account-id>.dkr.ecr.us-east-1.amazonaws.com/ai-systems-lab-01"
+serving_image_digest = "sha256:<64-hex-digest-of-the-pushed-image>"
+
+# Service environments: the deploy/env/aws-*.env values as maps.
+# admission_env  = { LAB_LOG_LEVEL = "INFO" }
+# worker_env     = {}
+# autoscaler_env = {}
+
+# admission_exec_enabled   = false # true allows ECS Exec and makes admission's root writable
+# admission_desired_count  = 1
+# worker_desired_count     = 1
+# autoscaler_desired_count = 1
+
 # aws_region        = "us-east-1"
 # max_receive_count = 3
