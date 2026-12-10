@@ -297,3 +297,8 @@ def test_module_entry_point_reports_missing_levels_without_traceback(tmp_path):
     assert proc.returncode == 2
     assert proc.stdout == ""
     assert proc.stderr == f"error: {bad}: missing 'levels' key\n"
+
+
+def test_delta_that_rounds_to_zero_has_no_negative_sign():
+    # -0.04 ms rounds to zero, which must print as +0.0, never -0.0.
+    assert format_delta(0.1, 0.09996) == "+0.0 ms (+0.0%)"
