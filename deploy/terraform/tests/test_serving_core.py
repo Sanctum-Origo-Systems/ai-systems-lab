@@ -176,13 +176,27 @@ def test_outputs_expose_jobs_queue_url_and_arn_and_dlq_arn():
 
 
 def _files_with_open_cidr(root: Path) -> list[str]:
-    # Raw text, comments included: the rule bans the string anywhere in a .tf file.
+    # Raw text, comments included: the string counts anywhere in a .tf file.
     return [str(p) for p in _tf_files(root) if "0.0.0.0/0" in p.read_text()]
 
 
-def test_no_tf_file_contains_open_cidr():
+# The one allowed open CIDR (#111): admission tasks' HTTPS egress over the decided NAT
+# path. test_serving_network.py checks it is TCP 443 egress only. Nothing else may use it.
+ALLOWED_OPEN_CIDR = (
+    "alb.tf",
+    'resource "aws_vpc_security_group_egress_rule" "admission_https"',
+)
+
+
+def test_only_the_task_https_egress_rule_contains_open_cidr():
     assert _tf_files(ROOT)
-    assert _files_with_open_cidr(ROOT) == []
+    file_name, header = ALLOWED_OPEN_CIDR
+    assert _files_with_open_cidr(ROOT) == [str(ROOT / file_name)]
+    text = (ROOT / file_name).read_text()
+    assert text.count("0.0.0.0/0") == 1
+    start = text.index(header)
+    end = text.index("\n}\n", start)
+    assert start < text.index("0.0.0.0/0") < end, "0.0.0.0/0 is outside the allowed rule"
 
 
 def test_open_cidr_scan_covers_new_and_nested_files_and_comments(tmp_path):

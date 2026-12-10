@@ -29,16 +29,6 @@ variable "vpc_id" {
   type        = string
 }
 
-variable "vpc_cidr" {
-  description = "CIDR block of the VPC in vpc_id (the base stack's cidr_block). Admission tasks may send HTTPS to it, which is where the interface VPC endpoints live."
-  type        = string
-
-  validation {
-    condition     = can(cidrhost(var.vpc_cidr, 0))
-    error_message = "vpc_cidr must be an IPv4 CIDR block, such as 10.40.0.0/16."
-  }
-}
-
 variable "private_subnet_ids" {
   description = "Private subnets for workers and the internal ALB, from the base stack's outputs."
   type        = list(string)

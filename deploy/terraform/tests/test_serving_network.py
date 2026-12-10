@@ -282,14 +282,6 @@ def _groups() -> tuple[str, str]:
     return alb_group, task_group
 
 
-def _prefix_list() -> tuple[str, str]:
-    """(data source name, name argument) of the S3 managed prefix list lookup."""
-    blocks = _blocks(_source(), r'data\s+"aws_ec2_managed_prefix_list"\s+"(\w+)"')
-    assert len(blocks) == 1, "expected exactly one aws_ec2_managed_prefix_list lookup"
-    ((match, body),) = blocks
-    return match[1], _entries(body)["name"]
-
-
 # ---------------------------------------------------------------------------
 # ALB, listener and target group
 # ---------------------------------------------------------------------------
@@ -422,12 +414,22 @@ def test_rules_use_one_form_and_every_rule_has_a_description():
         assert rule.description and rule.description.strip(), f"{rule.name} has no description"
 
 
-def test_no_rule_is_open_or_all_protocols_or_all_ports():
+def test_no_rule_is_ipv6_open_or_all_protocols_or_all_ports():
     for rule in _rules(_source()):
-        assert not OPEN_CIDRS & {p.removeprefix("cidr:") for p in rule.peers}, rule.name
+        assert "::/0" not in {p.removeprefix("cidr:") for p in rule.peers}, rule.name
         assert rule.protocol not in ("-1", "all"), rule.name
         assert isinstance(rule.from_port, int) and isinstance(rule.to_port, int), rule.name
         assert not (rule.from_port <= 1 and rule.to_port >= 65535), rule.name
+
+
+def test_only_open_rule_is_task_https_egress():
+    # The decided egress path is NAT: AWS APIs sit at public addresses, so admission tasks
+    # need HTTPS beyond the VPC. That is the one rule allowed an open CIDR.
+    _, task_group = _groups()
+    open_rules = [r for r in _rules(_source()) if "cidr:0.0.0.0/0" in r.peers]
+    assert [r.shape for r in open_rules] == [(task_group, "egress", "tcp", HTTPS, HTTPS)], [
+        r.name for r in open_rules
+    ]
 
 
 def test_alb_group_has_one_ingress_rule_from_task_group_on_listener_port():
@@ -458,17 +460,15 @@ def test_task_group_has_one_ingress_rule_from_alb_group_on_8080():
     assert rule.peers == (f"sg:{alb_group}",)
 
 
-def test_task_group_egress_is_vpc_endpoints_s3_and_the_alb_tunnel():
+def test_task_group_egress_is_https_and_the_alb_tunnel():
     alb_group, task_group = _groups()
-    s3 = f"prefix_list:data.aws_ec2_managed_prefix_list.{_prefix_list()[0]}.id"
     port = _listener_port()
     egress = [r for r in _rules(_source()) if r.group == task_group and r.direction == "egress"]
     for rule in egress:
         assert len(rule.peers) == 1, f"{rule.name} must have exactly one peer: {rule.peers}"
     found = sorted((r.protocol, r.from_port, r.to_port, r.peers[0]) for r in egress)
     expected = [
-        ("tcp", HTTPS, HTTPS, "cidr:var.vpc_cidr"),
-        ("tcp", HTTPS, HTTPS, s3),
+        ("tcp", HTTPS, HTTPS, "cidr:0.0.0.0/0"),
         ("tcp", port, port, f"sg:{alb_group}"),
     ]
     assert found == sorted(expected)
@@ -485,33 +485,11 @@ def test_groups_live_in_the_input_vpc():
         assert _entries(body)["vpc_id"] == "var.vpc_id", name
 
 
-def test_s3_prefix_list_is_looked_up_by_regional_name():
-    _, name = _prefix_list()
-    # The region comes from the provider or the region variable, never a literal.
-    assert re.fullmatch(
-        r'"com\.amazonaws\.\$\{(data\.aws_region\.\w+\.region|var\.aws_region)\}\.s3"', name
-    ), name
-    region = re.search(r"data\.aws_region\.(\w+)\.region", name)
-    if region:
-        assert _blocks(_source(), rf'data\s+"aws_region"\s+"{region[1]}"')
-    assert not re.search(r"\bpl-[0-9a-f]+", _source()), "prefix list id is hard-coded"
-
-
 # ---------------------------------------------------------------------------
 # Inputs
 # ---------------------------------------------------------------------------
 
 
-def test_vpc_cidr_is_required_and_validated():
-    body = _block(_source(), r'variable\s+"vpc_cidr"')
-    variable = _entries(body)
-    assert variable["type"] == "string"
-    assert "default" not in variable
-    validation = _entries(_block(body, r"validation"))
-    assert validation["condition"] == "can(cidrhost(var.vpc_cidr, 0))"
-    assert _unquote(validation["error_message"]).strip()
-
-
-@pytest.mark.parametrize("name", ["vpc_id", "vpc_cidr", "private_subnet_ids"])
+@pytest.mark.parametrize("name", ["vpc_id", "private_subnet_ids"])
 def test_network_variables_have_no_default(name):
     assert "default" not in _entries(_block(_source(), rf'variable\s+"{name}"'))

@@ -63,14 +63,6 @@ resource "aws_lb_listener" "http" {
 # these rules are the only ones on either group.
 # ---------------------------------------------------------------------------
 
-data "aws_region" "current" {}
-
-# The base VPC reaches S3 through a Gateway endpoint. That traffic is addressed to the
-# regional S3 prefix list, not to the VPC CIDR, so it needs its own egress rule.
-data "aws_ec2_managed_prefix_list" "s3" {
-  name = "com.amazonaws.${data.aws_region.current.region}.s3"
-}
-
 resource "aws_security_group" "alb" {
   name        = "${local.name}-alb"
   description = "Internal ALB for admission: listener from admission tasks, forwards to admission tasks"
@@ -84,7 +76,7 @@ resource "aws_security_group" "alb" {
 resource "aws_security_group" "admission" {
   #checkov:skip=CKV2_AWS_5:Decided: the admission ECS service that attaches this group is added in a later change; the ALB rules reference it now so both groups are defined together.
   name        = "${local.name}-admission"
-  description = "Admission tasks: traffic from the internal ALB, HTTPS to AWS endpoints"
+  description = "Admission tasks: traffic from the internal ALB, HTTPS to AWS APIs"
   vpc_id      = var.vpc_id
 
   tags = {
@@ -120,22 +112,18 @@ resource "aws_vpc_security_group_ingress_rule" "admission_from_alb" {
   referenced_security_group_id = aws_security_group.alb.id
 }
 
-resource "aws_vpc_security_group_egress_rule" "admission_to_vpc_endpoints" {
+# Decided egress path (architecture, 2026-11-28): one NAT gateway plus the S3 gateway
+# endpoint, with interface endpoints optional and off. Over NAT, ECR, CloudWatch Logs,
+# ssmmessages (ECS Exec), SQS and STS sit at public AWS addresses, so the tasks need
+# HTTPS beyond the VPC. This rule also covers the S3 gateway endpoint and, when they are
+# on, the interface endpoints. It is IPv4, TCP 443 only: no other port leaves the VPC.
+resource "aws_vpc_security_group_egress_rule" "admission_https" {
   security_group_id = aws_security_group.admission.id
-  description       = "HTTPS to interface VPC endpoints inside the VPC"
+  description       = "HTTPS only, to AWS APIs through the NAT gateway, the S3 gateway endpoint or interface endpoints"
   ip_protocol       = "tcp"
   from_port         = 443
   to_port           = 443
-  cidr_ipv4         = var.vpc_cidr
-}
-
-resource "aws_vpc_security_group_egress_rule" "admission_to_s3" {
-  security_group_id = aws_security_group.admission.id
-  description       = "HTTPS to S3 through the Gateway endpoint (ECR image layers, results bucket)"
-  ip_protocol       = "tcp"
-  from_port         = 443
-  to_port           = 443
-  prefix_list_id    = data.aws_ec2_managed_prefix_list.s3.id
+  cidr_ipv4         = "0.0.0.0/0"
 }
 
 resource "aws_vpc_security_group_egress_rule" "admission_to_alb" {

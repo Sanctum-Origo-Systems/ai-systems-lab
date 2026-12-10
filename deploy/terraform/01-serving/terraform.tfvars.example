@@ -2,7 +2,6 @@
 ttl                = "2026-12-31"
 inference_backend  = "vllm"
 vpc_id             = "vpc-0123456789abcdef0"
-vpc_cidr           = "10.40.0.0/16"
 private_subnet_ids = ["subnet-0123456789abcdef0", "subnet-0fedcba9876543210"]
 
 # Single ARNs that the IAM policies are scoped to. Replace every <...> placeholder.
