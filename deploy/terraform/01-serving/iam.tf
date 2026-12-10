@@ -214,6 +214,34 @@ resource "aws_iam_role_policy" "autoscaler" {
   })
 }
 
+# ECS Exec into admission, only when admission_exec_enabled: the SSM agent in the
+# task opens its control and data channels. These ssmmessages actions have no
+# resource-level permissions, so AWS accepts only "*". Besides the ECR token, this
+# is the only bare "*" resource in the file, and it lands on the admission task role only.
+resource "aws_iam_role_policy" "admission_exec" {
+  count = var.admission_exec_enabled ? 1 : 0
+
+  name = "ecs-exec-channels"
+  role = aws_iam_role.task["admission"].id
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Sid    = "EcsExecChannels"
+        Effect = "Allow"
+        Action = [
+          "ssmmessages:CreateControlChannel",
+          "ssmmessages:CreateDataChannel",
+          "ssmmessages:OpenControlChannel",
+          "ssmmessages:OpenDataChannel",
+        ]
+        Resource = ["*"]
+      },
+    ]
+  })
+}
+
 # ---------------------------------------------------------------------------
 # Backend-specific grants. Each exists only when its backend is selected.
 # ---------------------------------------------------------------------------

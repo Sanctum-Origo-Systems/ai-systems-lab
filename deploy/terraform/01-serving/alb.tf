@@ -74,7 +74,6 @@ resource "aws_security_group" "alb" {
 }
 
 resource "aws_security_group" "admission" {
-  #checkov:skip=CKV2_AWS_5:Decided: the admission ECS service that attaches this group is added in a later change; the ALB rules reference it now so both groups are defined together.
   name        = "${local.name}-admission"
   description = "Admission tasks: traffic from the internal ALB, HTTPS to AWS APIs"
   vpc_id      = var.vpc_id

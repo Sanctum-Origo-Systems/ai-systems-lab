@@ -493,3 +493,304 @@ def test_groups_live_in_the_input_vpc():
 @pytest.mark.parametrize("name", ["vpc_id", "private_subnet_ids"])
 def test_network_variables_have_no_default(name):
     assert "default" not in _entries(_block(_source(), rf'variable\s+"{name}"'))
+
+
+# ---------------------------------------------------------------------------
+# ECS hardening: cluster, task definitions and services.
+# ---------------------------------------------------------------------------
+
+SERVICES = ("admission", "worker", "autoscaler")
+NON_ROOT_USER = "10001:10001"
+IMAGE_FORM = re.compile(r'"\$\{var\.(\w+)\}@\$\{var\.(\w+)\}"')
+CONTAINER_INSIGHTS_RULE = "CKV_AWS_65"
+FAKE_DIGEST = "sha256:" + "0123456789abcdef" * 4
+FAKE_REPOSITORY_URL = "111111111111.dkr.ecr.us-east-1.amazonaws.com/ai-systems-lab-01"
+
+
+def _object(value: str) -> dict[str, str]:
+    """The entries of a `{ ... }` object expression."""
+    assert value.startswith("{"), f"expected an object, got {value}"
+    return _entries(_enclosed(value, 0))
+
+
+def _variables_tf() -> str:
+    path = ROOT / "variables.tf"
+    assert path.is_file(), f"missing {path}"
+    return _strip_comments(path.read_text())
+
+
+def _variable(name: str) -> str:
+    """Body of a variable declared in variables.tf."""
+    return _block(_variables_tf(), rf'variable\s+"{name}"')
+
+
+def _validation_regex(name: str) -> str:
+    """The regex in a variable's `can(regex("..."))` validation, with HCL escapes undone."""
+    validation = _entries(_block(_variable(name), r"validation"))
+    match = re.search(r'regex\("((?:[^"\\]|\\.)*)"', validation["condition"])
+    assert match, f"{name} validation has no regex"
+    return match[1].replace("\\\\", "\\")
+
+
+def _services() -> dict[str, str]:
+    found = _resources(_source(), "aws_ecs_service")
+    assert sorted(found) == sorted(SERVICES), sorted(found)
+    return found
+
+
+def _task_definitions() -> dict[str, str]:
+    found = _resources(_source(), "aws_ecs_task_definition")
+    assert sorted(found) == sorted(SERVICES), sorted(found)
+    return found
+
+
+def _containers(task_definition: str) -> list[dict[str, str]]:
+    """Each container object in a task definition's jsonencode'd container_definitions."""
+    match = re.search(r"container_definitions\s*=\s*jsonencode\(\s*\[", task_definition)
+    assert match, "container_definitions must be written as jsonencode([...]) so it can be read"
+    return [_object(item) for item in _items(task_definition[match.end() - 1 :])]
+
+
+def _container(service: str) -> dict[str, str]:
+    containers = _containers(_task_definitions()[service])
+    assert len(containers) == 1, f"{service} must define exactly one container"
+    (container,) = containers
+    assert _unquote(container["name"]) == service
+    return container
+
+
+def _network(service: str) -> dict[str, str]:
+    return _entries(_block(_services()[service], r"(?m)^\s*network_configuration"))
+
+
+def _image_problems(source: str) -> list[str]:
+    """Every image value that is not `"${var.<repository>}@${var.<digest>}"`.
+
+    Anything else, a literal tag such as :latest included, is reported.
+    """
+    images = re.findall(r'(?m)^\s*"?image"?\s*=\s*(.+?)\s*$', source)
+    return [image for image in images if not IMAGE_FORM.fullmatch(image)]
+
+
+def test_no_resource_assigns_a_public_ip():
+    values = re.findall(r"\bassign_public_ip\s*=\s*(\S+)", _source())
+    assert values, "no ECS service sets assign_public_ip"
+    assert set(values) == {"false"}, values
+    for flag in ("map_public_ip_on_launch", "associate_public_ip_address"):
+        assert not re.search(rf"\b{flag}\s*=\s*true", _source()), flag
+    for service in SERVICES:
+        assert _network(service).get("assign_public_ip") == "false", service
+
+
+def test_ecs_exec_follows_the_variable_on_admission_only():
+    variable = _entries(_variable("admission_exec_enabled"))
+    assert variable["type"] == "bool"
+    assert variable["default"] == "false"
+    services = _services()
+    admission = _entries(services["admission"])
+    assert admission["enable_execute_command"] == "var.admission_exec_enabled"
+    for service in ("worker", "autoscaler"):
+        assert _entries(services[service]).get("enable_execute_command", "false") == "false"
+
+
+def test_worker_and_autoscaler_are_always_read_only_and_admission_follows_exec():
+    # ECS Exec needs a writable root, so admission is read-only exactly when Exec is off.
+    assert _container("worker")["readonlyRootFilesystem"] == "true"
+    assert _container("autoscaler")["readonlyRootFilesystem"] == "true"
+    assert _container("admission")["readonlyRootFilesystem"] == "!var.admission_exec_enabled"
+
+
+@pytest.mark.parametrize("service", SERVICES)
+def test_container_runs_as_non_root_and_drops_all_capabilities(service):
+    container = _container(service)
+    assert _unquote(container["user"]) == NON_ROOT_USER
+    capabilities = _object(_object(container["linuxParameters"])["capabilities"])
+    assert [_unquote(c) for c in _items(capabilities["drop"])] == ["ALL"]
+    assert "add" not in capabilities
+    assert "privileged" not in container
+
+
+def test_no_container_is_privileged_and_admission_has_an_init_process():
+    assert "privileged" not in _source()
+    linux = _object(_container("admission")["linuxParameters"])
+    assert linux["initProcessEnabled"] == "true"
+
+
+@pytest.mark.parametrize("service", SERVICES)
+def test_task_mounts_an_ephemeral_tmp_volume(service):
+    volumes = _blocks(_task_definitions()[service], r"(?m)^\s*volume")
+    # A volume with no nested configuration block is Fargate's ephemeral task storage.
+    assert [_entries(body) for _, body in volumes] == [{"name": '"tmp"'}]
+    assert all("{" not in body for _, body in volumes)
+    mounts = [_object(m) for m in _items(_container(service)["mountPoints"])]
+    assert mounts == [{"sourceVolume": '"tmp"', "containerPath": '"/tmp"', "readOnly": "false"}]
+
+
+@pytest.mark.parametrize("service", SERVICES)
+def test_container_runs_its_service_module(service):
+    command = [_unquote(c) for c in _items(_container(service)["command"])]
+    assert command == ["python", "-m", f"lab_serving.{service}"]
+
+
+@pytest.mark.parametrize("service", SERVICES)
+def test_image_is_the_repository_at_a_digest_variable(service):
+    match = IMAGE_FORM.fullmatch(_container(service)["image"])
+    assert match, _container(service)["image"]
+    assert (match[1], match[2]) == ("ecr_repository_url", "serving_image_digest")
+    for name in match.groups():
+        assert "default" not in _entries(_variable(name)), name
+
+
+def test_no_image_carries_a_tag():
+    assert _image_problems(_source()) == []
+    assert ":latest" not in _raw()
+
+
+def test_image_scan_rejects_tags_and_literals():
+    source = """
+      image = "${var.ecr_repository_url}@${var.serving_image_digest}"
+      image = "${var.ecr_repository_url}:latest"
+      image = "111111111111.dkr.ecr.us-east-1.amazonaws.com/ai-systems-lab-01:v1"
+      "image" = "${var.ecr_repository_url}@${var.serving_image_digest}:latest"
+      image = local.image
+    """
+    assert _image_problems(source) == [
+        '"${var.ecr_repository_url}:latest"',
+        '"111111111111.dkr.ecr.us-east-1.amazonaws.com/ai-systems-lab-01:v1"',
+        '"${var.ecr_repository_url}@${var.serving_image_digest}:latest"',
+        "local.image",
+    ]
+
+
+def test_digest_variable_accepts_only_a_sha256_digest():
+    pattern = _validation_regex("serving_image_digest")
+    assert re.search(pattern, FAKE_DIGEST)
+    for bad in ("latest", "v1.2.0", FAKE_DIGEST.upper(), FAKE_DIGEST[:-1], FAKE_DIGEST + "0"):
+        assert not re.search(pattern, bad), bad
+
+
+def test_repository_url_variable_accepts_only_an_untagged_ecr_url():
+    pattern = _validation_regex("ecr_repository_url")
+    assert re.search(pattern, FAKE_REPOSITORY_URL)
+    for bad in (
+        f"{FAKE_REPOSITORY_URL}:latest",
+        f"{FAKE_REPOSITORY_URL}@{FAKE_DIGEST}",
+        "registry.example.com/ai-systems-lab-01",
+        "ai-systems-lab-01",
+    ):
+        assert not re.search(pattern, bad), bad
+
+
+@pytest.mark.parametrize("service", SERVICES)
+def test_task_definition_logs_with_awslogs_and_uses_existing_roles(service):
+    task = _entries(_task_definitions()[service])
+    assert task["execution_role_arn"] == "aws_iam_role.execution.arn"
+    assert task["task_role_arn"] == f'aws_iam_role.task["{service}"].arn'
+    assert set(_resources(_source(), "aws_iam_role")) == {"execution", "task"}
+    log = _object(_container(service)["logConfiguration"])
+    assert _unquote(log["logDriver"]) == "awslogs"
+    assert _object(log["options"]) == {
+        "awslogs-group": f'aws_cloudwatch_log_group.service["{service}"].name',
+        "awslogs-region": "var.aws_region",
+        "awslogs-stream-prefix": f'"{service}"',
+    }
+    assert "service" in _resources(_source(), "aws_cloudwatch_log_group")
+
+
+@pytest.mark.parametrize("service", SERVICES)
+def test_task_definition_is_fargate_with_variable_size(service):
+    task = _entries(_task_definitions()[service])
+    assert [_unquote(c) for c in _items(task["requires_compatibilities"])] == ["FARGATE"]
+    assert _unquote(task["network_mode"]) == "awsvpc"
+    for setting, default in (("cpu", "256"), ("memory", "512")):
+        assert task[setting] == f"var.{service}_{setting}"
+        variable = _entries(_variable(f"{service}_{setting}"))
+        assert (variable["type"], variable["default"]) == ("number", default)
+
+
+@pytest.mark.parametrize("service", SERVICES)
+def test_desired_count_is_a_variable_defaulting_to_one(service):
+    variable = _entries(_variable(f"{service}_desired_count"))
+    assert variable["type"] == "number"
+    assert variable["default"] == "1"
+    assert _entries(_services()[service])["desired_count"] == f"var.{service}_desired_count"
+
+
+@pytest.mark.parametrize("service", SERVICES)
+def test_service_runs_in_private_subnets_with_the_task_group(service):
+    _, task_group = _groups()
+    network = _network(service)
+    assert network["subnets"] == "var.private_subnet_ids"
+    assert [_group(g) for g in _items(network["security_groups"])] == [task_group]
+
+
+@pytest.mark.parametrize("service", SERVICES)
+def test_service_is_fargate_latest_with_rollback_on_the_one_cluster(service):
+    cluster, _ = _only_resource(_source(), "aws_ecs_cluster")
+    body = _services()[service]
+    service_entries = _entries(body)
+    assert service_entries["cluster"] == f"aws_ecs_cluster.{cluster}.id"
+    assert service_entries["task_definition"] == f"aws_ecs_task_definition.{service}.arn"
+    assert _unquote(service_entries["launch_type"]) == "FARGATE"
+    # LATEST is at or above 1.4.0, the minimum platform version for ECS Exec.
+    assert _unquote(service_entries["platform_version"]) == "LATEST"
+    breaker = _entries(_block(body, r"(?m)^\s*deployment_circuit_breaker"))
+    assert breaker == {"enable": "true", "rollback": "true"}
+
+
+def test_only_admission_is_behind_the_target_group_on_8080():
+    services = _services()
+    balancers = [_entries(b) for _, b in _blocks(services["admission"], r"(?m)^\s*load_balancer")]
+    assert balancers == [
+        {
+            "target_group_arn": "aws_lb_target_group.admission.arn",
+            "container_name": '"admission"',
+            "container_port": str(ADMISSION_PORT),
+        }
+    ]
+    mappings = [_object(m) for m in _items(_container("admission")["portMappings"])]
+    assert mappings == [{"containerPort": str(ADMISSION_PORT), "protocol": '"tcp"'}]
+    for service in ("worker", "autoscaler"):
+        assert _blocks(services[service], r"(?m)^\s*load_balancer") == [], service
+        assert "portMappings" not in _container(service), service
+
+
+@pytest.mark.parametrize("service", SERVICES)
+def test_container_env_comes_from_the_service_variable(service):
+    variable = _entries(_variable(f"{service}_env"))
+    assert variable["type"] == "map(string)"
+    assert variable["default"] == "{}"
+    # A for expression over a map iterates in key order, so the list is sorted by name.
+    pattern = (
+        rf'\[\s*for\s+(\w+)\s*,\s*(\w+)\s+in\s+local\.container_env\["{service}"\]\s*:'
+        r"\s*\{\s*name\s*=\s*\1\s*,\s*value\s*=\s*\2\s*\}\s*\]"
+    )
+    environment = _container(service)["environment"]
+    assert re.fullmatch(pattern, environment), environment
+
+
+def test_admission_fixed_env_is_merged_last_so_it_wins():
+    ecs = _strip_comments((ROOT / "ecs.tf").read_text())
+    env = _object(_entries(_block(ecs, r"(?m)^locals"))["container_env"])
+    assert sorted(env) == sorted(SERVICES)
+    assert env["worker"] == "var.worker_env"
+    assert env["autoscaler"] == "var.autoscaler_env"
+    merge = r"merge\(\s*var\.admission_env\s*,\s*(\{.*\})\s*\)"
+    merged = re.fullmatch(merge, env["admission"], re.DOTALL)
+    assert merged, env["admission"]
+    assert _object(merged[1]) == {
+        "LAB_HTTP_HOST": '"0.0.0.0"',
+        "LAB_HTTP_PORT": f'"{ADMISSION_PORT}"',
+    }
+
+
+def test_cluster_keeps_container_insights_off_and_logs_exec_by_default():
+    _, body = _only_resource(_source(), "aws_ecs_cluster")
+    assert _entries(_block(body, r"(?m)^\s*setting")) == {
+        "name": '"containerInsights"',
+        "value": '"disabled"',
+    }
+    exec_config = _entries(_block(body, r"(?m)^\s*execute_command_configuration"))
+    assert exec_config == {"logging": '"DEFAULT"'}
+    skips = [m for m in _skips_in("aws_ecs_cluster") if m["id"] == CONTAINER_INSIGHTS_RULE]
+    assert len(skips) == 1 and skips[0]["reason"].strip()

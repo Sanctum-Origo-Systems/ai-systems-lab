@@ -30,7 +30,7 @@ variable "vpc_id" {
 }
 
 variable "private_subnet_ids" {
-  description = "Private subnets for workers and the internal ALB, from the base stack's outputs."
+  description = "Private subnets for the ECS services and the internal ALB, from the base stack's outputs."
   type        = list(string)
 }
 
@@ -38,4 +38,106 @@ variable "max_receive_count" {
   description = "Receives of one job before SQS moves it to the dead-letter queue."
   type        = number
   default     = 3
+}
+
+# ---------------------------------------------------------------------------
+# ECS services
+# ---------------------------------------------------------------------------
+
+variable "ecr_repository_url" {
+  description = "URL of the ECR repository holding the serving image (an output of the base stack's ECR module), with no tag or digest."
+  type        = string
+
+  validation {
+    condition     = can(regex("^[0-9]{12}\\.dkr\\.ecr\\.[a-z0-9-]+\\.amazonaws\\.com(\\.cn)?/[a-z0-9]+([._/-][a-z0-9]+)*$", var.ecr_repository_url))
+    error_message = "ecr_repository_url must be an ECR repository URL such as <account-id>.dkr.ecr.<region>.amazonaws.com/<name>, with no tag or digest."
+  }
+}
+
+variable "serving_image_digest" {
+  description = "Digest of the serving image that admission, worker and autoscaler all run. Images are pinned by digest, never by tag."
+  type        = string
+
+  validation {
+    condition     = can(regex("^sha256:[0-9a-f]{64}$", var.serving_image_digest))
+    error_message = "serving_image_digest must be sha256: followed by 64 lowercase hex digits."
+  }
+}
+
+variable "admission_exec_enabled" {
+  description = "Allow ECS Exec into admission tasks (for the ALB tunnel and debugging). ECS Exec needs a writable root file system, so true also makes the admission container's root writable. Worker and autoscaler never allow Exec."
+  type        = bool
+  default     = false
+}
+
+variable "admission_env" {
+  description = "Environment for admission containers: the deploy/env/aws-admission.env values. LAB_HTTP_HOST and LAB_HTTP_PORT are fixed and override any value given here."
+  type        = map(string)
+  default     = {}
+}
+
+variable "worker_env" {
+  description = "Environment for worker containers: the deploy/env/aws-worker.env values."
+  type        = map(string)
+  default     = {}
+}
+
+variable "autoscaler_env" {
+  description = "Environment for autoscaler containers: the deploy/env/aws-autoscaler.env values."
+  type        = map(string)
+  default     = {}
+}
+
+variable "admission_desired_count" {
+  description = "Number of admission tasks."
+  type        = number
+  default     = 1
+}
+
+variable "worker_desired_count" {
+  description = "Number of worker tasks."
+  type        = number
+  default     = 1
+}
+
+variable "autoscaler_desired_count" {
+  description = "Number of autoscaler tasks."
+  type        = number
+  default     = 1
+}
+
+variable "admission_cpu" {
+  description = "Fargate CPU units for one admission task (256 = 0.25 vCPU)."
+  type        = number
+  default     = 256
+}
+
+variable "admission_memory" {
+  description = "Memory in MiB for one admission task. Must be a valid Fargate pairing with admission_cpu."
+  type        = number
+  default     = 512
+}
+
+variable "worker_cpu" {
+  description = "Fargate CPU units for one worker task (256 = 0.25 vCPU)."
+  type        = number
+  default     = 256
+}
+
+variable "worker_memory" {
+  description = "Memory in MiB for one worker task. Must be a valid Fargate pairing with worker_cpu."
+  type        = number
+  default     = 512
+}
+
+variable "autoscaler_cpu" {
+  description = "Fargate CPU units for one autoscaler task (256 = 0.25 vCPU)."
+  type        = number
+  default     = 256
+}
+
+variable "autoscaler_memory" {
+  description = "Memory in MiB for one autoscaler task. Must be a valid Fargate pairing with autoscaler_cpu."
+  type        = number
+  default     = 512
 }
