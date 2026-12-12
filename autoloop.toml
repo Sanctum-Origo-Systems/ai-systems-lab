@@ -53,6 +53,18 @@ triage_labels = [
 [implement]
 isolation = "worktree"   # each run gets its own worktree under ~/.autoloop/<hash>/worktrees/
 
+[mutation]
+# After the revert check passes, plant one bug at a time in the changed Python lines and
+# rerun the tests. Survivors go into the next attempt's prompt and the PR review comment.
+mode = "changed-lines"
+# Tests only. verify.sh also runs ruff, which fails on many mutants and would count them as
+# caught. The 01 tests go first because they take about a second; the full suite takes 19.
+test_cmd = "uv run --locked pytest -q -x 01-inference-serving/tests && uv run --locked pytest -q -x"
+max_mutants = 160        # mutants run in file order, so a low cap leaves later files untested
+timeout = 60             # a mutant that loops forever counts as caught after this many seconds
+# The merged 01 PRs replayed at 81-99%. Below the threshold on every attempt, the run fails.
+threshold = 80
+
 [jev]
 # Off for anyone who clones the repo. To shadow locally, set two env vars (never in the repo):
 #   JEV_MODE=shadow          logs a Jev prediction next to each triage and auto-merge decision, changes nothing
