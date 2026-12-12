@@ -309,6 +309,20 @@ def test_percentile_is_nearest_rank():
     assert percentile([], 50) is None
 
 
+def test_percentile_picks_the_exact_rank_among_200_values():
+    values = list(range(200, 0, -1))
+    # The value at rank r is r, and ceil(p / 100 * 200) is 2p: every p has its own rank.
+    assert [percentile(values, p) for p in (49, 50, 51)] == [98, 100, 102]
+    assert [percentile(values, p) for p in (98, 99, 100)] == [196, 198, 200]
+    assert percentile(values, 0.5) == 1
+
+
+@pytest.mark.parametrize("p", [-1, 0, 100.5, 101])
+def test_percentile_rejects_p_outside_0_to_100(p):
+    with pytest.raises(ValueError):
+        percentile([1, 2, 3], p)
+
+
 def test_prompts_file_has_30_fictitious_prompts_of_three_sizes_sharing_a_system_prompt():
     lines = PROMPTS_FILE.read_text(encoding="utf-8").splitlines()
     assert len(lines) == 30
@@ -398,6 +412,79 @@ def test_ttft_and_tpot_match_a_hand_computed_uneven_stream():
     assert level["tpot_p50_s"] == pytest.approx(0.1)
     # 3 tokens over the 0.7 s the level took.
     assert level["output_tokens_per_s"] == pytest.approx(3 / 0.7)
+
+
+def test_level_percentiles_are_the_exact_p50_and_p99_ranks():
+    n = 200
+
+    class RankedTarget:
+        """Request i has TTFT i + 1 ms and TPOT n - i ms, so each rank is its own value."""
+
+        name = "ranked"
+
+        def __init__(self, clock):
+            self.clock = clock
+            self.sent = 0
+
+        async def run(self, request):
+            i = self.sent
+            self.sent += 1
+            events = []
+            for gap_ms in (i + 1, n - i, n - i):
+                await self.clock.sleep(gap_ms / 1000)
+                events.append(TimedEvent("token", self.clock.now()))
+            events += [TimedEvent("usage", self.clock.now()), TimedEvent("done", self.clock.now())]
+            return TargetResult(events, "ok")
+
+    async def main():
+        # Start at 0 so float rounding stays far below the 1 ms between ranks.
+        clock = VirtualClock(start=0.0)
+        return await run_sweep(
+            RankedTarget(clock), small_prompts(n=1), [1], n, clock, random.Random(0)
+        )
+
+    level = asyncio.run(main())["levels"][0]
+
+    # TTFT and TPOT are both 1..200 ms: rank 100 is 100 ms and rank 198 is 198 ms.
+    # p49, p51, p98 and p100 would be 98, 102, 196 and 200 ms.
+    for metric in ("ttft", "tpot"):
+        assert level[f"{metric}_p50_s"] == pytest.approx(0.100)
+        assert level[f"{metric}_p99_s"] == pytest.approx(0.198)
+
+
+def test_tpot_of_exactly_two_tokens_is_the_gap_between_them():
+    level = gaps_level([0.5, 0.2])
+
+    assert level["tpot_p50_s"] == pytest.approx(0.2)
+
+
+def test_an_ok_stream_with_no_tokens_has_no_ttft_and_counts_zero_tokens():
+    async def main():
+        clock = VirtualClock(start=START)
+
+        class Empty(GapsTarget):
+            async def run(self, request):
+                await self.clock.sleep(1.0)
+                return await super().run(request)
+
+        result = await run_sweep(
+            Empty(clock, []), small_prompts(n=1), [1], 1, clock, random.Random(0)
+        )
+        return result["levels"][0]
+
+    level = asyncio.run(main())
+    [request] = level["requests"]
+
+    assert request["status"] == "ok"
+    assert (request["ttft_s"], request["tpot_s"], request["output_tokens"]) == (None, None, 0)
+    assert level["output_tokens_per_s"] == 0
+
+
+def test_a_level_that_takes_no_time_has_no_throughput():
+    level = gaps_level([0.0, 0.0])
+
+    assert level["elapsed_s"] == 0
+    assert level["output_tokens_per_s"] is None
 
 
 def test_output_tokens_per_second_counts_tokens_not_requests():
