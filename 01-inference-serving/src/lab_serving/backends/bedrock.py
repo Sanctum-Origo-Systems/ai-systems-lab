@@ -31,7 +31,7 @@ from functools import partial
 from typing import Any
 
 import boto3
-from anyio import to_thread
+from anyio import CancelScope, to_thread
 from botocore.client import BaseClient
 from botocore.config import Config
 from botocore.eventstream import ParserError
@@ -118,7 +118,10 @@ class BedrockBackend:
             async for event in _events(iter(source)):
                 yield event
         finally:
-            await to_thread.run_sync(_close, source)
+            # Shielded: in a cancelled scope an unshielded await raises before the close
+            # starts, and Bedrock would keep generating for a client that has left.
+            with CancelScope(shield=True):
+                await to_thread.run_sync(_close, source)
 
     async def engine_metrics(self) -> EngineMetrics | None:
         """None: a managed service doesn't expose its engine's queue or KV cache."""

@@ -3,6 +3,7 @@ import os
 import threading
 import traceback
 
+import anyio
 import boto3
 import pytest
 from botocore.eventstream import ChecksumMismatch
@@ -403,6 +404,36 @@ async def test_event_stream_is_closed_once_when_the_iterator_is_closed_early(clo
 
     assert len(source.close_threads) == 1
     assert len(source.read_threads) == 1
+
+
+@CLOSE_ERRORS
+async def test_event_stream_is_closed_once_when_a_cancel_scope_ends_a_blocked_read(close_error):
+    # A cancelled anyio scope, which is how Starlette ends a response whose client left,
+    # cancels every later await as well, including the ones in cleanup code.
+    reading, release = threading.Event(), threading.Event()
+
+    def blocking_events():
+        yield text("one")
+        reading.set()
+        release.wait(timeout=5)
+        yield text("two")
+
+    source = StubEventStream(blocking_events(), close_error=close_error)
+    received = []
+
+    async def consume():
+        async for event in BedrockBackend(MODEL_ID, StubClient(source)).stream(REQUEST):
+            received.append(event.text)
+
+    async with anyio.create_task_group() as tasks:
+        tasks.start_soon(consume)
+        while not reading.is_set():
+            await asyncio.sleep(0)
+        tasks.cancel_scope.cancel()
+        release.set()
+
+    assert received == ["one"]
+    assert len(source.close_threads) == 1
 
 
 # --- identity, capabilities and composition ---
