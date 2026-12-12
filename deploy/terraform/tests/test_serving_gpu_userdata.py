@@ -253,6 +253,37 @@ def test_docker_run_flags():
     assert "--privileged" not in args
 
 
+def test_docker_run_takes_no_other_flags():
+    """Anything extra needs a decision. Host networking, for one, would get around the
+    metadata hop limit of 1 and hand the instance role's credentials to the container."""
+    args = _docker_run()
+    assert args[: args.index("--entrypoint")] == [
+        *("docker", "run", "-d", "--name", "vllm", "--restart", "unless-stopped"),
+        *("--gpus", "all", "--shm-size", "2g"),
+        *("--cap-drop", "ALL", "--security-opt", "no-new-privileges"),
+        *("--log-opt", "max-size=50m", "--log-opt", "max-file=3"),
+        *("-p", "8000:8000", "-v", "$weights_dir:/model:ro"),
+        *("-e", "HF_HUB_OFFLINE=1", "-e", "VLLM_NO_USAGE_STATS=1"),
+    ]
+
+
+def test_checksums_are_checked_strictly():
+    assert "sha256sum --check --strict SHA256SUMS" in _code()
+
+
+def test_every_aws_call_uses_the_region_it_was_given(run):
+    calls = run().named("aws")
+    assert calls
+    for call in calls:
+        assert _has(call, "--region", VALUES["aws_region"]), call
+
+
+def test_a_disk_used_as_swap_is_not_taken_for_a_mounted_one(run):
+    result = run(mounts="[SWAP]")
+    assert result.code == 0, result.stderr
+    assert result.named("mount") == [["mount", "/dev/nvme1n1", str(result.nvme)]]
+
+
 def test_vllm_arguments():
     args = _docker_run()
     assert args[args.index("--entrypoint") :] == [
