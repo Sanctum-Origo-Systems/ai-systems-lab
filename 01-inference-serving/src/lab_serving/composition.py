@@ -2,8 +2,8 @@
 
 Services call these builders at startup and pass the results down, so business
 code never reads the environment or picks an adapter itself. Building the SQS
-and S3 adapters creates boto3 clients, and building the vllm backend creates an
-httpx client; none of them makes a network call until used.
+and S3 adapters and the bedrock backend creates boto3 clients, and building the vllm
+backend creates an httpx client; none of them makes a network call until used.
 """
 
 from collections.abc import Callable
@@ -16,6 +16,7 @@ from labkit.queue_sqs import SqsQueue, sqs_client
 from labkit.settings import SettingsError
 
 from lab_serving.backends.base import InferenceBackend
+from lab_serving.backends.bedrock import BedrockBackend, bedrock_client
 from lab_serving.backends.fake import FakeBackend
 from lab_serving.backends.vllm import VllmBackend
 from lab_serving.clock import Clock
@@ -60,9 +61,23 @@ def _build_vllm(settings: ServingSettings, clock: Clock) -> InferenceBackend:
     )
 
 
+def _build_bedrock(settings: ServingSettings, clock: Clock) -> InferenceBackend:
+    # ServingSettings' validator already requires it when LAB_INFERENCE_BACKEND=bedrock.
+    if not settings.bedrock_model_id:
+        raise SettingsError(
+            f"cannot build a bedrock backend without {env_name('bedrock_model_id')}"
+        )
+    return BedrockBackend(
+        settings.bedrock_model_id,
+        bedrock_client(settings.aws_region),
+        max_context_tokens=settings.bedrock_max_context_tokens,
+    )
+
+
 BACKEND_BUILDERS: dict[str, Callable[[ServingSettings, Clock], InferenceBackend]] = {
     "fake": _build_fake,
     "vllm": _build_vllm,
+    "bedrock": _build_bedrock,
 }
 
 
