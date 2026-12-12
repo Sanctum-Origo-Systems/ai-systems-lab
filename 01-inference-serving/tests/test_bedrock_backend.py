@@ -417,6 +417,7 @@ async def test_event_stream_is_closed_once_when_a_cancel_scope_ends_a_blocked_re
         reading.set()
         release.wait(timeout=5)
         yield text("two")
+        yield text("three")
 
     source = StubEventStream(blocking_events(), close_error=close_error)
     received = []
@@ -432,7 +433,9 @@ async def test_event_stream_is_closed_once_when_a_cancel_scope_ends_a_blocked_re
         tasks.cancel_scope.cancel()
         release.set()
 
-    assert received == ["one"]
+    # A read already in progress still delivers its event; nothing is read after it.
+    assert received == ["one", "two"]
+    assert len(source.read_threads) == 2
     assert len(source.close_threads) == 1
 
 
