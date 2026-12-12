@@ -122,29 +122,6 @@ a model-dependent factor, and its error is systematic, not random.
 `max_tokens` up front. Requests that stop early leave the budget under-used until they
 are released. Its budget is fixed, so it doesn't follow the engine's real KV pressure.
 
-### Fair scheduling
-
-Admission decides how much work is accepted. `admission/fairness.py` holds
-`FairScheduler`, which decides whose accepted work runs next. It is pure Python with
-no I/O and no clock: `enqueue(item, caller, priority, cost_tokens)`, `next()`,
-`remove(item)` for a cancelled or expired request, and `len()`.
-
-- **Strict priority.** Every `interactive` item is picked before any `batch` item.
-  Batch only fills the slack.
-- **Deficit round robin within a priority.** Callers take turns. Each turn adds
-  `quantum_tokens` (default 512) to the caller's deficit, and the caller sends head
-  items while the deficit covers their `cost_tokens`. Unspent deficit carries to the
-  caller's next turn, so an item larger than the quantum still runs after a few
-  turns. Backlogged callers get equal shares of tokens, not of requests.
-- **No banking.** When a caller's queue empties its deficit resets to 0, so a caller
-  that goes idle and comes back competes like a fresh caller.
-
-Trade-offs: strict priority can starve batch work indefinitely under sustained
-interactive load, by design. Fairness is measured in the caller's declared
-`cost_tokens`, not in tokens actually generated, so an underestimating caller gets
-more than its share. A larger quantum means fewer turn switches but burstier service
-per caller. `remove()` is linear in the caller's queue length.
-
 ### Streaming an admitted request
 
 `admission/streaming.py` sends an admitted request's events to the client as
@@ -172,6 +149,29 @@ stream to learn that the request failed. A fixed error code protects the prompt 
 the client nothing to debug with. A backend that hangs on close holds its reservation for
 up to 5 seconds, and after that the engine may still be working on a request the policy no
 longer counts.
+
+### Fair scheduling
+
+Admission decides how much work is accepted. `admission/fairness.py` holds
+`FairScheduler`, which decides whose accepted work runs next. It is pure Python with
+no I/O and no clock: `enqueue(item, caller, priority, cost_tokens)`, `next()`,
+`remove(item)` for a cancelled or expired request, and `len()`.
+
+- **Strict priority.** Every `interactive` item is picked before any `batch` item.
+  Batch only fills the slack.
+- **Deficit round robin within a priority.** Callers take turns. Each turn adds
+  `quantum_tokens` (default 512) to the caller's deficit, and the caller sends head
+  items while the deficit covers their `cost_tokens`. Unspent deficit carries to the
+  caller's next turn, so an item larger than the quantum still runs after a few
+  turns. Backlogged callers get equal shares of tokens, not of requests.
+- **No banking.** When a caller's queue empties its deficit resets to 0, so a caller
+  that goes idle and comes back competes like a fresh caller.
+
+Trade-offs: strict priority can starve batch work indefinitely under sustained
+interactive load, by design. Fairness is measured in the caller's declared
+`cost_tokens`, not in tokens actually generated, so an underestimating caller gets
+more than its share. A larger quantum means fewer turn switches but burstier service
+per caller. `remove()` is linear in the caller's queue length.
 
 ## Backends and the engine simulator
 
