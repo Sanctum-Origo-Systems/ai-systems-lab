@@ -1,9 +1,13 @@
-"""Offline guards on the 01-serving network: no terraform binary, AWS or network needed.
+"""Offline guards on stage 01's network: no terraform binary, AWS or network needed.
 
-The test reads every top-level .tf file in deploy/terraform/01-serving (the files
+The test reads every top-level .tf file in every deploy/terraform/01-* root (the files
 terraform loads), checks the internal ALB, its two listeners and their target
 groups, and turns every security group rule, in whichever form it is written, into
 one normalised Rule so the rule set can be compared against the spec.
+
+The ALB, the security groups and the cluster are in 01-platform and the ECS services in
+01-serving. A check on how a service uses one of them has two sides: the variable the
+service uses, and the 01-platform output that gives that variable its value.
 """
 
 import re
@@ -12,16 +16,19 @@ from pathlib import Path
 
 import pytest
 
-ROOT = Path(__file__).resolve().parent.parent / "01-serving"
+TERRAFORM = Path(__file__).resolve().parent.parent
+DATA = TERRAFORM / "01-data"
+PLATFORM = TERRAFORM / "01-platform"
+SERVING = TERRAFORM / "01-serving"
 OPEN_TO_CLOSE = {"{": "}", "[": "]", "(": ")"}
 OPEN_CIDRS = {"0.0.0.0/0", "::/0"}
 LISTENER_PORT = 80
 ADMISSION_PORT = 8080
 VLLM_PORT = 8000
 HTTPS = 443
-# The root's three security groups, by resource name.
+# The stage's three security groups, by resource name.
 ALB_GROUP, TASK_GROUP, GPU_GROUP = "alb", "admission", "gpu"
-# Every security group rule in the root: name -> (group, direction, port, only peer).
+# Every security group rule in the stage: name -> (group, direction, port, only peer).
 EXPECTED_RULES = {
     "alb_from_admission": (ALB_GROUP, "ingress", LISTENER_PORT, f"sg:{TASK_GROUP}"),
     "alb_vllm_from_admission": (ALB_GROUP, "ingress", VLLM_PORT, f"sg:{TASK_GROUP}"),
@@ -62,7 +69,7 @@ SKIP = re.compile(r"#\s*checkov:skip=(?P<id>[^:\s]*):?(?P<reason>.*)$")
 
 
 # ---------------------------------------------------------------------------
-# A small reader for the HCL subset the 01-serving root uses.
+# A small reader for the HCL subset the 01-* roots use.
 # ---------------------------------------------------------------------------
 
 
@@ -74,13 +81,20 @@ def _strip_comments(text: str) -> str:
 
 
 def _raw() -> str:
-    files = sorted(ROOT.glob("*.tf"))
-    assert (ROOT / "alb.tf") in files, f"missing {ROOT / 'alb.tf'}"
+    """Every .tf file in every 01-* root."""
+    files = sorted(TERRAFORM.glob("01-*/*.tf"))
+    needed = {DATA / "main.tf", PLATFORM / "alb.tf", SERVING / "ecs.tf"}
+    assert needed <= set(files), f"missing {needed - set(files)}"
     return "\n".join(p.read_text() for p in files)
 
 
 def _source() -> str:
     return _strip_comments(_raw())
+
+
+def _root_source(root: Path) -> str:
+    """Every .tf file in one root, for names that more than one root declares."""
+    return "\n".join(_strip_comments(p.read_text()) for p in sorted(root.glob("*.tf")))
 
 
 def _scan(text: str):
@@ -291,8 +305,16 @@ def _open_ingress(source: str) -> list[str]:
 
 
 # ---------------------------------------------------------------------------
-# The pieces of the root the rules are checked against.
+# The pieces of the stage the rules are checked against.
 # ---------------------------------------------------------------------------
+
+
+def _handed_over(value: str) -> str:
+    """What a `var.<name>` in 01-serving stands for: 01-platform's output of the same name."""
+    match = re.fullmatch(r"var\.(\w+)", value)
+    assert match, f"{value} is not a variable"
+    assert _blocks(_root_source(SERVING), rf'variable\s+"{match[1]}"'), f"{value} is undeclared"
+    return _entries(_block(_root_source(PLATFORM), rf'output\s+"{match[1]}"'))["value"]
 
 
 def _alb() -> tuple[str, dict[str, str]]:
@@ -399,7 +421,7 @@ def test_every_checkov_skip_has_id_and_reason():
 
 
 def test_no_ingress_rule_is_open_to_the_internet():
-    assert _rules(_source()), "01-serving defines no security group rules"
+    assert _rules(_source()), "no 01-* root defines a security group rule"
     assert _open_ingress(_source()) == []
 
 
@@ -478,7 +500,7 @@ def test_only_open_rules_are_task_and_gpu_https_egress():
 
 
 def test_the_three_groups_have_exactly_the_expected_rules():
-    _groups()  # the root holds exactly the three named groups
+    _groups()  # the stage holds exactly the three named groups
     # Sorted lists, not dicts: two rules of different types may share a name.
     assert sorted((r.name, r.shape, r.peers) for r in _rules(_source())) == sorted(
         (name, (group, direction, "tcp", port, port), (peer,))
@@ -499,6 +521,17 @@ def test_rules_only_target_the_three_groups():
         assert rule.group in groups, f"{rule.name} is on {rule.group}"
 
 
+def test_only_the_task_group_skips_the_unattached_group_check():
+    # Its users are in another root, which checkov can't see. That they do use it is checked
+    # in test_service_runs_in_private_subnets_with_the_task_group.
+    skipped = [
+        group
+        for group in (ALB_GROUP, TASK_GROUP, GPU_GROUP)
+        if any(m["id"] == "CKV2_AWS_5" for m in _skips_in("aws_security_group", group))
+    ]
+    assert skipped == [TASK_GROUP]
+
+
 def test_groups_live_in_the_input_vpc():
     for name, body in _resources(_source(), "aws_security_group").items():
         assert _entries(body)["vpc_id"] == "var.vpc_id", name
@@ -509,9 +542,13 @@ def test_groups_live_in_the_input_vpc():
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("name", ["vpc_id", "private_subnet_ids"])
-def test_network_variables_have_no_default(name):
-    assert "default" not in _entries(_block(_source(), rf'variable\s+"{name}"'))
+@pytest.mark.parametrize(
+    ("root", "name"),
+    [(PLATFORM, "vpc_id"), (PLATFORM, "private_subnet_ids"), (SERVING, "private_subnet_ids")],
+    ids=lambda value: value.name if isinstance(value, Path) else value,
+)
+def test_network_variables_have_no_default(root, name):
+    assert "default" not in _entries(_block(_root_source(root), rf'variable\s+"{name}"'))
 
 
 # ---------------------------------------------------------------------------
@@ -536,13 +573,13 @@ def _object(value: str) -> dict[str, str]:
 
 
 def _variables_tf() -> str:
-    path = ROOT / "variables.tf"
+    path = SERVING / "variables.tf"
     assert path.is_file(), f"missing {path}"
     return _strip_comments(path.read_text())
 
 
 def _variable(name: str) -> str:
-    """Body of a variable declared in variables.tf."""
+    """Body of a variable declared in 01-serving's variables.tf."""
     return _block(_variables_tf(), rf'variable\s+"{name}"')
 
 
@@ -580,7 +617,7 @@ def _containers(task_definition: str) -> list[dict[str, str]]:
 def _sidecar(service: str) -> dict[str, str]:
     """The container that local.adot_container holds for every service in SERVICES."""
     assert service in SERVICES, service
-    source = _strip_comments((ROOT / "observability.tf").read_text())
+    source = _strip_comments((SERVING / "observability.tf").read_text())
     containers = _entries(_block(source, r"(?m)^locals"))["adot_container"]
     each = r"\{\s*for service, config in local\.adot_config : service => (\{.*\})\s*\}"
     match = re.fullmatch(each, containers, re.DOTALL)
@@ -764,7 +801,7 @@ def test_task_definition_logs_with_awslogs_and_uses_existing_roles(service):
     task = _entries(_task_definitions()[service])
     assert task["execution_role_arn"] == "aws_iam_role.execution.arn"
     assert task["task_role_arn"] == f'aws_iam_role.task["{service}"].arn'
-    # gpu is the EC2 instance role in gpu.tf; no task definition uses it.
+    # gpu is the EC2 instance role in 01-platform's gpu.tf; no task definition uses it.
     assert set(_resources(_source(), "aws_iam_role")) == {"execution", "task", "gpu"}
     log = _object(_container(service)["logConfiguration"])
     assert _unquote(log["logDriver"]) == "awslogs"
@@ -800,7 +837,10 @@ def test_service_runs_in_private_subnets_with_the_task_group(service):
     _, task_group = _groups()
     network = _network(service)
     assert network["subnets"] == "var.private_subnet_ids"
-    assert [_group(g) for g in _items(network["security_groups"])] == [task_group]
+    assert _handed_over(network["subnets"]) == "var.private_subnet_ids"
+    assert _items(network["security_groups"]) == ["var.service_security_group_id"]
+    groups = [_group(_handed_over(g)) for g in _items(network["security_groups"])]
+    assert groups == [task_group]
 
 
 @pytest.mark.parametrize("service", SERVICES)
@@ -808,7 +848,8 @@ def test_service_is_fargate_latest_with_rollback_on_the_one_cluster(service):
     cluster, _ = _only_resource(_source(), "aws_ecs_cluster")
     body = _services()[service]
     service_entries = _entries(body)
-    assert service_entries["cluster"] == f"aws_ecs_cluster.{cluster}.id"
+    assert service_entries["cluster"] == "var.ecs_cluster_arn"
+    assert _handed_over(service_entries["cluster"]) == f"aws_ecs_cluster.{cluster}.arn"
     assert service_entries["task_definition"] == f"aws_ecs_task_definition.{service}.arn"
     assert _unquote(service_entries["launch_type"]) == "FARGATE"
     # LATEST is at or above 1.4.0, the minimum platform version for ECS Exec.
@@ -822,11 +863,13 @@ def test_only_admission_is_behind_the_target_group_on_8080():
     balancers = [_entries(b) for _, b in _blocks(services["admission"], r"(?m)^\s*load_balancer")]
     assert balancers == [
         {
-            "target_group_arn": "aws_lb_target_group.admission.arn",
+            "target_group_arn": "var.admission_target_group_arn",
             "container_name": '"admission"',
             "container_port": str(ADMISSION_PORT),
         }
     ]
+    target_group = _handed_over(balancers[0]["target_group_arn"])
+    assert target_group == "aws_lb_target_group.admission.arn"
     mappings = [_object(m) for m in _items(_container("admission")["portMappings"])]
     assert mappings == [{"containerPort": str(ADMISSION_PORT), "protocol": '"tcp"'}]
     for service in ("worker", "autoscaler"):
@@ -851,7 +894,7 @@ def test_container_env_comes_from_the_service_variable(service):
 
 
 def test_admission_fixed_env_is_merged_last_so_it_wins():
-    ecs = _strip_comments((ROOT / "ecs.tf").read_text())
+    ecs = _strip_comments((SERVING / "ecs.tf").read_text())
     env = _object(_entries(_block(ecs, r"(?m)^locals"))["container_env"])
     assert sorted(env) == sorted(SERVICES)
     assert env["worker"] == "var.worker_env"

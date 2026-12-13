@@ -250,7 +250,7 @@ resource "aws_iam_role_policy" "autoscaler_scaling" {
         Sid      = "ResizeGpuAsg"
         Effect   = "Allow"
         Action   = ["autoscaling:SetDesiredCapacity"]
-        Resource = [aws_autoscaling_group.gpu.arn]
+        Resource = [var.gpu_asg_arn]
       },
     ]
   })

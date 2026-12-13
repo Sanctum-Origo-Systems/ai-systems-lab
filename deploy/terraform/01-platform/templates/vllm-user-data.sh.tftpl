@@ -1,0 +1,115 @@
+#!/bin/bash
+set -euo pipefail
+
+# First boot of the vLLM GPU instance: put the model weights on the instance-store NVMe
+# disk, check them against their manifest, then start the digest-pinned vLLM container.
+# Any failure stops the script before the container starts.
+#
+# Rendered by templatefile(), which validates nothing: the caller validates every value.
+# Only plain name substitution is used, so the tests can render this file offline.
+
+log() {
+  printf 'vllm-user-data: %s\n' "$1" >&2
+}
+
+fail() {
+  log "error: $1"
+  exit 1
+}
+
+region='${aws_region}'
+repository_url='${vllm_ecr_repository_url}'
+image='${vllm_ecr_repository_url}@${vllm_image_digest}'
+weights_uri='s3://${weights_bucket_name}/${weights_prefix}/${model_revision}'
+
+# Only the tests set NVME_MOUNT; nothing on the instance does.
+nvme_mount="$${NVME_MOUNT:-/mnt/nvme}"
+
+# ---------------------------------------------------------------------------
+# Instance-store disk: chosen by model, never the root volume.
+# ---------------------------------------------------------------------------
+
+disks="$(lsblk -dno NAME,MODEL)" || fail "lsblk could not list the disks"
+disk="$(awk '!found && /Amazon EC2 NVMe Instance Storage/ {print $1; found = 1}' <<<"$disks")"
+[[ -n "$disk" ]] || fail "no instance-store NVMe disk found; the root volume is never used instead"
+
+# Some AMIs mount the disk, or a volume on it, before user data runs.
+mounts="$(lsblk -nro MOUNTPOINT "/dev/$disk")" || fail "lsblk could not read the mounts of /dev/$disk"
+mount_point="$(awk '!found && /^\// {print; found = 1}' <<<"$mounts")"
+
+if [[ -n "$mount_point" ]]; then
+  log "/dev/$disk is already mounted at $mount_point"
+else
+  mount_point="$nvme_mount"
+  mkfs.xfs "/dev/$disk" || fail "mkfs.xfs failed on /dev/$disk"
+  mkdir -p "$mount_point" || fail "could not create $mount_point"
+  mount "/dev/$disk" "$mount_point" || fail "could not mount /dev/$disk at $mount_point"
+fi
+
+# ---------------------------------------------------------------------------
+# Weights: single-object copies only, so the instance role needs no s3:ListBucket.
+# ---------------------------------------------------------------------------
+
+weights_dir="$mount_point/weights/${model_revision}"
+manifest="$weights_dir/SHA256SUMS"
+
+copy_object() {
+  aws s3 cp "$weights_uri/$1" "$weights_dir/$1" --region "$region" --only-show-errors \
+    || fail "could not copy $weights_uri/$1"
+}
+
+mkdir -p "$weights_dir" || fail "could not create $weights_dir"
+copy_object SHA256SUMS
+
+# Check every name before copying the first file. Names may contain spaces.
+manifest_line='^[[:xdigit:]]{64} [ *](.+)$'
+names=()
+while IFS= read -r line || [[ -n "$line" ]]; do
+  [[ "$line" =~ $manifest_line ]] || fail "malformed line in SHA256SUMS: $line"
+  name="$${BASH_REMATCH[1]}"
+  case "$name" in
+    /*) fail "absolute name in SHA256SUMS: $name" ;;
+    *..*) fail "name containing '..' in SHA256SUMS: $name" ;;
+  esac
+  names+=("$name")
+done <"$manifest"
+[[ "$${#names[@]}" -gt 0 ]] || fail "SHA256SUMS lists no files"
+
+for name in "$${names[@]}"; do
+  target="$weights_dir/$name"
+  mkdir -p "$${target%/*}" || fail "could not create the directory for $name"
+  copy_object "$name"
+done
+
+(cd "$weights_dir" && sha256sum --check --strict SHA256SUMS) \
+  || fail "the weights in $weights_dir do not match SHA256SUMS"
+
+# ---------------------------------------------------------------------------
+# Image: pulled by digest. The registry login is removed whether or not the pull works.
+# ---------------------------------------------------------------------------
+
+registry="$${repository_url%%/*}"
+
+aws ecr get-login-password --region "$region" \
+  | docker login --username AWS --password-stdin "$registry" \
+  || fail "could not log in to $registry"
+
+if ! docker pull "$image"; then
+  docker logout "$registry" || log "docker logout from $registry failed"
+  fail "could not pull $image"
+fi
+docker logout "$registry" || fail "docker logout from $registry failed"
+
+# Port 8000 is published on every interface because the workers run on other hosts; the
+# instance's security group decides who reaches it. The entrypoint is named so the command
+# is the same for every image version, and the model is serve's positional argument.
+docker run -d --name vllm --restart unless-stopped --gpus all --shm-size 2g \
+  --cap-drop ALL --security-opt no-new-privileges \
+  --log-opt max-size=50m --log-opt max-file=3 \
+  -p 8000:8000 \
+  -v "$weights_dir:/model:ro" \
+  -e HF_HUB_OFFLINE=1 -e VLLM_NO_USAGE_STATS=1 \
+  --entrypoint vllm "$image" \
+  serve /model --revision '${model_revision}' \
+  --served-model-name '${served_model_name}' \
+  --max-model-len '${vllm_max_model_len}' --port 8000

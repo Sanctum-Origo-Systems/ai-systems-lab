@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 
 TEMPLATE = (
-    Path(__file__).resolve().parent.parent / "01-serving" / "templates" / "vllm-user-data.sh.tftpl"
+    Path(__file__).resolve().parent.parent / "01-platform" / "templates" / "vllm-user-data.sh.tftpl"
 )
 
 REGISTRY = "000000000000.dkr.ecr.us-east-1.amazonaws.com"

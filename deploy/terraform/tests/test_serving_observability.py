@@ -592,7 +592,12 @@ def test_query_endpoint_output_is_the_workspace_base_url():
 
 def test_example_shows_both_inputs_after_the_serving_image():
     text = (ROOT / "terraform.tfvars.example").read_text()
-    order = ["\nserving_image_digest", "\nadot_image_digest", "\n# enable_tracing", "\ngpu_ami_id"]
+    order = [
+        "\nserving_image_digest",
+        "\nadot_image_digest",
+        "\n# enable_tracing",
+        "\n# admission_env",
+    ]
     positions = [text.index(name) for name in order]
     assert positions == sorted(positions)
     assert re.search(r'(?m)^adot_image_digest = "sha256:<[a-z0-9-]+>"$', text)

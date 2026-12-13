@@ -1,7 +1,8 @@
 # ---------------------------------------------------------------------------
-# ECS on Fargate: one cluster and one task definition and service each for
-# admission, worker and autoscaler. All three run the one serving image, pinned
-# by digest, in the private subnets with no public IP.
+# ECS on Fargate: one task definition and service each for admission, worker and
+# autoscaler. All three run the one serving image, pinned by digest, in the
+# private subnets with no public IP. Their cluster, security group and target
+# group come from 01-platform.
 #
 # Every task also runs the ADOT collector sidecar, defined in observability.tf.
 #
@@ -23,27 +24,6 @@ locals {
     })
     worker     = var.worker_env
     autoscaler = var.autoscaler_env
-  }
-}
-
-resource "aws_ecs_cluster" "serving" {
-  #checkov:skip=CKV_AWS_65:Decided: Container Insights off. It is billed per metric, and the ADOT sidecars in observability.tf write service metrics to Amazon Managed Prometheus instead.
-  #checkov:skip=CKV_AWS_224:Decided: ECS Exec logging is DEFAULT (the task's own awslogs configuration) with no customer-managed KMS key. Exec sessions already run over the TLS-encrypted SSM channel, and a key would add a monthly charge plus kms:Decrypt on the admission role for a lab stack that lives a few days.
-  name = local.name
-
-  setting {
-    name  = "containerInsights"
-    value = "disabled"
-  }
-
-  configuration {
-    execute_command_configuration {
-      logging = "DEFAULT"
-    }
-  }
-
-  tags = {
-    Name = local.name
   }
 }
 
@@ -225,7 +205,7 @@ resource "aws_ecs_task_definition" "autoscaler" {
 
 resource "aws_ecs_service" "admission" {
   name                   = "${local.name}-admission"
-  cluster                = aws_ecs_cluster.serving.id
+  cluster                = var.ecs_cluster_arn
   task_definition        = aws_ecs_task_definition.admission.arn
   desired_count          = var.admission_desired_count
   launch_type            = "FARGATE"
@@ -234,12 +214,12 @@ resource "aws_ecs_service" "admission" {
 
   network_configuration {
     subnets          = var.private_subnet_ids
-    security_groups  = [aws_security_group.admission.id]
+    security_groups  = [var.service_security_group_id]
     assign_public_ip = false
   }
 
   load_balancer {
-    target_group_arn = aws_lb_target_group.admission.arn
+    target_group_arn = var.admission_target_group_arn
     container_name   = "admission"
     container_port   = 8080
   }
@@ -254,12 +234,13 @@ resource "aws_ecs_service" "admission" {
   }
 
   # ECS rejects a service whose target group is not yet attached to a load balancer.
-  depends_on = [aws_lb_listener.http, aws_iam_role_policy.execution]
+  # 01-platform's admission_target_group_arn output waits for the listener that attaches it.
+  depends_on = [aws_iam_role_policy.execution]
 }
 
 resource "aws_ecs_service" "worker" {
   name                   = "${local.name}-worker"
-  cluster                = aws_ecs_cluster.serving.id
+  cluster                = var.ecs_cluster_arn
   task_definition        = aws_ecs_task_definition.worker.arn
   desired_count          = var.worker_desired_count
   launch_type            = "FARGATE"
@@ -268,7 +249,7 @@ resource "aws_ecs_service" "worker" {
 
   network_configuration {
     subnets          = var.private_subnet_ids
-    security_groups  = [aws_security_group.admission.id]
+    security_groups  = [var.service_security_group_id]
     assign_public_ip = false
   }
 
@@ -286,7 +267,7 @@ resource "aws_ecs_service" "worker" {
 
 resource "aws_ecs_service" "autoscaler" {
   name                   = "${local.name}-autoscaler"
-  cluster                = aws_ecs_cluster.serving.id
+  cluster                = var.ecs_cluster_arn
   task_definition        = aws_ecs_task_definition.autoscaler.arn
   desired_count          = var.autoscaler_desired_count
   launch_type            = "FARGATE"
@@ -295,7 +276,7 @@ resource "aws_ecs_service" "autoscaler" {
 
   network_configuration {
     subnets          = var.private_subnet_ids
-    security_groups  = [aws_security_group.admission.id]
+    security_groups  = [var.service_security_group_id]
     assign_public_ip = false
   }
 

@@ -17,6 +17,7 @@ import pytest
 TERRAFORM = Path(__file__).resolve().parent.parent
 ROOT = TERRAFORM / "01-serving"
 DATA = TERRAFORM / "01-data"
+PLATFORM = TERRAFORM / "01-platform"
 IAM = ROOT / "iam.tf"
 SERVICES = ("admission", "worker", "autoscaler")
 ROLES = ("execution", *SERVICES)
@@ -68,12 +69,13 @@ EXPECTED = {
     },
 }
 # Every task-role statement grants one service's actions on exactly these resources. The
-# queue, bucket and workspace ARNs are 01-data's outputs, pinned in test_serving_core.py.
+# queue, bucket and workspace ARNs are 01-data's outputs and the Auto Scaling group's is
+# 01-platform's. Both roots' outputs are pinned in test_serving_core.py.
 TASK_RESOURCES = {
     "sqs": ["var.jobs_queue_arn"],
     "s3": ["local.job_objects_arn"],
     "bedrock": ["var.bedrock_model_arn"],
-    "autoscaling": ["aws_autoscaling_group.gpu.arn"],
+    "autoscaling": ["var.gpu_asg_arn"],
     "ssmmessages": ['"*"'],
     "aps": ["var.prometheus_workspace_arn"],
     "xray": ['"*"'],
@@ -99,7 +101,7 @@ def _source() -> str:
 def _root_source() -> str:
     """Every .tf file in every 01-* root."""
     paths = sorted(TERRAFORM.glob("01-*/*.tf"))
-    assert {IAM, ROOT / "gpu.tf", DATA / "main.tf"} <= set(paths), paths
+    assert {IAM, PLATFORM / "gpu.tf", DATA / "main.tf"} <= set(paths), paths
     return "\n".join(_strip_comments(path.read_text()) for path in paths)
 
 
@@ -670,9 +672,9 @@ ARNS = {
 }
 
 
-def test_iam_tf_declares_exactly_the_arns_this_stack_does_not_create():
-    # The Auto Scaling group is created by the same apply, so its ARN is never an input.
-    # The ARNs from 01-data are declared in variables.tf and checked in test_serving_layers.py.
+def test_iam_tf_declares_exactly_the_arns_this_stage_does_not_create():
+    # The ARNs from 01-data and 01-platform, the Auto Scaling group's included, are declared
+    # in variables.tf and checked in test_serving_layers.py.
     assert sorted(re.findall(r'variable\s+"(\w+)"', _source())) == sorted(ARNS)
 
 
