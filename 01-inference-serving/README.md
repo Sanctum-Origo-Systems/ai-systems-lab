@@ -622,12 +622,13 @@ botocore's bundled service model. No AWS account or network is needed.
 
 A long generation, or one nobody is waiting for, doesn't need an open stream. The client
 submits it as a job, gets an id back, and polls for the result. `jobs/api.py` holds the two
-routes and `jobs/store.py` holds `JobStore`, which keeps the jobs.
+routes, `jobs/store.py` holds `JobStore`, which keeps the jobs, and `worker/worker.py` holds
+the `Worker` that runs them.
 
 `create_app` serves the routes only when it is given
 `Jobs(store, queue, id_factory=labkit.request_id.new_id)`. `composition.build_app` doesn't
-pass one yet, so **the running service answers 404 on both routes**. The worker that runs
-the jobs isn't built either.
+pass one yet, so **the running service answers 404 on both routes**. `Worker.run_once`
+handles one message, and no process calls it in a loop yet.
 
 ### Submitting
 
@@ -702,6 +703,72 @@ jobs.
 **Needed before this runs on S3.** S3 answers 403 instead of 404 for a missing object unless
 the role has `s3:ListBucket`, and the task roles in `deploy/terraform/01-serving` don't have
 it. The store treats only a 404 as missing, so polling a queued job there would answer 503.
+The worker looks for a terminal record before it runs a job, so there it would run none.
+
+### Running a job
+
+`Worker(queue, store, backend, clock, registry, *, visibility_s=30, heartbeat_s=10,
+max_attempts=3)` runs jobs. `run_once()` takes at most one message and returns its outcome, or
+None if the queue gave none. The attempt number is the message's receive count.
+
+| Outcome | When | Terminal record | Message |
+|---|---|---|---|
+| `invalid` | The body isn't `{"job_id": <32 lowercase hex>}`, or no such job is stored | none | left |
+| `already_finished` | The job already has a terminal record | unchanged | deleted |
+| `expired` | The deadline passed before the generation started | `expired` | deleted |
+| `done` | The generation finished | `done` | deleted |
+| `duplicate` | The generation finished, but another attempt had ended the job | unchanged | deleted |
+| `retry` | The generation failed, below `max_attempts` | none | left |
+| `failed` | The generation failed, at `max_attempts` or above | `failed` | deleted |
+
+The first three make no backend call. A generation fails if the stream raises, yields `error`
+or ends without `done`. The stored code is `throttled` for `BackendThrottled` and
+`backend_error` for anything else.
+
+**The lease.** A received message is hidden from other workers for `visibility_s`. While a job
+generates, a heartbeat sets that back to `visibility_s` every `heartbeat_s`, so a job that
+takes longer than its lease isn't delivered again. If the worker dies, the heartbeat dies with
+it, and the job is delivered again within `visibility_s`. A heartbeat that fails is logged and
+tried again at the next beat. Once the message has been delivered again, its old receipt is
+invalid and the heartbeat stops.
+
+**The fence.** A worker that loses its lease carries on, so two attempts can run at once. That
+wastes a generation but can't produce two results, because `commit_terminal` accepts only the
+first record. `lab_worker_duplicate_executions_total` counts the generations that finished
+second. A message is deleted only after its job has a terminal record, so a crash at any point
+before that leads to another delivery. Each attempt uses its own backend request id,
+`{job_id}-{attempt}`, since both streams can be open together.
+
+**Dead letters.** `max_attempts` must not be above the queue's own maximum receive count
+(`max_receive_count`, 3 in `deploy/terraform/01-serving`). If it is, the queue moves the job to
+the dead-letter queue before the worker marks it `failed`. The worker can't read that setting,
+so it doesn't check. A worker that crashes on the last attempt also leaves its job in the
+dead-letter queue. In both cases the job's status stays `queued`, because nothing reads that
+queue. `invalid` messages end up there too.
+
+Every queue and store call runs in a worker thread, because a slow one on the event loop would
+stop the heartbeat. If one raises outside the heartbeat, `run_once` raises it. The message
+stays in the queue, or the next delivery finds the terminal record and deletes it. Cancelling
+`run_once` closes the backend stream and leaves the message.
+
+Each message that gets an outcome logs one INFO record on `lab_serving.worker` with `outcome`,
+`job_id`, `attempt` and `output_tokens`, under the request id of the submission. The prompt,
+the generated text and exception messages are never logged.
+
+Trade-offs:
+
+- `heartbeat_s` against `visibility_s`: with 10 and 30, one failed beat is harmless, and after
+  two in a row the third comes just as the lease runs out. A shorter lease brings a dead
+  worker's job back sooner, but costs more queue calls and is lost more easily.
+- A failed job isn't released early. It waits out the rest of its lease, which serves as a
+  short, fixed backoff.
+- The deadline is checked once, before the generation. A job that finishes late is still
+  `done`, because the tokens are already paid for.
+- The whole text is stored at the end, so a retry starts from the first token.
+- `expired` and `failed` describe the attempt. If another attempt ended the job first, that
+  attempt's record stays and only the outcome in the log differs. It isn't counted as a
+  duplicate, because no second result was generated.
+- The log doesn't say why an attempt failed. Only the code of the last one is stored.
 
 ## Autoscaler
 
