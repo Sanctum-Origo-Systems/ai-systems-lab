@@ -299,6 +299,12 @@ def test_max_tokens_bounds_are_inclusive(max_tokens):
     assert policy.decided[0].max_tokens == max_tokens
 
 
+def test_a_one_character_prompt_is_valid():
+    policy = StubPolicy(Decision(admit=False))
+    assert Lab(policy=policy).generate({**BODY, "prompt": "z"}).status_code == 503
+    assert policy.decided[0].prompt == "z"
+
+
 @pytest.mark.parametrize(
     "content_type",
     ["application/json; charset=utf-8", "Application/JSON", "application/problem+json"],
@@ -361,6 +367,7 @@ def test_a_rejections_reason_is_logged_but_not_sent(log_stream):
     assert REASON not in str(reply.headers.raw)
     [record] = app_records(log_stream)
     assert (record["status"], record["reason"]) == ("rejected_capacity", REASON)
+    assert record["output_tokens"] == 0
 
 
 # --- invalid ---
@@ -468,6 +475,7 @@ def test_a_policy_that_raises_gives_a_500_and_releases_nothing(log_stream):
     assert lab.gauge == 0
     [record] = app_records(log_stream)
     assert (record["status"], record["error_type"]) == ("error", "RuntimeError")
+    assert record["output_tokens"] == 0
     assert PROMPT not in log_stream.getvalue()
 
 
@@ -586,6 +594,19 @@ def test_ttft_and_tpot_match_the_streams_timing():
     assert 'lab_ttft_seconds_sum{backend="scripted"} 4.0' in page
     assert 'lab_tpot_seconds_count{backend="scripted"} 2.0' in page
     assert 'lab_tpot_seconds_sum{backend="scripted"} 1.0' in page
+
+
+def test_ttft_includes_the_time_spent_receiving_the_body():
+    lab = Lab(2.0, token(), USAGE, DONE)
+
+    async def slow_upload():
+        await lab.clock.sleep(3.0)
+        yield json.dumps(BODY).encode()
+
+    lab.request("POST", "/v1/generate", content=slow_upload(), headers=JSON)
+
+    page = lab.get("/metrics").text.splitlines()
+    assert 'lab_ttft_seconds_sum{backend="scripted"} 5.0' in page
 
 
 # --- logging ---
