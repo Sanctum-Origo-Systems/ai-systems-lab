@@ -5,12 +5,18 @@ streams a backend's events to the client and gives the policy's reservation back
 however the response ends: done, a backend failure, a passed deadline, a client that
 leaves, a failed send, or a cancelled handler task. Cleanup always runs in this order:
 
-1. close the backend stream, so the engine stops working on the request;
-2. ``policy.release(request)``;
-3. ``on_finish(StreamOutcome)``.
+1. close the backend stream if it was opened, so the engine stops working on the request;
+2. release the dispatch slot if one is held;
+3. ``policy.release(request)``;
+4. ``on_finish(StreamOutcome)``.
 
 The close is shielded from cancel scopes and limited to CLOSE_TIMEOUT_S, so a backend
-that hangs on close can't hold the reservation forever.
+that hangs on close can't hold the reservation forever. The slot comes after the close so
+that the engine never runs more requests than there are slots.
+
+With a Dispatcher, the response sends the status line and then waits for a slot before it
+opens the backend stream. The deadline and a disconnect end the wait as they end the
+stream, and then the backend is never called.
 
 A request with a deadline is also watched by a timer on the injected clock. If the
 deadline passes before ``done`` or ``error`` was sent, the read or send in progress is
@@ -36,6 +42,7 @@ from anyio.abc import TaskGroup
 from starlette.responses import Response
 from starlette.types import Receive, Scope, Send
 
+from lab_serving.admission.dispatch import Dispatcher, Slot
 from lab_serving.admission.policy import AdmissionPolicy
 from lab_serving.backends.base import (
     BackendThrottled,
@@ -101,6 +108,7 @@ class AdmittedStreamResponse(Response):
         request: GenerateRequest,
         clock: Clock,
         on_finish: Callable[[StreamOutcome], None],
+        dispatcher: Dispatcher | None = None,
     ) -> None:
         # Response.__init__ would render an empty body and send "Content-Length: 0".
         self.status_code = 200
@@ -111,6 +119,9 @@ class AdmittedStreamResponse(Response):
         self._request = request
         self._clock = clock
         self._on_finish = on_finish
+        self._dispatcher = dispatcher
+        self._slot: Slot | None = None
+        self._stream: AsyncIterator[StreamEvent] | None = None
         self._status: Literal["ok", "cancelled", "error", "deadline_exceeded"] = "cancelled"
         self._disconnected = False
         self._closed = False
@@ -120,34 +131,40 @@ class AdmittedStreamResponse(Response):
         self._error_type: str | None = None
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        stream = self._open_stream()
+        if self._dispatcher is None:
+            self._stream = self._open_stream()
         try:
             async with anyio.create_task_group() as tasks:
                 # Watched for every spec_version: a client that leaves while the backend
                 # is silent is noticed without waiting for the next send to fail.
                 tasks.start_soon(self._cancel_on_disconnect, receive, tasks.cancel_scope)
                 try:
-                    await self._send_stream(stream, send, tasks)
+                    await self._send_stream(send, tasks)
                 except OSError:
                     pass  # The client is gone. Backend errors never get here.
                 tasks.cancel_scope.cancel()
         finally:
             try:
-                await self._close(stream)
+                await self._close()
             finally:
                 try:
-                    self._policy.release(self._request)
+                    if self._slot is not None:
+                        self._dispatcher.release(self._slot)
                 finally:
-                    expired = self._status == "deadline_exceeded"
-                    self._on_finish(
-                        StreamOutcome(
-                            status=self._status,
-                            output_tokens=self._output_tokens,
-                            first_token_at=self._first_token_at,
-                            last_token_at=self._last_token_at,
-                            error_type=None if expired else self._error_type,
-                        )
-                    )
+                    try:
+                        self._policy.release(self._request)
+                    finally:
+                        self._on_finish(self._outcome())
+
+    def _outcome(self) -> StreamOutcome:
+        expired = self._status == "deadline_exceeded"
+        return StreamOutcome(
+            status=self._status,
+            output_tokens=self._output_tokens,
+            first_token_at=self._first_token_at,
+            last_token_at=self._last_token_at,
+            error_type=None if expired else self._error_type,
+        )
 
     def _open_stream(self) -> AsyncIterator[StreamEvent]:
         try:
@@ -157,9 +174,7 @@ class AdmittedStreamResponse(Response):
             # other failure before the first token.
             return _failed_stream(exc)
 
-    async def _send_stream(
-        self, stream: AsyncIterator[StreamEvent], send: Send, tasks: TaskGroup
-    ) -> None:
+    async def _send_stream(self, send: Send, tasks: TaskGroup) -> None:
         # Sent before the deadline can cancel anything, so the final event always has a
         # status line in front of it.
         await send(
@@ -170,19 +185,31 @@ class AdmittedStreamResponse(Response):
             }
         )
         if self._request.deadline is None:
-            await self._send_events(stream, send)
+            await self._dispatch(send)
         else:
             with anyio.CancelScope() as expiry:
                 tasks.start_soon(self._watch_deadline, self._request.deadline, expiry)
-                await self._send_events(stream, send)
+                await self._dispatch(send)
 
         if self._status == "deadline_exceeded":
-            await self._close(stream)
+            await self._close()
             with anyio.move_on_after(CLOSE_TIMEOUT_S):
                 await _send_event(send, StreamEvent(kind="error", text=DEADLINE_EXCEEDED))
                 await _send_end(send)
         elif self._status != "cancelled":
             await _send_end(send)
+
+    async def _dispatch(self, send: Send) -> None:
+        """Wait for a slot if there is a dispatcher, then stream the backend's events."""
+        if self._dispatcher is not None:
+            self._slot = await self._dispatcher.acquire(self._request)
+            # One loop turn, so a disconnect or a cancellation that arrived together with
+            # the slot takes effect before the backend is called.
+            await asyncio.sleep(0)
+            if self._disconnected or self._expire_if_due():
+                return
+            self._stream = self._open_stream()
+        await self._send_events(self._stream, send)
 
     async def _send_events(self, stream: AsyncIterator[StreamEvent], send: Send) -> None:
         """Send events until a terminal one was sent or the deadline has passed.
@@ -257,14 +284,15 @@ class AdmittedStreamResponse(Response):
         self._disconnected = True
         cancel_scope.cancel()
 
-    async def _close(self, stream: AsyncIterator[StreamEvent]) -> None:
-        """Close the backend stream, only once: a close that hung isn't waited for again."""
-        if self._closed:
+    async def _close(self) -> None:
+        """Close the backend stream if it was opened, and only once: a close that hung
+        isn't waited for again."""
+        if self._stream is None or self._closed:
             return
         self._closed = True
         with anyio.move_on_after(CLOSE_TIMEOUT_S, shield=True):
             try:
-                await stream.aclose()
+                await self._stream.aclose()
             except Exception:
                 pass  # The response is over, and the reservation must still be released.
 

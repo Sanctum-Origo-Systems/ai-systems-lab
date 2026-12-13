@@ -121,10 +121,12 @@ tail latency and goodput.
 
 ### HTTP API
 
-`create_app(settings, backend, policy, clock, registry, quotas=None)` in `admission/app.py`
-returns the FastAPI app. The caller builds the parts, and the app takes no configuration
-from the environment. Without `quotas` there are no per-caller limits. Its metrics live only
-on `registry`. The schema and docs pages are off, and every response carries `X-Request-ID`.
+`create_app(settings, backend, policy, clock, registry, quotas=None, dispatcher=None)` in
+`admission/app.py` returns the FastAPI app. The caller builds the parts, and the app takes no
+configuration from the environment. Without `quotas` there are no per-caller limits. Without
+a `dispatcher` the app builds one with `settings.dispatch_concurrency` slots, so
+[fair dispatch](#fair-dispatch) is always on. Its metrics live only on `registry`. The
+schema and docs pages are off, and every response carries `X-Request-ID`.
 
 | Route | Answer |
 |---|---|
@@ -166,8 +168,10 @@ header's format, the body, the deadline, the quota, the policy.
 A 400 or 422 is sent before the policy is asked, so it changes no metrics and logs nothing.
 Every other request is counted once by final status and logged once. A 504 counts as
 `deadline_exceeded`, and a 403 or 429 as `rejected_quota`. Those three reach neither the
-policy nor the backend, so they aren't counted as admission decisions. A deadline that passes after admission ends the stream instead, as
-described in [Streaming an admitted request](#streaming-an-admitted-request). The app raises
+policy nor the backend, so they aren't counted as admission decisions. A deadline that
+passes after admission, even while the request waits for a dispatch slot, ends the 200
+response with an `error` event instead, as described in
+[Streaming an admitted request](#streaming-an-admitted-request). The app raises
 `lab_inflight_tokens` when a request is admitted. The stream's cleanup lowers it and
 releases the reservation. If the request fails or is cancelled before the stream takes
 over, the app does both itself.
@@ -319,8 +323,10 @@ server-sent events and returns its reservation exactly once, however the respons
 - **Wire format.** `encode_event(event)` writes `data: {}` and a blank line. The JSON has
   `type` and only that type's fields: `text` for `token` and `error`, `prompt_tokens` and
   `output_tokens` for `usage`, `finish_reason` for `done`.
-- **`AdmittedStreamResponse(backend, policy, request, clock, on_finish)`** always answers
-  200 with `Cache-Control: no-store`. A failure is a final `error` event whose `text` is a
+- **`AdmittedStreamResponse(backend, policy, request, clock, on_finish, dispatcher=None)`**
+  always answers 200 with `Cache-Control: no-store`. With a `dispatcher` it sends the status
+  line, waits for a slot, and only then calls `backend.stream(request)`. Without one it
+  doesn't wait. A failure is a final `error` event whose `text` is a
   fixed code: `throttled` for `BackendThrottled`, which also calls `policy.on_throttled()`
   if the policy has it, and `backend_error` for anything else, including a stream that
   ends early. The backend's own message is never sent, because it may quote the prompt.
@@ -329,12 +335,17 @@ server-sent events and returns its reservation exactly once, however the respons
   which aborts the request upstream. Then an `error` event with the text
   `deadline_exceeded` ends the response, which is still a 200. No tokens follow. This also
   covers a deadline that passes before the first byte, while the backend is silent, or
-  while the client isn't reading. Those last sends get at most 5 seconds in total.
+  while the client isn't reading. Those last sends get at most 5 seconds in total. If the
+  deadline passes while the request waits for a slot, that event is the only one, and the
+  backend is never called.
 - **Disconnect.** When the client leaves, the backend stream is closed, which aborts the
-  request upstream, and nothing more is sent.
-- **Cleanup** closes the backend stream unless expiry already has, calls
-  `policy.release(request)`, then calls `on_finish(StreamOutcome)`. The close gets at most
-  5 seconds, and its errors are ignored.
+  request upstream, and nothing more is sent. A client that leaves while its request waits
+  for a slot never reaches the backend.
+- **Cleanup** closes the backend stream if it was opened and expiry hasn't closed it,
+  releases the slot if one is held, calls `policy.release(request)`, then calls
+  `on_finish(StreamOutcome)`. Each step runs even if an earlier one raises. The close gets
+  at most 5 seconds, and its errors are ignored. The slot comes after the close so that the
+  engine doesn't get a new request while it still runs the old one.
 - **`StreamOutcome`** has `status`, the number of token events sent, the first and last
   token times on the injected clock, and `error_type`, the name of the exception type the
   backend raised. `status` is `ok` once `done` was sent, and `error` once the `error` event
@@ -345,12 +356,13 @@ server-sent events and returns its reservation exactly once, however the respons
 
 Trade-offs: the 200 goes out before the backend answers, so a client has to read the
 stream to learn that the request failed. A fixed error code protects the prompt but gives
-the client nothing to debug with. A backend that hangs on close holds its reservation for
-up to 5 seconds, and after that the engine may still be working on a request the policy no
-longer counts. An expired request can hold its reservation for up to 10 seconds past its
-deadline: 5 to close the stream and 5 to send the last event. The deadline doesn't interrupt
-the status line or the empty body after `done`, so a client that stops reading at either
-point holds its reservation until it disconnects.
+the client nothing to debug with. A backend that hangs on close holds its reservation and
+slot for up to 5 seconds, and after that the engine may still be working on a request that
+neither the policy nor the dispatcher counts. A request that expires mid-stream can hold
+both for up to 10 seconds past its deadline: 5 to close the stream and 5 to send the last
+event. The deadline doesn't interrupt the status line or the empty body after `done`. A
+client that stops reading at the status line holds its reservation, and one that stops at
+the empty body also holds its slot, until it disconnects.
 
 ### Fair scheduling
 
@@ -375,6 +387,47 @@ interactive load, by design. Fairness is measured in the caller's declared
 more than its share. A larger quantum means fewer turn switches but burstier service
 per caller. `remove()` is linear in the caller's queue length.
 
+### Fair dispatch
+
+`admission/dispatch.py` holds `Dispatcher(scheduler, slots)`, which puts the fair scheduler
+between admission and the backend. At most `slots` admitted requests run on the backend at
+once, and the others wait in the order `FairScheduler` picks. The app uses
+`LAB_DISPATCH_CONCURRENCY` slots, 16 by default, and every admitted request goes through it.
+
+- **`await acquire(request)`** queues the request under its caller and priority, at a cost
+  of `estimate_tokens(request)`, and returns a slot. If one is free it returns at once.
+- **`release(slot)`** frees the slot and grants it to the next request in the same call, so
+  a slot is never free while a request waits. Releasing a slot that isn't held raises
+  `ValueError`.
+- **Leaving the queue.** The dispatcher has no clock. A deadline or a disconnect reaches it
+  as cancellation of `acquire`. The request then gives up its place, and a slot granted at
+  the same moment goes to the next request.
+- **What a waiting request holds.** It was admitted, so it keeps its policy reservation, its
+  quota slot and its share of `lab_inflight_tokens`. If it ends in the queue, its quota
+  tokens aren't refunded.
+- **`free_slots` and `waiting`** are the number of slots not held and of requests queued
+  without one.
+
+**The admission policy bounds the queue**, not the dispatcher. `token_budget` admits at most
+`LAB_TOKEN_BUDGET_CONCURRENCY` requests, so at the defaults (32 and 16) up to 16 run and 16
+wait. `off` and `engine_metrics` put no limit on how many wait.
+
+**Slots for `engine_metrics` and `off`.** `engine_metrics` rejects on the engine's own
+waiting queue, which can't form if there are fewer slots than the engine runs at once. With
+that policy, or when measuring `off`, set `LAB_DISPATCH_CONCURRENCY` to at least the engine's
+maximum running requests plus `LAB_ADMISSION_MAX_WAITING`. The defaults meet this for the
+fake backend, which needs 8 + 4.
+
+Trade-offs: more slots keep the engine's batch full but leave more of the ordering to the
+engine, which serves in arrival order. Fewer slots give fairer order but can leave the engine
+idle. Fairness is counted in tokens and a turn is 512 of them, so a light caller may wait
+behind several small requests from a heavy one. Running streams are never preempted, so an
+`interactive` request still waits for a slot that a `batch` request holds. Callers are the
+names clients declare in `X-Lab-Caller`, so a client that changes its name on every request
+gets a turn for each name. Nothing is sent between the status line and the first event, so a
+proxy with an idle timeout can cut a long wait, which counts as `cancelled`. There is no
+metric for the wait itself. It shows up in `lab_ttft_seconds`.
+
 ### Metrics and request logs
 
 `admission/app_metrics.py` holds the helpers the admission app records with.
@@ -385,7 +438,7 @@ given:
 |---|---|---|---|
 | `lab_admission_decisions_total` | counter | `decision`: `admitted`, `rejected` | Policy decisions |
 | `lab_requests_total` | counter | `status`: `ok`, `rejected_capacity`, `rejected_quota`, `deadline_exceeded`, `cancelled`, `error` | Each request once, by final status |
-| `lab_ttft_seconds` | histogram | `backend` | Handler start to first token, for any stream that produced one |
+| `lab_ttft_seconds` | histogram | `backend` | Handler start to first token, including the wait for a dispatch slot, for any stream that produced one |
 | `lab_tpot_seconds` | histogram | `backend` | `(last - first) / (tokens - 1)`, for `ok` streams with at least 2 tokens |
 | `lab_inflight_tokens` | gauge | | Estimated tokens admitted and not yet released |
 

@@ -8,10 +8,11 @@ A valid request ends in one of five ways. One whose X-Lab-Deadline has already p
 gets a 504 without reaching the quotas, the policy or the backend. One over its caller's
 quota gets a 429, or a 403 for a priority class it may not use, without reaching the
 policy. An admitted one streams through AdmittedStreamResponse, which owns the reservation
-from then on. One the policy rejects gets a 503 with Retry-After. One that fails before
-the stream takes over gets a 500, and its reservation is returned here. Error bodies hold
-fixed codes and field names only: the prompt, a policy's or a 429's reason and an
-exception's message never reach the client.
+from then on and waits for a dispatch slot before it calls the backend. One the policy
+rejects gets a 503 with Retry-After. One that fails before the stream takes over gets a
+500, and its reservation is returned here. Error bodies hold fixed codes and field names
+only: the prompt, a policy's or a 429's reason and an exception's message never reach the
+client.
 
 A request that passed the quota check holds a slot of its caller's quota until it ends.
 The stream's on_finish frees it. Every path that ends before the stream takes over frees
@@ -34,7 +35,9 @@ from starlette.requests import ClientDisconnect
 
 from lab_serving.admission.app_metrics import AdmissionMetrics, log_request
 from lab_serving.admission.body import BodyTooLarge, read_limited_body
+from lab_serving.admission.dispatch import Dispatcher
 from lab_serving.admission.estimate import estimate_prompt_tokens, estimate_tokens
+from lab_serving.admission.fairness import FairScheduler
 from lab_serving.admission.policy import CAPACITY_STATUS, AdmissionPolicy, Decision
 from lab_serving.admission.quotas import (
     CALLER_HEADER,
@@ -79,8 +82,14 @@ def create_app(
     clock: Clock,
     registry: CollectorRegistry,
     quotas: QuotaBook | None = None,
+    dispatcher: Dispatcher | None = None,
 ) -> FastAPI:
-    """Build the app. Without quotas, only the policy limits what a caller may use."""
+    """Build the app. Without quotas, only the policy limits what a caller may use.
+
+    Without a dispatcher, the app builds one with settings.dispatch_concurrency slots.
+    """
+    if dispatcher is None:
+        dispatcher = Dispatcher(FairScheduler(), settings.dispatch_concurrency)
     app = FastAPI(
         docs_url=None,
         redoc_url=None,
@@ -142,7 +151,7 @@ def create_app(
                     error_type=outcome.error_type,
                 )
 
-            return AdmittedStreamResponse(backend, policy, request, clock, on_finish)
+            return AdmittedStreamResponse(backend, policy, request, clock, on_finish, dispatcher)
         except BaseException as exc:
             release_quota(request, quota_tokens)
             policy.release(request)
