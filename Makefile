@@ -2,6 +2,9 @@
 #   make up WS=00 [OBS=1]   start a workstream's stack
 #   make test-deps          start the test Postgres used by the pg_url fixture
 #   make tf-plan WS=base    plan a Terraform root; make tf-apply WS=base applies that plan
+#   make tf-plan WS=NN LAYER=x   the same for one layer of a stage split into several roots,
+#                           deploy/terraform/NN-x. deploy/terraform/layers.toml has the order:
+#                           plan and apply go first to last, tf-destroy last to first.
 # Requires GNU make.
 
 SHELL := /usr/bin/env bash
@@ -9,6 +12,7 @@ SHELL := /usr/bin/env bash
 
 WS ?=
 OBS ?=
+LAYER ?=
 
 STUB_MSG := not yet: arrives with workstream 01 / 00 Task 11
 TEST_COMPOSE := docker compose -f deploy/compose/test.yaml
@@ -33,19 +37,27 @@ check_env = test -f .env || { echo "missing .env: run 'cp .env.example .env' fir
 COMPOSE = docker compose --env-file .env $(COMPOSE_FILES)
 
 # Terraform root for WS: base is deploy/terraform/base; NN is the single
-# deploy/terraform/NN-* directory.
+# deploy/terraform/NN-* directory, or deploy/terraform/NN-x with LAYER=x.
 ifeq ($(WS),base)
-  TF_DIR := deploy/terraform/base
+  TF_DIR := $(if $(LAYER),,deploy/terraform/base)
+  TF_NO_DIR = LAYER can't be used with WS=base: it has no layers
 else ifneq ($(WS),)
-  TF_MATCHES := $(patsubst %/,%,$(wildcard deploy/terraform/$(WS)-*/))
-  TF_DIR := $(if $(filter 1,$(words $(TF_MATCHES))),$(TF_MATCHES))
+  TF_MATCHES := $(sort $(patsubst %/,%,$(wildcard deploy/terraform/$(WS)-*/)))
+  ifneq ($(LAYER),)
+    TF_DIR := $(filter $(TF_MATCHES),deploy/terraform/$(WS)-$(LAYER))
+    TF_NO_DIR = no Terraform root deploy/terraform/$(WS)-$(LAYER)
+  else
+    TF_DIR := $(if $(filter 1,$(words $(TF_MATCHES))),$(TF_MATCHES))
+    TF_NO_DIR = no single Terraform root deploy/terraform/$(WS)-* for workstream $(WS)$(if $(TF_MATCHES),: set LAYER to one of: $(patsubst deploy/terraform/$(WS)-%,%,$(TF_MATCHES)))
+  endif
 endif
 TF = terraform -chdir=$(TF_DIR)
 TF_INPUTS := backend.hcl terraform.tfvars
+TF_LAYERS := uv run --locked python scripts/tf_layers.py
 
 # Expanded inside a recipe, so the checks fire under `make -n` too.
-check_tf = $(if $(WS),,$(error WS is required, e.g. make tf-plan WS=base))$(if $(TF_DIR),,$(error no single Terraform root deploy/terraform/$(WS)-* for workstream $(WS)))$(foreach f,$(TF_INPUTS),$(if $(wildcard $(TF_DIR)/$(f)),,$(error missing $(TF_DIR)/$(f): copy $(TF_DIR)/$(f).example to $(TF_DIR)/$(f) and fill it in)))
-check_tfplan = $(if $(wildcard $(TF_DIR)/tfplan),,$(error no saved plan $(TF_DIR)/tfplan: run make tf-plan WS=$(WS) first))
+check_tf = $(if $(WS),,$(error WS is required, e.g. make tf-plan WS=base))$(if $(TF_DIR),,$(error $(TF_NO_DIR)))$(foreach f,$(TF_INPUTS),$(if $(wildcard $(TF_DIR)/$(f)),,$(error missing $(TF_DIR)/$(f): copy $(TF_DIR)/$(f).example to $(TF_DIR)/$(f) and fill it in)))
+check_tfplan = $(if $(wildcard $(TF_DIR)/tfplan),,$(error no saved plan $(TF_DIR)/tfplan: run make tf-plan WS=$(WS)$(if $(LAYER), LAYER=$(LAYER)) first))
 
 help: ## List targets
 	@grep -E '^[a-z][a-z0-9-]*:.*## ' $(firstword $(MAKEFILE_LIST)) \
@@ -94,6 +106,7 @@ push: ## Push images to the registry (stub)
 
 tf-plan: ## Plan Terraform root WS (base or NN) into a saved tfplan
 	$(check_tf)
+	$(if $(LAYER),$(TF_LAYERS) handoff $(WS) $(LAYER))
 	$(TF) init -backend-config=backend.hcl -input=false
 	$(TF) plan -out=tfplan
 
@@ -104,6 +117,8 @@ tf-apply: ## Apply the saved tfplan of Terraform root WS
 
 tf-destroy: ## Destroy Terraform root WS (asks for confirmation)
 	$(check_tf)
+	$(if $(LAYER),$(TF_LAYERS) check-destroy $(WS) $(LAYER))
+	$(if $(LAYER),$(TF_LAYERS) handoff $(WS) $(LAYER))
 	$(TF) init -backend-config=backend.hcl -input=false
 	$(TF) destroy
 
