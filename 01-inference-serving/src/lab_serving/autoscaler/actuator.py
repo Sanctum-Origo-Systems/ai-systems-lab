@@ -65,8 +65,10 @@ def _describe(exc: Exception) -> str:
 class AsgActuator:
     """Sets an Auto Scaling group's desired count, skipping a count it has already set.
 
-    The last count set is kept in memory only, and the group is never read. The count is
-    passed on as given: the policy clamps it, and AWS refuses one outside the group's limits.
+    The last count set is kept in memory only, and the group is never read. A failed call
+    clears it, because a call that timed out may still have been applied: skipping the next
+    count then could leave the group, and its cost, at the one that seemed to fail. The count
+    is passed on as given: the policy clamps it, and AWS refuses one outside the group's limits.
     """
 
     def __init__(self, asg_name: str, client: "BaseClient") -> None:
@@ -80,6 +82,7 @@ class AsgActuator:
             raise ValueError(f"desired count must be a non-negative integer, got {n!r}")
         if n == self._last_set:
             return
+        self._last_set = None
         try:
             self._client.set_desired_capacity(
                 AutoScalingGroupName=self._asg_name, DesiredCapacity=n, HonorCooldown=False

@@ -457,9 +457,9 @@ text is never logged, because it can hold ARNs and account IDs.
 Trade-off: a count equal to the last one successfully set is skipped, which saves an API
 call per decision, but that count is only this process's memory and the group is never
 read. After a restart the first call always goes out. If someone changes the group by hand,
-the actuator doesn't notice until the policy asks for a different count. The same applies
-to a call that times out after AWS has applied it: a retry of that count is sent, but a
-return to the last successful count is skipped.
+the actuator doesn't notice until the policy asks for a different count. A failed call
+clears the remembered count, so the next one always goes out: AWS may have applied a call
+that timed out, and a skipped count would leave the group at the wrong size.
 
 ### Trace replay
 

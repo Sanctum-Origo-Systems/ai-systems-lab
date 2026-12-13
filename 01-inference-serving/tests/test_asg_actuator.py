@@ -192,9 +192,11 @@ def test_failed_count_is_sent_again_until_it_succeeds(actuator, stubber):
     actuator.set_desired(4, "r")
 
 
-def test_a_failure_keeps_the_last_successful_count(actuator, stubber):
+def test_after_a_failure_the_last_successful_count_is_sent_again(actuator, stubber):
+    # AWS may have applied the call that failed, so the group may not be at 1 any more.
     expect(stubber, 1)
     expect_error(stubber, 4)
+    expect(stubber, 1)
 
     actuator.set_desired(1, "r")
     with pytest.raises(ClientError):
