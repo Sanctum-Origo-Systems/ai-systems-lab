@@ -68,6 +68,49 @@ bedrock backend only creates boto3 clients, and building the vllm backend only c
 TODO: what is admitted, queued or rejected, on what signal, and the trade-off between
 tail latency and goodput.
 
+### HTTP API
+
+`create_app(settings, backend, policy, clock, registry)` in `admission/app.py` returns the
+FastAPI app. The caller builds the parts, and the app takes no configuration from the
+environment. Its metrics live only on `registry`. The schema and docs pages are off, and
+every response carries `X-Request-ID`.
+
+| Route | Answer |
+|---|---|
+| `POST /v1/generate` | The generated tokens as server-sent events, or one of the errors below |
+| `GET /healthz` | 200 `{"status": "ok"}` while the process is up |
+| `GET /readyz` | 200 `{"status": "ok"}` if `backend.health()` is true, else 503 `{"status": "unavailable"}`, also when it raises |
+| `GET /metrics` | The registry in the Prometheus text format |
+
+The body of `POST /v1/generate` is a JSON object sent with a JSON content type. Types are
+strict, so `"16"`, `true` and `16.0` are not integers. Unknown fields are ignored.
+
+| Field | Type | Rule |
+|---|---|---|
+| `prompt` | string | required, at least 1 character, no lone surrogates |
+| `max_tokens` | integer | required, 1 to 4096 |
+| `priority` | string | `interactive` (default) or `batch` |
+
+| Status | Body | When |
+|---|---|---|
+| 422 | `{"error": "invalid_request", "fields": [...]}` | `fields` is the sorted names of the known fields that failed, or `[]` if the body isn't a JSON object in UTF-8 or the content type isn't JSON |
+| 503 | `{"error": "over_capacity"}` | The policy rejected the request. `Retry-After` is the decision's `retry_after_s`, or 1 |
+| 500 | `{"error": "internal"}` | The policy raised, or the request failed before its stream started |
+
+A 422 is sent before the policy is asked, so it changes no metrics and logs nothing. Every
+other request is counted once by final status and logged once. The app raises
+`lab_inflight_tokens` when a request is admitted. The stream's cleanup lowers it and
+releases the reservation. If the request fails or is cancelled before the stream takes
+over, the app does both itself.
+
+Trade-offs: error bodies carry fixed codes and never the prompt, the rejection reason or an
+exception message. A client can't tell why it was rejected, and an operator has to look up
+the request id in the log. Invalid requests are invisible in the metrics, so a client that
+keeps sending bad bodies doesn't show up there. A request cancelled while the policy is
+still deciding is neither counted nor logged. TTFT starts before the body is read, so a
+slow upload counts towards it. The app sets no limit on body size: the token budget rejects
+a huge prompt, but only after the whole body has been read into memory.
+
 ### Policies
 
 `admission/policy.py` defines the `AdmissionPolicy` protocol: `async decide(request)`
