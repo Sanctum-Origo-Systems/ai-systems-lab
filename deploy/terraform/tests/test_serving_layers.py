@@ -74,6 +74,14 @@ def test_every_root_has_the_same_pins_backend_provider_and_default_tags(header):
     assert set(blocks.values()) == {blocks[SERVING.name]}
 
 
+def test_every_root_names_its_resources_the_same_way():
+    for root in ROOTS:
+        names = re.findall(r'(?m)^locals \{\n  name = "([^"]*)"\n\}$', _source(root))
+        assert names == ["ai-systems-lab-01"], root.name
+    workspace = _top_level_block(DATA, r'resource\s+"aws_prometheus_workspace"\s+"serving"')
+    assert re.search(r"(?m)^  alias\s*=\s*local\.name$", workspace)
+
+
 def test_every_root_locks_the_same_provider():
     locks = {(root / ".terraform.lock.hcl").read_text() for root in ROOTS}
     assert len(locks) == 1

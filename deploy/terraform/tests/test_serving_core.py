@@ -122,6 +122,12 @@ def test_dlq_is_named_jobs_dlq():
     assert _attr(_resource("aws_sqs_queue", "jobs_dlq"), "name").endswith('jobs-dlq"')
 
 
+def test_dlq_keeps_messages_longer_than_the_jobs_queue():
+    # A redriven message keeps its original age, so an equal retention would drop it early.
+    assert _attr(_resource("aws_sqs_queue", "jobs_dlq"), "message_retention_seconds") == "1209600"
+    assert "message_retention_seconds" not in _resource("aws_sqs_queue", "jobs")
+
+
 def test_max_receive_count_is_a_number_defaulting_to_3():
     body = _variable("max_receive_count", DATA)
     assert _attr(body, "type") == "number"
