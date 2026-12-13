@@ -33,6 +33,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from starlette.requests import ClientDisconnect
 
 from lab_serving.admission.app_metrics import AdmissionMetrics, log_request
+from lab_serving.admission.body import BodyTooLarge, read_limited_body
 from lab_serving.admission.estimate import estimate_prompt_tokens, estimate_tokens
 from lab_serving.admission.policy import CAPACITY_STATUS, AdmissionPolicy, Decision
 from lab_serving.admission.quotas import (
@@ -161,7 +162,14 @@ def create_app(
             deadline = _read_deadline(http_request)
         except ValueError:
             return JSONResponse({"error": "invalid_deadline"}, 400)
-        body = await _read_body(http_request)
+        try:
+            body = await _read_body(http_request, settings.max_request_bytes)
+        except BodyTooLarge:
+            # Without the header the server would receive the rest of the upload to reuse
+            # the connection.
+            return JSONResponse(
+                {"error": "request_too_large"}, 413, headers={"Connection": "close"}
+            )
         if not isinstance(body, _GenerateBody):
             return JSONResponse({"error": "invalid_request", "fields": body}, 422)
         request = GenerateRequest(
@@ -235,17 +243,18 @@ def _read_deadline(request: Request) -> float | None:
     return float(values[0])
 
 
-async def _read_body(request: Request) -> _GenerateBody | list[str]:
+async def _read_body(request: Request, limit: int) -> _GenerateBody | list[str]:
     """The valid body, or the sorted names of the fields that failed.
 
-    The list is empty when there is no JSON object to check. FastAPI's own body parsing
-    isn't used because it answers 400 for invalid UTF-8 and quotes the input in its 422.
+    The list is empty when there is no JSON object to check. Raises BodyTooLarge if the
+    body is over limit bytes. FastAPI's own body parsing isn't used because it answers 400
+    for invalid UTF-8 and quotes the input in its 422.
     """
     if not _is_json(request.headers.get("content-type", "")):
         return []
     try:
         # Decoded here because json.loads(bytes) would also accept UTF-16 and UTF-32.
-        text = (await request.body()).decode("utf-8")
+        text = (await read_limited_body(request, limit)).decode("utf-8")
         payload = json.loads(text, parse_constant=_reject_constant)
     except (ValueError, RecursionError, ClientDisconnect):
         return []
