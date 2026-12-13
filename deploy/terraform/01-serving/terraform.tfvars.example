@@ -15,6 +15,10 @@ gpu_asg_arn = "arn:aws:autoscaling:us-east-1:<account-id>:autoScalingGroup:<asg-
 ecr_repository_url   = "<account-id>.dkr.ecr.us-east-1.amazonaws.com/ai-systems-lab-01"
 serving_image_digest = "sha256:<64-hex-digest-of-the-pushed-image>"
 
+# The ADOT collector sidecar in every task, pinned by digest (never a tag).
+adot_image_digest = "sha256:<64-hex-digest-of-the-collector-image>"
+# enable_tracing  = false # true sends traces to X-Ray, which bills per trace
+
 # vLLM GPU host. The AMI must contain Docker, the NVIDIA driver and container toolkit, and
 # AWS CLI v2. The image is pinned by digest and the model by its full commit hash.
 gpu_ami_id              = "ami-0123456789abcdef0"

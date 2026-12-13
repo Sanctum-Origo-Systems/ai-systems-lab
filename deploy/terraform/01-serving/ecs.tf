@@ -3,7 +3,9 @@
 # admission, worker and autoscaler. All three run the one serving image, pinned
 # by digest, in the private subnets with no public IP.
 #
-# Every container runs as uid/gid 10001, drops all Linux capabilities and has a
+# Every task also runs the ADOT collector sidecar, defined in observability.tf.
+#
+# Every service container runs as uid/gid 10001, drops all Linux capabilities and has a
 # read-only root file system, with an ephemeral volume at /tmp for temp files.
 # The one exception is ECS Exec: the SSM agent it injects must write to the
 # container's file system, so when admission_exec_enabled is true the admission
@@ -25,7 +27,7 @@ locals {
 }
 
 resource "aws_ecs_cluster" "serving" {
-  #checkov:skip=CKV_AWS_65:Decided: Container Insights off. It is billed per metric, and service metrics are scraped into Amazon Managed Prometheus by a separate change instead.
+  #checkov:skip=CKV_AWS_65:Decided: Container Insights off. It is billed per metric, and the ADOT sidecars in observability.tf write service metrics to Amazon Managed Prometheus instead.
   #checkov:skip=CKV_AWS_224:Decided: ECS Exec logging is DEFAULT (the task's own awslogs configuration) with no customer-managed KMS key. Exec sessions already run over the TLS-encrypted SSM channel, and a key would add a monthly charge plus kms:Decrypt on the admission role for a lab stack that lives a few days.
   name = local.name
 
@@ -73,7 +75,7 @@ resource "aws_ecs_task_definition" "admission" {
       user      = "10001:10001"
       # ECS Exec needs a writable root file system; see the header of this file.
       readonlyRootFilesystem = !var.admission_exec_enabled
-      environment            = [for name, value in local.container_env["admission"] : { name = name, value = value }]
+      environment            = [for name, value in merge(local.container_env["admission"], local.tracing_env) : { name = name, value = value }]
       portMappings = [
         {
           containerPort = 8080
@@ -102,6 +104,7 @@ resource "aws_ecs_task_definition" "admission" {
         }
       }
     },
+    local.adot_container["admission"],
   ])
 
   tags = {
@@ -130,7 +133,7 @@ resource "aws_ecs_task_definition" "worker" {
       command                = ["python", "-m", "lab_serving.worker"]
       user                   = "10001:10001"
       readonlyRootFilesystem = true
-      environment            = [for name, value in local.container_env["worker"] : { name = name, value = value }]
+      environment            = [for name, value in merge(local.container_env["worker"], local.tracing_env) : { name = name, value = value }]
       mountPoints = [
         {
           sourceVolume  = "tmp"
@@ -152,6 +155,7 @@ resource "aws_ecs_task_definition" "worker" {
         }
       }
     },
+    local.adot_container["worker"],
   ])
 
   tags = {
@@ -180,7 +184,7 @@ resource "aws_ecs_task_definition" "autoscaler" {
       command                = ["python", "-m", "lab_serving.autoscaler"]
       user                   = "10001:10001"
       readonlyRootFilesystem = true
-      environment            = [for name, value in local.container_env["autoscaler"] : { name = name, value = value }]
+      environment            = [for name, value in merge(local.container_env["autoscaler"], local.tracing_env) : { name = name, value = value }]
       mountPoints = [
         {
           sourceVolume  = "tmp"
@@ -202,6 +206,7 @@ resource "aws_ecs_task_definition" "autoscaler" {
         }
       }
     },
+    local.adot_container["autoscaler"],
   ])
 
   tags = {

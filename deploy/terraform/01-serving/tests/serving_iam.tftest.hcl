@@ -11,6 +11,13 @@ mock_provider "aws" {
     }
   }
 
+  mock_resource "aws_prometheus_workspace" {
+    defaults = {
+      arn                 = "arn:aws:aps:us-east-1:111111111111:workspace/ws-01234567-89ab-cdef-0123-456789abcdef"
+      prometheus_endpoint = "https://aps-workspaces.us-east-1.amazonaws.com/workspaces/ws-01234567-89ab-cdef-0123-456789abcdef/"
+    }
+  }
+
   mock_resource "aws_sqs_queue" {
     defaults = {
       arn = "arn:aws:sqs:us-east-1:111111111111:ai-systems-lab-01-jobs"
@@ -82,6 +89,9 @@ variables {
   weights_prefix          = "models/lab-fictional-chat-7b"
   model_revision          = "0123456789abcdef0123456789abcdef01234567"
   served_model_name       = "lab-fictional-chat-7b"
+
+  # Required by observability.tf.
+  adot_image_digest = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 }
 
 run "exec_disabled_by_default" {

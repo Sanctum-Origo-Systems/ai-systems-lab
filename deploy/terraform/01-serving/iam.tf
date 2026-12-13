@@ -4,8 +4,9 @@
 # service's own code). Each task role reaches only what its service touches, so
 # a compromised task cannot read another service's data or resize the fleet.
 #
-# Every grant is an inline policy written with jsonencode, so the whole surface
-# is in this file: no managed policies, no policy attachments.
+# Every grant is an inline policy written with jsonencode: no managed policies,
+# no policy attachments. What the collector sidecar needs from the task roles is
+# granted in observability.tf; every other grant to these roles is in this file.
 # ---------------------------------------------------------------------------
 
 variable "ecr_repository_arn" {

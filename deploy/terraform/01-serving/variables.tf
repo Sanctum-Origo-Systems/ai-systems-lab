@@ -64,6 +64,22 @@ variable "serving_image_digest" {
   }
 }
 
+variable "adot_image_digest" {
+  description = "Digest of the AWS Distro for OpenTelemetry (ADOT) collector image, public.ecr.aws/aws-observability/aws-otel-collector, that runs as a sidecar in every task. Images are pinned by digest, never by tag."
+  type        = string
+
+  validation {
+    condition     = can(regex("^sha256:[0-9a-f]{64}$", var.adot_image_digest))
+    error_message = "adot_image_digest must be sha256: followed by 64 lowercase hex digits."
+  }
+}
+
+variable "enable_tracing" {
+  description = "Send traces to X-Ray. When true, the sidecars accept spans over OTLP/HTTP on localhost and export them, the task roles may write trace segments, and the service containers get OTEL_EXPORTER_OTLP_ENDPOINT. X-Ray bills per trace."
+  type        = bool
+  default     = false
+}
+
 variable "admission_exec_enabled" {
   description = "Allow ECS Exec into admission tasks (for the ALB tunnel and debugging). ECS Exec needs a writable root file system, so true also makes the admission container's root writable. Worker and autoscaler never allow Exec."
   type        = bool
