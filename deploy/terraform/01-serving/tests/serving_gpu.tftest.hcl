@@ -101,6 +101,12 @@ variables {
 
   # Required by observability.tf.
   adot_image_digest = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+
+  # Outputs of 01-data.
+  jobs_queue_arn           = "arn:aws:sqs:us-east-1:111111111111:ai-systems-lab-01-jobs"
+  results_bucket_arn       = "arn:aws:s3:::ai-systems-lab-01-results-example"
+  prometheus_workspace_arn = "arn:aws:aps:us-east-1:111111111111:workspace/ws-01234567-89ab-cdef-0123-456789abcdef"
+  prometheus_endpoint      = "https://aps-workspaces.us-east-1.amazonaws.com/workspaces/ws-01234567-89ab-cdef-0123-456789abcdef/"
 }
 
 run "vllm_launch_template" {

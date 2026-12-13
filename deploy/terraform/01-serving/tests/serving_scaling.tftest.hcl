@@ -14,18 +14,6 @@ mock_provider "aws" {
 
   # The provider validates the ARNs and the launch template ID that one resource passes to
   # another, so these mocks return real-shaped ones.
-  mock_resource "aws_sqs_queue" {
-    defaults = {
-      arn = "arn:aws:sqs:us-east-1:111111111111:ai-systems-lab-01-jobs"
-    }
-  }
-
-  mock_resource "aws_s3_bucket" {
-    defaults = {
-      arn = "arn:aws:s3:::ai-systems-lab-01-results-example"
-    }
-  }
-
   mock_resource "aws_cloudwatch_log_group" {
     defaults = {
       arn = "arn:aws:logs:us-east-1:111111111111:log-group:/ai-systems-lab-01/service"
@@ -97,6 +85,12 @@ variables {
 
   # Required by observability.tf.
   adot_image_digest = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+
+  # Outputs of 01-data.
+  jobs_queue_arn           = "arn:aws:sqs:us-east-1:111111111111:ai-systems-lab-01-jobs"
+  results_bucket_arn       = "arn:aws:s3:::ai-systems-lab-01-results-example"
+  prometheus_workspace_arn = "arn:aws:aps:us-east-1:111111111111:workspace/ws-01234567-89ab-cdef-0123-456789abcdef"
+  prometheus_endpoint      = "https://aps-workspaces.us-east-1.amazonaws.com/workspaces/ws-01234567-89ab-cdef-0123-456789abcdef/"
 }
 
 # ---------------------------------------------------------------------------

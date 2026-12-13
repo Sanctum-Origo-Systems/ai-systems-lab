@@ -44,5 +44,5 @@ served_model_name       = "lab-fictional-chat-7b"
 # worker_desired_count     = 1
 # autoscaler_desired_count = 1
 
-# aws_region        = "us-east-1"
-# max_receive_count = 3
+# The region, the jobs queue, the results bucket and the Prometheus workspace are not set
+# here: they come from 01-data's outputs, through upstream.auto.tfvars.json.

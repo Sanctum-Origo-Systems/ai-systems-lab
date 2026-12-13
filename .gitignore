@@ -233,6 +233,7 @@ autoloop/run_history.jsonl
 *.tfstate
 *.tfstate.*
 *.tfvars
+*.tfvars.json
 !*.tfvars.example
 backend.hcl
 crash.log

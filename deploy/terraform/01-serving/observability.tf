@@ -1,9 +1,10 @@
 # ---------------------------------------------------------------------------
 # Metrics and opt-in tracing. An ADOT collector sidecar in every task scrapes
 # its service over localhost and writes to one Amazon Managed Service for
-# Prometheus (AMP) workspace. With enable_tracing it also takes the service's
-# spans over OTLP/HTTP and sends them to X-Ray; with it off, the default, no
-# receiver, exporter, permission or environment variable for tracing exists.
+# Prometheus (AMP) workspace, which 01-data creates. With enable_tracing it also
+# takes the service's spans over OTLP/HTTP and sends them to X-Ray; with it off,
+# the default, no receiver, exporter, permission or environment variable for
+# tracing exists.
 #
 # The sidecar fits inside the existing task sizes, so it adds no Fargate cost,
 # but the service shares its task's memory with it. It is not essential: losing
@@ -12,17 +13,8 @@
 # Cost: the workspace has no charge of its own. AWS bills per sample ingested,
 # stored and queried. At one scrape every 60 s, with one task per service, that
 # is on the order of ten million samples a month, about a dollar. X-Ray bills
-# per trace and is off by default. Destroying the stack deletes the workspace
-# and its data.
+# per trace and is off by default.
 # ---------------------------------------------------------------------------
-
-resource "aws_prometheus_workspace" "serving" {
-  alias = local.name
-
-  tags = {
-    Name = local.name
-  }
-}
 
 # ---------------------------------------------------------------------------
 # Sidecar configuration, one per service.
@@ -97,7 +89,7 @@ locals {
       exporters = merge(
         {
           prometheusremotewrite = {
-            endpoint = "${aws_prometheus_workspace.serving.prometheus_endpoint}api/v1/remote_write"
+            endpoint = "${var.prometheus_endpoint}api/v1/remote_write"
             auth     = { authenticator = "sigv4auth" }
             # Turns the task id, a resource attribute, into a label.
             resource_to_telemetry_conversion = { enabled = true }
@@ -185,7 +177,7 @@ resource "aws_iam_role_policy" "write_metrics" {
         Sid      = "WriteMetrics"
         Effect   = "Allow"
         Action   = ["aps:RemoteWrite"]
-        Resource = [aws_prometheus_workspace.serving.arn]
+        Resource = [var.prometheus_workspace_arn]
       },
     ]
   })
@@ -210,13 +202,4 @@ resource "aws_iam_role_policy" "write_traces" {
       },
     ]
   })
-}
-
-# ---------------------------------------------------------------------------
-# Output. Kept here rather than in outputs.tf so this file is self-contained.
-# ---------------------------------------------------------------------------
-
-output "amp_query_endpoint" {
-  description = "Base URL of the AMP workspace, for a Grafana Prometheus data source with SigV4 authentication. Grafana adds /api/v1/query itself."
-  value       = trimsuffix(aws_prometheus_workspace.serving.prometheus_endpoint, "/")
 }

@@ -1,0 +1,6 @@
+# The layers of each layered stage, in apply order. Destroy runs in reverse.
+# A layer's root is deploy/terraform/<WS>-<layer>, and each root has its own state.
+# A layer receives, from the layers before it, each output it declares as a variable.
+# They are written at plan time to its upstream.auto.tfvars.json (git-ignored).
+[workstreams]
+"01" = ["data", "serving"]
