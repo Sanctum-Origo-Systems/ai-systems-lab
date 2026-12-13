@@ -437,9 +437,29 @@ lead to a cold start. The cooldown and `kv_low < kv_high` gap stop the policy fr
 flapping.
 
 `autoscaler/actuator.py` defines the `ScaleActuator` port, `set_desired(n, reason)`.
-Locally the only implementation is `DryRunActuator(stream)`. It writes one JSON line
-`{"ts", "desired", "reason"}` per decision and changes nothing else, so running the
-autoscaler locally only logs its decisions.
+`composition.build_actuator` picks the implementation from `LAB_AUTOSCALER_ACTUATOR`:
+
+- **`dry_run`**, the default, is `DryRunActuator(stream)`. It writes one JSON line
+  `{"ts", "desired", "reason"}` per decision and changes nothing else, so running the
+  autoscaler locally only logs its decisions.
+- **`asg`** is `AsgActuator(asg_name, client)`. It calls `SetDesiredCapacity`, and no other
+  AWS API, on the Auto Scaling group `LAB_ASG_NAME` in `LAB_AWS_REGION`. `HonorCooldown` is
+  off because the policy has its own cooldown. The client allows 5 s to connect, 10 s to
+  read and 3 attempts in all, since setting a fixed count is safe to repeat. Building it
+  makes no AWS API call.
+
+`AsgActuator` never changes the count or the group's limits. A negative or non-integer
+count raises `ValueError`, and AWS refuses one outside the group's minimum and maximum.
+Each change is logged with the group, count and reason. Each failure is logged with the
+group, count and AWS error code, or the exception type, and then re-raised. AWS's message
+text is never logged, because it can hold ARNs and account IDs.
+
+Trade-off: a count equal to the last one successfully set is skipped, which saves an API
+call per decision, but that count is only this process's memory and the group is never
+read. After a restart the first call always goes out. If someone changes the group by hand,
+the actuator doesn't notice until the policy asks for a different count. The same applies
+to a call that times out after AWS has applied it: a retry of that count is sent, but a
+return to the last successful count is skipped.
 
 ### Trace replay
 
