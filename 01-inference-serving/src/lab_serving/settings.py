@@ -70,6 +70,15 @@ class ServingSettings(LabSettings):
         ),
     )
 
+    bedrock_max_context_tokens: int = Field(
+        default=8192,
+        ge=1,
+        description=(
+            "Context window the bedrock backend reports as max_context_tokens. "
+            "Must not exceed the window of the model LAB_BEDROCK_MODEL_ID names."
+        ),
+    )
+
     # Shape of the simulated engine behind the fake backend. Deliberately small, so
     # preemption and admission pressure show up in tests and demos.
     fake_max_num_seqs: int = Field(default=8, ge=1)

@@ -34,6 +34,7 @@ environment.
 |---|---|---|---|
 | `LAB_INFERENCE_BACKEND` | `fake` | `fake`, `vllm`, `bedrock` | `LAB_VLLM_BASE_URL` and `LAB_VLLM_MODEL` for `vllm`, `LAB_BEDROCK_MODEL_ID` for `bedrock` |
 | `LAB_VLLM_MAX_MODEL_LEN` | `8192` | | must match vLLM's `--max-model-len` |
+| `LAB_BEDROCK_MAX_CONTEXT_TOKENS` | `8192` | | must not exceed the Bedrock model's context window |
 | `LAB_ADMISSION_POLICY` | `token_budget` | `engine_metrics`, `token_budget`, `off` | |
 | `LAB_QUEUE_BACKEND` | `memory` | `memory`, `sqs` | `LAB_JOB_QUEUE_URL` for `sqs` |
 | `LAB_OBJECT_STORE_BACKEND` | `memory` | `memory`, `s3` | `LAB_RESULTS_BUCKET` for `s3` |
@@ -49,18 +50,18 @@ environment.
 A missing required variable, or a value outside the choices, raises `SettingsError`
 at startup naming the variable, so a bad combination fails before the service takes
 traffic. `build_backend` looks the backend up in `BACKEND_BUILDERS`, which registers
-`fake` and `vllm`. `bedrock` isn't registered yet, so a valid `bedrock` configuration
-still fails in `build_backend` with an error naming `LAB_INFERENCE_BACKEND`. The vllm
+`fake`, `vllm` and `bedrock`. The vllm
 builder serves local and EC2 deployments alike; only `LAB_VLLM_BASE_URL` differs.
 `LAB_VLLM_MODEL` is vLLM's `--served-model-name` and goes out as `model` in every
 request, and `LAB_VLLM_MAX_MODEL_LEN` becomes the backend's `max_context_tokens`. The
-fake backend uses a
-Qwen2.5-7B-shaped KV cache (57,344 bytes per token) sized by `LAB_FAKE_KV_BUDGET_TOKENS`
-(default 4,096), with `LAB_FAKE_MAX_NUM_SEQS` (default 8) and `LAB_FAKE_STEP_MS`
-(default 10). The defaults are deliberately small, so preemption and admission pressure
-show up in tests and demos. Building the SQS and S3 adapters only creates boto3 clients,
-and building the vllm backend only creates an `httpx.AsyncClient`. None of them makes a
-network call until first use.
+bedrock builder calls the model that `LAB_BEDROCK_MODEL_ID` names in `LAB_AWS_REGION`,
+and `LAB_BEDROCK_MAX_CONTEXT_TOKENS` becomes its `max_context_tokens`. The fake backend
+uses a Qwen2.5-7B-shaped KV cache (57,344 bytes per token) sized by
+`LAB_FAKE_KV_BUDGET_TOKENS` (default 4,096), with `LAB_FAKE_MAX_NUM_SEQS` (default 8) and
+`LAB_FAKE_STEP_MS` (default 10). The defaults are deliberately small, so preemption and
+admission pressure show up in tests and demos. Building the SQS and S3 adapters and the
+bedrock backend only creates boto3 clients, and building the vllm backend only creates an
+`httpx.AsyncClient`. None of them makes a network call until first use.
 
 ## Admission
 
@@ -319,6 +320,41 @@ retries.
 
 Tests replay `tests/fixtures/vllm_chat_stream.txt`, a stream in vLLM's recorded SSE
 format with fictitious content, through `httpx.MockTransport`. No server is needed.
+
+### Bedrock backend
+
+`backends/bedrock.py` holds `BedrockBackend(model_id, client, max_context_tokens=8192)`,
+the `InferenceBackend` for a managed model behind Amazon Bedrock's ConverseStream API.
+`composition.build_backend` builds it for `LAB_INFERENCE_BACKEND=bedrock` with a boto3
+`bedrock-runtime` client: 5 s to connect, 60 s to read, and one attempt per call. boto3's
+own retries are off because they would hide the throttling signal that admission acts on.
+
+- `stream(request)` sends the prompt as one user message with `max_tokens` as
+  `inferenceConfig.maxTokens`. Each `contentBlockDelta` with non-empty text is one
+  `token` event. Reasoning deltas, tool-use deltas and every other event yield nothing.
+  When the stream ends it yields `usage`, then `done`. `stopReason` maps `max_tokens` to
+  `length`, and `end_turn` and `stop_sequence` to `stop`. Other values pass through.
+- If the `converse_stream` call fails, `stream` raises: `BackendThrottled` for
+  `ThrottlingException`, with `retry_after_s=None`, and `BackendError` for the rest.
+  Throttling reported inside the stream before the first token also raises
+  `BackendThrottled`.
+- Any other failure in the stream, and throttling after the first token, ends it with an
+  `error` event. So does a stream with no `messageStop` or no integer usage counts.
+- Messages carry the AWS error code or the exception type, never AWS's message text,
+  which can quote the prompt.
+- `engine_metrics()` is always `None`, and capabilities report `engine_metrics=False` and
+  `prefix_caching=False`, so `LAB_ADMISSION_POLICY=engine_metrics` is refused at startup.
+  `max_context_tokens` is only reported. The backend doesn't reject on it.
+- `health()` is always true and doesn't prove Bedrock is reachable. The service's role
+  can only invoke one model, so there is no free call to check with.
+
+Trade-off: boto3 is synchronous, so the call, each event read and the close run in a
+worker thread. The event loop stays free, but each open stream holds one of the 40
+threads in anyio's default pool while it waits for the next event, and every event costs
+a thread hop. Cancelling a stream doesn't interrupt a read that is already in progress.
+
+Tests drive the backend with a stub client and check the request arguments against
+botocore's bundled service model. No AWS account or network is needed.
 
 ## Async jobs
 

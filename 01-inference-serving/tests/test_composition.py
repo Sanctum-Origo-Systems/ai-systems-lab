@@ -6,6 +6,7 @@ import socket
 import httpx
 import pytest
 from lab_serving.backends.base import GenerateRequest
+from lab_serving.backends.bedrock import BedrockBackend
 from lab_serving.backends.fake import FakeBackend
 from lab_serving.backends.vllm import VllmBackend
 from lab_serving.clock import VirtualClock
@@ -104,6 +105,7 @@ def test_defaults_with_no_lab_variables():
     assert settings.fake_step_ms == 10
     assert settings.vllm_model is None
     assert settings.vllm_max_model_len == 8192
+    assert settings.bedrock_max_context_tokens == 8192
 
 
 @pytest.mark.parametrize("policy", ["engine_metrics", "token_budget", "off"])
@@ -127,6 +129,7 @@ def test_every_admission_policy_is_a_valid_choice(monkeypatch, policy):
         ("LAB_FAKE_MAX_NUM_SEQS", "0"),
         ("LAB_HTTP_PORT", "70000"),
         ("LAB_VLLM_MAX_MODEL_LEN", "0"),
+        ("LAB_BEDROCK_MAX_CONTEXT_TOKENS", "0"),
     ],
 )
 def test_out_of_range_tuning_value_names_the_variable(monkeypatch, variable, value):
@@ -230,10 +233,26 @@ def test_valid_unregistered_backend_fails_in_build_backend(
     monkeypatch.setenv("LAB_INFERENCE_BACKEND", backend)
     monkeypatch.setenv(location_var, location)
     settings = load()
-    assert backend not in BACKEND_BUILDERS
+    assert backend in BACKEND_BUILDERS
+    monkeypatch.delitem(BACKEND_BUILDERS, backend)
 
     with pytest.raises(SettingsError, match="LAB_INFERENCE_BACKEND"):
         build_backend(settings, clock)
+
+
+def test_bedrock_backend_is_built_without_a_network_call(monkeypatch, clock, no_network):
+    monkeypatch.setenv("LAB_INFERENCE_BACKEND", "bedrock")
+    monkeypatch.setenv("LAB_BEDROCK_MODEL_ID", "example.fictional-model-v1")
+    monkeypatch.setenv("LAB_AWS_REGION", "eu-west-1")
+
+    backend = build_backend(load(), clock)
+
+    assert isinstance(backend, BedrockBackend)
+    assert backend.capabilities.max_context_tokens == 8192
+    assert backend._client.meta.service_model.service_name == "bedrock-runtime"
+    assert backend._client.meta.region_name == "eu-west-1"
+    # One attempt in all: boto3's retries would hide throttling from admission.
+    assert backend._client.meta.config.retries["total_max_attempts"] == 1
 
 
 def set_vllm_env(monkeypatch, max_model_len=None):
