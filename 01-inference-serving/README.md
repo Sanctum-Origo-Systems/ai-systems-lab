@@ -613,6 +613,70 @@ rate, so when the server slows down the offered load drops with it and queueing 
 is understated compared with an open-loop client. Up to `concurrency` requests can be
 backing off at once, so a level with many retries runs below its nominal concurrency.
 
+### HTTP client and CLI
+
+`HttpTarget(base_url, http_client, clock, caller=None, priority="interactive", *,
+name="http")` in `bench/client.py` is a `Target` that drives a running admission service.
+It posts to `/v1/generate` with the request id in `X-Request-ID` (and `X-Lab-Caller` when
+`caller` is set) and stamps each server-sent event when its line arrives, so TTFT and TPOT
+include the network and the admission layer. It never raises for a failed request, retries
+or follows a redirect; `run_sweep` does the retries. Events received before a failure are
+kept.
+
+| Response | Status |
+|---|---|
+| 200 that ends with `done` | `ok` |
+| 200 that ends with an `error` event | `503` for the text `throttled`, `504` for `deadline_exceeded`, else `error` |
+| 200 with no final event, an event after the final one, or a `data:` line that isn't a JSON object with a known `type` | `error` |
+| 429, 503, 504 | the same, with a numeric `Retry-After` in seconds |
+| Any other status, a connection error or a timeout | `error` |
+
+`python -m lab_serving.bench` runs the sweep and writes one results file:
+
+```
+python -m lab_serving.bench --concurrency 1,4,16,64 --requests 50 --setting admission_policy=off
+```
+
+| Option | Default | |
+|---|---|---|
+| `--url` | `http://127.0.0.1:8080` | The service. Only loopback hosts, unless `--allow-remote` is given |
+| `--concurrency` | `1,4,16,64` | Levels, run in order |
+| `--requests` | `50` | Requests per level |
+| `--out` | `results/` here | Created if needed |
+| `--prompts` | `bench/prompts.jsonl` here | |
+| `--priority` | `interactive` | `interactive` or `batch` |
+| `--caller` | none | Sent as `X-Lab-Caller`. The service ignores it for now |
+| `--seed` | `0` | Seeds the retry jitter |
+| `--setting KEY=VALUE` | none | Recorded in `meta.settings`. Repeatable |
+
+- **Output.** The file is `<UTC start time>-<backend>.json`, such as
+  `20260102T030405Z-fake.json`. The backend name is the `backend` label of
+  `lab_ttft_seconds` in the service's `/metrics`. The file is created before the first
+  request is sent, never replaces an existing one, and is removed if the run is
+  interrupted.
+- **Exit status.** 0 once the file is written, with only its path on stdout. Failed
+  requests don't change that, because they are the data. Bad arguments, a service whose
+  `/metrics` doesn't give exactly one usable backend name, or a file that can't be created
+  exit 2 before any work is sent.
+- **Settings.** `meta.settings` holds `priority`, `requests`, `seed`, `max_retries` and
+  every `--setting`. The client can't see how the service was configured, so whoever runs
+  it has to say so. A key given twice is an error.
+- **Privacy.** Results are committed to a public repository, so the file holds prompt ids
+  but never the URL, the caller or any prompt text.
+- **Remote hosts.** The loopback check stops a mistyped URL from sending load to someone
+  else's server. An SSM tunnel is a 127.0.0.1 URL and needs no flag. A URL with a user
+  name or password is always refused.
+
+The HTTP client ignores proxy variables, which could reroute loopback traffic. It has no
+connection cap, because requests waiting for a connection inside the client would be
+measured as server latency. Timeouts are 5 s to connect, 10 s to write and 300 s between
+reads.
+
+Trade-offs: the recorded settings are only as true as what was typed. Client and service
+usually share a machine, so at high concurrency the client competes for CPU and its
+latencies include that. With no connection cap, the largest level needs as many sockets as
+its concurrency.
+
 ### Results report
 
 `bench/report.py` turns results JSON into the markdown tables quoted in RESULTS.md, so
