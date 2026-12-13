@@ -4,6 +4,7 @@ import asyncio
 import json
 import logging
 import os
+import re
 
 import httpx
 import pytest
@@ -58,6 +59,10 @@ def request(app, method, path, **kwargs):
     return asyncio.run(send())
 
 
+def scrape(app):
+    return request(app, "GET", "/metrics").text
+
+
 def events(reply):
     payloads = [json.loads(line.removeprefix("data: ")) for line in reply.text.split("\n\n")[:-1]]
     return [StreamEvent(kind=payload.pop("type"), **payload) for payload in payloads]
@@ -69,7 +74,9 @@ def events(reply):
 def test_the_default_app_streams_on_the_given_clock():
     clock = VirtualClock(start=START)
 
-    reply = request(build_app(ServingSettings(), clock), "POST", "/v1/generate", json=BODY)
+    app = build_app(ServingSettings(), clock)
+
+    reply = request(app, "POST", "/v1/generate", json=BODY)
 
     assert reply.status_code == 200
     streamed = events(reply)
@@ -77,6 +84,9 @@ def test_the_default_app_streams_on_the_given_clock():
     assert [event.kind for event in streamed] == ["token"] * 8 + ["usage", "done"]
     # One step of LAB_FAKE_STEP_MS (10 ms) per token.
     assert clock.now() == pytest.approx(START + 0.08)
+    # The app times the stream on the same clock: the first token took one step.
+    [ttft] = re.findall(r"^lab_ttft_seconds_sum\S* (\S+)$", scrape(app), re.MULTILINE)
+    assert float(ttft) == pytest.approx(0.01)
 
 
 @pytest.mark.parametrize("path", ["/healthz", "/readyz", "/metrics"])
@@ -118,12 +128,12 @@ def test_a_second_concurrent_request_is_rejected_until_the_first_finishes(monkey
 
 def test_two_apps_in_one_process_have_separate_metrics():
     one, two = (build_app(ServingSettings(), VirtualClock(start=START)) for _ in range(2))
-    before = request(two, "GET", "/metrics").text
+    before = scrape(two)
 
     assert request(one, "POST", "/v1/generate", json=BODY).status_code == 200
 
-    assert 'lab_requests_total{status="ok"} 1.0' in request(one, "GET", "/metrics").text
-    assert request(two, "GET", "/metrics").text == before
+    assert 'lab_requests_total{status="ok"} 1.0' in scrape(one)
+    assert scrape(two) == before
 
 
 def test_a_builders_settings_error_propagates(monkeypatch):
