@@ -2,11 +2,13 @@
 
 Services call these builders at startup and pass the results down, so business
 code never reads the environment or picks an adapter itself. Building the SQS
-and S3 adapters and the bedrock backend creates boto3 clients, and building the vllm
-backend creates an httpx client; none of them makes a network call until used.
+and S3 adapters, the bedrock backend and the asg actuator creates boto3 clients, and
+building the vllm backend creates an httpx client; none of them makes a network call
+until used.
 """
 
 from collections.abc import Callable
+from typing import TextIO
 
 import httpx
 from fastapi import FastAPI
@@ -19,6 +21,12 @@ from prometheus_client import CollectorRegistry
 
 from lab_serving.admission.app import create_app
 from lab_serving.admission.policy import policy_from_settings
+from lab_serving.autoscaler.actuator import (
+    AsgActuator,
+    DryRunActuator,
+    ScaleActuator,
+    autoscaling_client,
+)
 from lab_serving.backends.base import InferenceBackend
 from lab_serving.backends.bedrock import BedrockBackend, bedrock_client
 from lab_serving.backends.fake import FakeBackend
@@ -93,6 +101,21 @@ def build_backend(settings: ServingSettings, clock: Clock) -> InferenceBackend:
             f"registered backend builder; registered: {', '.join(sorted(BACKEND_BUILDERS))}"
         )
     return builder(settings, clock)
+
+
+def build_actuator(
+    settings: ServingSettings, stream: TextIO, clock: Clock | None = None
+) -> ScaleActuator:
+    """Build the configured actuator. Only dry_run uses stream and clock."""
+    if settings.autoscaler_actuator == "dry_run":
+        return DryRunActuator(stream, clock=clock)
+    if settings.autoscaler_actuator == "asg" and settings.asg_name:
+        return AsgActuator(settings.asg_name, autoscaling_client(settings.aws_region))
+    # ServingSettings' validator already requires the name when LAB_AUTOSCALER_ACTUATOR=asg.
+    raise SettingsError(
+        f"cannot build an actuator for {env_name('autoscaler_actuator')}="
+        f"{settings.autoscaler_actuator}; asg requires {env_name('asg_name')}"
+    )
 
 
 def build_queue(settings: ServingSettings, clock: Clock) -> Queue:
