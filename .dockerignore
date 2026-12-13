@@ -1,0 +1,19 @@
+# Security file: images build from the repo root, where .env and local documents live.
+# Ignore everything, then allow only what the serving image's build needs.
+*
+
+!pyproject.toml
+!uv.lock
+!lib/pyproject.toml
+!lib/README.md
+!lib/src
+!01-inference-serving/pyproject.toml
+!01-inference-serving/README.md
+!01-inference-serving/src
+
+# The last match wins, so these stay out even inside an allowed src/. Keep them at the end.
+**/.env*
+**/.git
+**/doc
+**/*.tfvars*
+**/__pycache__
