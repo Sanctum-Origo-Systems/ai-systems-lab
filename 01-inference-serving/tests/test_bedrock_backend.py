@@ -2,17 +2,21 @@ import asyncio
 import os
 import threading
 import traceback
+from types import SimpleNamespace
 
 import anyio
 import boto3
 import pytest
-from botocore.eventstream import ChecksumMismatch
+from anyio import to_thread
+from botocore.eventstream import ChecksumMismatch, EventStream
 from botocore.exceptions import ClientError, EndpointConnectionError, EventStreamError
 from botocore.loaders import Loader
 from botocore.model import ServiceModel
 from botocore.parsers import ResponseParserError
 from botocore.validate import ParamValidator
+from lab_serving.admission import streaming
 from lab_serving.admission.policy import policy_from_settings
+from lab_serving.backends import bedrock
 from lab_serving.backends.base import (
     BackendError,
     BackendThrottled,
@@ -38,17 +42,58 @@ REQUEST = GenerateRequest(request_id="req-7f3a", prompt=PROMPT, max_tokens=32, p
 AWS_MESSAGE = f"rejected input: {PROMPT}"
 
 
+def join_threads_started_since(before):
+    for thread in set(threading.enumerate()) - before:
+        thread.join(timeout=5)
+        assert not thread.is_alive(), f"{thread} is still running"
+
+
+@pytest.fixture(autouse=True)
+def no_thread_outlives_its_test():
+    """anyio stops its idle workers when the test's event loop ends, so a worker that is
+    still alive after that is stuck in a blocking call."""
+    before = set(threading.enumerate())
+    yield
+    join_threads_started_since(before)
+
+
+async def until(condition):
+    """Let other tasks run until a worker thread has made the condition true."""
+    with anyio.fail_after(5):
+        while not condition():
+            await asyncio.sleep(0)
+
+
+class Gate:
+    """Holds a worker thread in a blocking call until the test opens it."""
+
+    def __init__(self):
+        self.reached = threading.Event()
+        self.passed = threading.Event()
+        self._open = threading.Event()
+
+    def wait(self):
+        self.reached.set()
+        # The timeout only bounds a failing run, where nothing opens the gate.
+        self._open.wait(timeout=10)
+        self.passed.set()
+
+    def open(self):
+        self._open.set()
+
+
 class StubEventStream:
     """Stands in for botocore's EventStream: yields events, then optionally raises.
 
     Records the thread of every read and close, so tests can check that none of them
-    ran on the event loop.
+    ran on the event loop. It has no _raw_stream, as if botocore had renamed it.
     """
 
-    def __init__(self, events=(), fail_with=None, close_error=None):
+    def __init__(self, events=(), fail_with=None, close_error=None, close_gate=None):
         self._events = iter(events)
         self._fail_with = fail_with
         self._close_error = close_error
+        self._close_gate = close_gate
         self.read_threads = []
         self.close_threads = []
 
@@ -65,6 +110,8 @@ class StubEventStream:
 
     def close(self):
         self.close_threads.append(threading.get_ident())
+        if self._close_gate is not None:
+            self._close_gate.wait()
         if self._close_error is not None:
             raise self._close_error
 
@@ -72,15 +119,18 @@ class StubEventStream:
 class StubClient:
     """A bedrock-runtime client whose converse_stream returns a stream or raises."""
 
-    def __init__(self, stream=None, fail_with=None):
+    def __init__(self, stream=None, fail_with=None, gate=None):
         self._stream = stream
         self._fail_with = fail_with
+        self._gate = gate
         self.calls = []
         self.call_threads = []
 
     def converse_stream(self, **kwargs):
         self.calls.append(kwargs)
         self.call_threads.append(threading.get_ident())
+        if self._gate is not None:
+            self._gate.wait()
         if self._fail_with is not None:
             raise self._fail_with
         return {"stream": self._stream}
@@ -406,36 +456,210 @@ async def test_event_stream_is_closed_once_when_the_iterator_is_closed_early(clo
     assert len(source.read_threads) == 1
 
 
+class StubRawStream:
+    """Stands in for the urllib3 response under an EventStream; records what closes it."""
+
+    def __init__(self, shutdown_error=None):
+        self._shutdown_error = shutdown_error
+        self.gate = Gate()
+        self.calls = []
+
+    def stream(self):
+        """Like a socket read on a silent stream: only shutdown() ends it."""
+        self.gate.wait()
+        yield from ()
+
+    def shutdown(self):
+        self.calls.append("shutdown")
+        if self._shutdown_error is not None:
+            raise self._shutdown_error
+        self.gate.open()
+
+    def close(self):
+        self.calls.append("close")
+
+
+async def cancel_at(gate, client, how):
+    """Consume stream() until a thread reaches the gate, cancel it, and wait for it to end.
+
+    Returns the text of the events the consumer received.
+    """
+    received = []
+    scope = anyio.CancelScope()
+
+    async def consume():
+        with scope:
+            async for event in BedrockBackend(MODEL_ID, client).stream(REQUEST):
+                received.append(event.text)
+
+    task = asyncio.create_task(consume())
+    await until(gate.reached.is_set)
+    if how == "scope":
+        scope.cancel()
+    else:
+        task.cancel()
+    await asyncio.wait([task])
+    assert scope.cancelled_caught == (how == "scope")
+    assert task.cancelled() == (how == "task")
+    return received
+
+
+# A cancelled anyio scope, which is how Starlette ends a response whose client left,
+# cancels every later await as well, including the ones in cleanup code. Task.cancel()
+# cancels only the current one.
+CANCELLED_BY = pytest.mark.parametrize("how", ["scope", "task"])
+
+
 @CLOSE_ERRORS
 async def test_event_stream_is_closed_once_when_a_cancel_scope_ends_a_blocked_read(close_error):
-    # A cancelled anyio scope, which is how Starlette ends a response whose client left,
-    # cancels every later await as well, including the ones in cleanup code.
-    reading, release = threading.Event(), threading.Event()
+    gate = Gate()
 
     def blocking_events():
         yield text("one")
-        reading.set()
-        release.wait(timeout=5)
+        gate.wait()
         yield text("two")
         yield text("three")
 
     source = StubEventStream(blocking_events(), close_error=close_error)
-    received = []
+    received = await cancel_at(gate, StubClient(source), "scope")
 
-    async def consume():
-        async for event in BedrockBackend(MODEL_ID, StubClient(source)).stream(REQUEST):
-            received.append(event.text)
+    assert not gate.passed.is_set(), "stream() waited for the blocked read"
+    assert len(source.close_threads) == 1
 
-    async with anyio.create_task_group() as tasks:
-        tasks.start_soon(consume)
-        while not reading.is_set():
-            await asyncio.sleep(0)
-        tasks.cancel_scope.cancel()
-        release.set()
-
-    # A read already in progress still delivers its event; nothing is read after it.
-    assert received == ["one", "two"]
+    gate.open()
+    await until(gate.passed.is_set)
+    # The abandoned read's event is dropped, and nothing is read after it.
+    assert received == ["one"]
     assert len(source.read_threads) == 2
+    assert len(source.close_threads) == 1
+
+
+@CANCELLED_BY
+async def test_cancelling_shuts_down_a_real_event_stream_to_end_its_blocked_read(how):
+    raw = StubRawStream()
+    source = EventStream(raw, output_shape=None, parser=None, operation_name="ConverseStream")
+
+    received = await cancel_at(raw.gate, StubClient(source), how)
+
+    assert received == []
+    assert raw.calls == ["shutdown", "close"]
+    # Only shutdown() opens this gate. The autouse fixture checks that the thread ended.
+    await until(raw.gate.passed.is_set)
+
+
+async def test_event_stream_is_closed_once_when_its_shutdown_fails():
+    raw = StubRawStream(shutdown_error=RuntimeError("connection already released"))
+    source = EventStream(raw, output_shape=None, parser=None, operation_name="ConverseStream")
+
+    await cancel_at(raw.gate, StubClient(source), "scope")
+    raw.gate.open()
+
+    assert raw.calls == ["shutdown", "close"]
+
+
+@CANCELLED_BY
+async def test_stream_returned_after_a_cancellation_is_closed_by_the_calling_thread(how):
+    gate = Gate()
+    source = StubEventStream([text("Hi"), stop(), USAGE])
+    client = StubClient(source, gate=gate)
+
+    received = await cancel_at(gate, client, how)
+
+    assert not gate.passed.is_set(), "stream() waited for the converse_stream call"
+    assert source.close_threads == []
+
+    gate.open()
+    await until(lambda: source.close_threads)
+    assert source.close_threads == client.call_threads
+    assert source.read_threads == []
+    assert received == []
+
+
+async def test_stream_returned_just_before_a_cancellation_is_closed_by_the_request(monkeypatch):
+    source = StubEventStream([text("Hi"), stop(), USAGE])
+    client = StubClient(source)
+    scope = anyio.CancelScope()
+
+    async def run_sync(func, *args, **kwargs):
+        result = await to_thread.run_sync(func, *args, **kwargs)
+        if not scope.cancel_called:
+            # The worker thread is done, but stream() never gets to see its result.
+            scope.cancel()
+            await asyncio.sleep(0)
+        return result
+
+    monkeypatch.setattr(bedrock, "to_thread", SimpleNamespace(run_sync=run_sync))
+    with scope:
+        await collect(client)
+
+    assert scope.cancelled_caught
+    assert len(client.calls) == 1
+    assert source.read_threads == []
+    assert len(source.close_threads) == 1
+
+
+async def test_cancelling_before_the_call_starts_makes_no_call():
+    client = StubClient(StubEventStream([stop(), USAGE]))
+
+    with anyio.CancelScope() as scope:
+        scope.cancel()
+        await collect(client)
+
+    assert scope.cancelled_caught
+    assert client.calls == []
+
+
+@pytest.mark.parametrize("blocked", ["call", "read"])
+def test_a_failure_after_the_cancellation_is_ignored_and_not_logged(blocked, caplog):
+    gate = Gate()
+
+    def failing_read():
+        gate.wait()
+        raise read_timeout()
+        yield  # Makes this a generator.
+
+    if blocked == "call":
+        client = StubClient(fail_with=call_error("ThrottlingException"), gate=gate)
+    else:
+        client = StubClient(StubEventStream(failing_read()))
+
+    before = set(threading.enumerate())
+    assert asyncio.run(cancel_at(gate, client, "scope")) == []
+    gate.open()
+    join_threads_started_since(before)
+
+    assert gate.passed.is_set()
+    assert caplog.records == []
+
+
+async def test_a_close_that_hangs_is_abandoned(monkeypatch):
+    monkeypatch.setattr(bedrock, "CLOSE_TIMEOUT_S", 0.05)
+    gate = Gate()
+    source = StubEventStream([text("Hi"), stop(), USAGE], close_gate=gate)
+
+    events = await collect(StubClient(source))
+
+    assert not gate.passed.is_set(), "stream() waited for close() to return"
+    assert [e.kind for e in events] == ["token", "usage", "done"]
+    gate.open()
+
+
+def test_the_close_bound_is_two_seconds_and_fits_in_the_responses_own_bound():
+    assert bedrock.CLOSE_TIMEOUT_S == 2
+    assert bedrock.CLOSE_TIMEOUT_S < streaming.CLOSE_TIMEOUT_S
+
+
+async def test_event_stream_is_closed_when_the_default_thread_pool_is_full():
+    source = StubEventStream([text("one"), stop(), USAGE])
+    stream = BedrockBackend(MODEL_ID, StubClient(source)).stream(REQUEST)
+    await anext(stream)
+
+    limiter = to_thread.current_default_thread_limiter()
+    other_streams = [object() for _ in range(int(limiter.total_tokens))]
+    for other in other_streams:
+        limiter.acquire_on_behalf_of_nowait(other)
+    await stream.aclose()
+
     assert len(source.close_threads) == 1
 
 

@@ -21,17 +21,20 @@ event. Messages carry only the error code or the exception type: AWS's message t
 quote the request, and prompts must stay out of logs and responses.
 
 boto3 is synchronous, so the call, each event read and the close run in a worker
-thread and never block the event loop. The adapter never retries; retry policy belongs
-to the caller.
+thread and never block the event loop. A cancelled stream() abandons the thread instead
+of waiting for it: a read can be silent for 60 s. However the stream ends, the event
+stream is closed exactly once, so Bedrock stops generating. The adapter never retries;
+retry policy belongs to the caller.
 """
 
 import contextlib
-from collections.abc import AsyncIterator, Iterator
+import threading
+from collections.abc import AsyncIterator, Callable, Iterator
 from functools import partial
 from typing import Any
 
 import boto3
-from anyio import CancelScope, to_thread
+from anyio import CapacityLimiter, move_on_after, to_thread
 from botocore.client import BaseClient
 from botocore.config import Config
 from botocore.eventstream import ParserError
@@ -60,6 +63,10 @@ _STREAM_FAILURES = (ClientError, BotoCoreError, HTTPError, ParserError, Response
 
 # StopIteration can't cross a thread future, so next() returns this at the end instead.
 _END = object()
+
+# How long stream() waits for the close. Must stay below the CLOSE_TIMEOUT_S that
+# admission/streaming.py allows for closing the whole backend stream.
+CLOSE_TIMEOUT_S = 2
 
 
 def bedrock_client(region: str) -> BaseClient:
@@ -100,28 +107,35 @@ class BedrockBackend:
         )
 
     async def stream(self, request: GenerateRequest) -> AsyncIterator[StreamEvent]:
-        call = partial(
-            self._client.converse_stream,
-            modelId=self._model_id,
-            messages=[{"role": "user", "content": [{"text": request.prompt}]}],
-            inferenceConfig={"maxTokens": request.max_tokens},
+        call = _StreamCall(
+            partial(
+                self._client.converse_stream,
+                modelId=self._model_id,
+                messages=[{"role": "user", "content": [{"text": request.prompt}]}],
+                inferenceConfig={"maxTokens": request.max_tokens},
+            )
         )
         try:
-            response = await to_thread.run_sync(call)
-        except (ClientError, BotoCoreError) as exc:
-            # `from None` keeps AWS's message text out of logged tracebacks too.
-            if _error_code(exc) in THROTTLE_CODES:
-                raise _throttled(exc) from None
-            raise BackendError(f"Bedrock request failed: {_describe(exc)}") from None
-        source = response["stream"]
-        try:
+            try:
+                source = await to_thread.run_sync(call.run, abandon_on_cancel=True)
+            except (ClientError, BotoCoreError) as exc:
+                # `from None` keeps AWS's message text out of logged tracebacks too.
+                if _error_code(exc) in THROTTLE_CODES:
+                    raise _throttled(exc) from None
+                raise BackendError(f"Bedrock request failed: {_describe(exc)}") from None
             async for event in _events(iter(source)):
                 yield event
         finally:
-            # Shielded: in a cancelled scope an unshielded await raises before the close
-            # starts, and Bedrock would keep generating for a client that has left.
-            with CancelScope(shield=True):
-                await to_thread.run_sync(_close, source)
+            to_close = call.finish()
+            if to_close is not None:
+                # Shielded: in a cancelled scope an unshielded await raises before the
+                # close starts, and Bedrock would keep generating for a client that has
+                # left. The close has its own limiter because the default pool may be
+                # full of blocked reads, and waiting there could use up the timeout.
+                with move_on_after(CLOSE_TIMEOUT_S, shield=True):
+                    await to_thread.run_sync(
+                        _close, to_close, abandon_on_cancel=True, limiter=CapacityLimiter(1)
+                    )
 
     async def engine_metrics(self) -> EngineMetrics | None:
         """None: a managed service doesn't expose its engine's queue or KV cache."""
@@ -136,8 +150,49 @@ class BedrockBackend:
         return True
 
 
+class _StreamCall:
+    """One converse_stream call, whose event stream is closed by exactly one side.
+
+    A cancelled request can't interrupt the call, which may still return a stream. The
+    lock decides who closes it: the request if the stream was stored before finish(),
+    otherwise the worker thread that made the call.
+    """
+
+    def __init__(self, converse: Callable[[], dict[str, Any]]) -> None:
+        self._converse = converse
+        self._lock = threading.Lock()
+        self._finished = False
+        self._source: Any = None
+
+    def run(self) -> Any:
+        """Make the call and return the event stream. Runs in a worker thread."""
+        source = self._converse()["stream"]
+        with self._lock:
+            if not self._finished:
+                self._source = source
+                return source
+        _close(source)
+        return None
+
+    def finish(self) -> Any:
+        """End the request. Returns the stream the caller must close, or None."""
+        with self._lock:
+            self._finished = True
+            source, self._source = self._source, None
+            return source
+
+
 def _close(source: Any) -> None:
     # The stream's outcome is already decided; a failed close must not replace it.
+    #
+    # close() needs the lock that a blocked read holds, so alone it would wait for that
+    # read, up to the 60 s read timeout. Shutting the socket down first wakes the read.
+    # _raw_stream is private to botocore: if it is renamed, the close still happens, only
+    # later. shutdown() raises on a stream that already finished, hence one suppress each.
+    raw_stream = getattr(source, "_raw_stream", None)
+    if raw_stream is not None:
+        with contextlib.suppress(Exception):
+            raw_stream.shutdown()
     with contextlib.suppress(Exception):
         source.close()
 
@@ -149,7 +204,7 @@ async def _events(source: Iterator[dict[str, Any]]) -> AsyncIterator[StreamEvent
     sent_token = False
     while True:
         try:
-            event = await to_thread.run_sync(next, source, _END)
+            event = await to_thread.run_sync(next, source, _END, abandon_on_cancel=True)
         except _STREAM_FAILURES as exc:
             if not sent_token and _error_code(exc) in THROTTLE_CODES:
                 raise _throttled(exc) from None

@@ -351,7 +351,12 @@ own retries are off because they would hide the throttling signal that admission
 Trade-off: boto3 is synchronous, so the call, each event read and the close run in a
 worker thread. The event loop stays free, but each open stream holds one of the 40
 threads in anyio's default pool while it waits for the next event, and every event costs
-a thread hop. Cancelling a stream doesn't interrupt a read that is already in progress.
+a thread hop. Cancelling a stream wakes a blocked read and closes the event stream, so
+Bedrock stops generating. `stream` waits at most 2 s for that close, which runs outside
+the 40-thread limit so that a full pool can't delay it. One limit remains: cancelling
+during the `converse_stream` call itself returns at once, but the call can't be
+interrupted. Its thread lives until the call returns, at most about 65 s, and then closes
+the stream. Those threads no longer count against the limit of 40.
 
 Tests drive the backend with a stub client and check the request arguments against
 botocore's bundled service model. No AWS account or network is needed.
