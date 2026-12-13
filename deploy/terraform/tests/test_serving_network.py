@@ -17,6 +17,8 @@ OPEN_TO_CLOSE = {"{": "}", "[": "]", "(": ")"}
 OPEN_CIDRS = {"0.0.0.0/0", "::/0"}
 ADMISSION_PORT = 8080
 HTTPS = 443
+# The root's three security groups, by resource name.
+ALB_GROUP, TASK_GROUP, GPU_GROUP = "alb", "admission", "gpu"
 # The checkov rule that flags plain HTTP on a target group, which is also the protocol
 # of its /healthz health check.
 HEALTH_CHECK_RULE = "CKV_AWS_378"
@@ -275,11 +277,11 @@ def _listener_port() -> int:
 def _groups() -> tuple[str, str]:
     """(ALB security group, admission task security group) names."""
     groups = set(_resources(_source(), "aws_security_group"))
-    assert len(groups) == 2, f"expected the ALB and task security groups, got {sorted(groups)}"
+    expected = {ALB_GROUP, TASK_GROUP, GPU_GROUP}
+    assert groups == expected, f"expected groups {sorted(expected)}, got {sorted(groups)}"
     (alb_group,) = [_group(g) for g in _items(_alb()[1]["security_groups"])]
-    assert alb_group in groups, f"the ALB uses {alb_group}, not a group in this root"
-    (task_group,) = groups - {alb_group}
-    return alb_group, task_group
+    assert alb_group == ALB_GROUP, f"the ALB uses {alb_group}, not {ALB_GROUP}"
+    return ALB_GROUP, TASK_GROUP
 
 
 # ---------------------------------------------------------------------------
@@ -422,13 +424,14 @@ def test_no_rule_is_ipv6_open_or_all_protocols_or_all_ports():
         assert not (rule.from_port <= 1 and rule.to_port >= 65535), rule.name
 
 
-def test_only_open_rule_is_task_https_egress():
+def test_only_open_rules_are_task_and_gpu_https_egress():
     # The decided egress path is NAT: AWS APIs sit at public addresses, so admission tasks
-    # need HTTPS beyond the VPC. That is the one rule allowed an open CIDR.
+    # and the GPU instance need HTTPS beyond the VPC. Only those two rules may be open.
     _, task_group = _groups()
     open_rules = [r for r in _rules(_source()) if "cidr:0.0.0.0/0" in r.peers]
-    assert [r.shape for r in open_rules] == [(task_group, "egress", "tcp", HTTPS, HTTPS)], [
-        r.name for r in open_rules
+    assert sorted((r.name, r.shape) for r in open_rules) == [
+        ("admission_https", (task_group, "egress", "tcp", HTTPS, HTTPS)),
+        ("gpu_https", (GPU_GROUP, "egress", "tcp", HTTPS, HTTPS)),
     ]
 
 
@@ -474,8 +477,16 @@ def test_task_group_egress_is_https_and_the_alb_tunnel():
     assert found == sorted(expected)
 
 
-def test_rules_only_target_the_two_groups():
-    groups = set(_groups())
+def test_gpu_group_has_no_ingress_and_one_https_egress_rule():
+    _groups()  # the root holds exactly the three named groups
+    rules = [r for r in _rules(_source()) if r.group == GPU_GROUP]
+    assert [(r.name, r.shape, r.peers) for r in rules] == [
+        ("gpu_https", (GPU_GROUP, "egress", "tcp", HTTPS, HTTPS), ("cidr:0.0.0.0/0",))
+    ]
+
+
+def test_rules_only_target_the_three_groups():
+    groups = {*_groups(), GPU_GROUP}
     for rule in _rules(_source()):
         assert rule.group in groups, f"{rule.name} is on {rule.group}"
 

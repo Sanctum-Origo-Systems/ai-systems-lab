@@ -180,23 +180,26 @@ def _files_with_open_cidr(root: Path) -> list[str]:
     return [str(p) for p in _tf_files(root) if "0.0.0.0/0" in p.read_text()]
 
 
-# The one allowed open CIDR (#111): admission tasks' HTTPS egress over the decided NAT
-# path. test_serving_network.py checks it is TCP 443 egress only. Nothing else may use it.
-ALLOWED_OPEN_CIDR = (
-    "alb.tf",
-    'resource "aws_vpc_security_group_egress_rule" "admission_https"',
-)
+# The two allowed open CIDRs: HTTPS egress over the decided NAT path, from the admission
+# tasks (#111) and from the GPU instance (#170). test_serving_network.py checks both are
+# TCP 443 egress only. Nothing else may use it.
+ALLOWED_OPEN_CIDRS = {
+    "alb.tf": 'resource "aws_vpc_security_group_egress_rule" "admission_https"',
+    "gpu.tf": 'resource "aws_vpc_security_group_egress_rule" "gpu_https"',
+}
 
 
-def test_only_the_task_https_egress_rule_contains_open_cidr():
+def test_only_the_admission_and_gpu_https_egress_rules_contain_open_cidr():
     assert _tf_files(ROOT)
-    file_name, header = ALLOWED_OPEN_CIDR
-    assert _files_with_open_cidr(ROOT) == [str(ROOT / file_name)]
-    text = (ROOT / file_name).read_text()
-    assert text.count("0.0.0.0/0") == 1
-    start = text.index(header)
-    end = text.index("\n}\n", start)
-    assert start < text.index("0.0.0.0/0") < end, "0.0.0.0/0 is outside the allowed rule"
+    assert _files_with_open_cidr(ROOT) == [str(ROOT / name) for name in ALLOWED_OPEN_CIDRS]
+    for file_name, header in ALLOWED_OPEN_CIDRS.items():
+        text = (ROOT / file_name).read_text()
+        assert text.count("0.0.0.0/0") == 1, file_name
+        start = text.index(header)
+        end = text.index("\n}\n", start)
+        assert start < text.index("0.0.0.0/0") < end, (
+            f"0.0.0.0/0 in {file_name} is outside the allowed rule"
+        )
 
 
 def test_open_cidr_scan_covers_new_and_nested_files_and_comments(tmp_path):
