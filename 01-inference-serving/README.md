@@ -145,6 +145,31 @@ interactive load, by design. Fairness is measured in the caller's declared
 more than its share. A larger quantum means fewer turn switches but burstier service
 per caller. `remove()` is linear in the caller's queue length.
 
+### Metrics and request logs
+
+`admission/app_metrics.py` holds the helpers the admission app records with.
+`AdmissionMetrics(registry, backend_name)` creates every metric on the registry it is
+given:
+
+| Metric | Type | Labels | Meaning |
+|---|---|---|---|
+| `lab_admission_decisions_total` | counter | `decision`: `admitted`, `rejected` | Policy decisions |
+| `lab_requests_total` | counter | `status`: `ok`, `rejected_capacity`, `cancelled`, `error` | Each request once, by final status |
+| `lab_ttft_seconds` | histogram | `backend` | Handler start to first token, for any stream that produced one |
+| `lab_tpot_seconds` | histogram | `backend` | `(last - first) / (tokens - 1)`, for `ok` streams with at least 2 tokens |
+| `lab_inflight_tokens` | gauge | | Estimated tokens admitted and not yet released |
+
+The request id and caller are never labels, because clients choose them and each new
+value would add a series. The gauge counts admissions and releases itself instead of
+reading the policy's `inflight_tokens`, so it also works under policies that reserve
+nothing.
+
+`log_request` writes one INFO record per request on the logger `lab_serving.admission`.
+A failure logs only the exception's type name, because an upstream error message can
+quote the prompt. The cost is that the log alone may not explain a failure. The prompt
+is logged only when the caller passes `log_payloads=True` (from `LAB_LOG_PAYLOADS`), and
+generated text is never logged.
+
 ## Backends and the engine simulator
 
 TODO: the backend interface, the real model server and the fake backend.
