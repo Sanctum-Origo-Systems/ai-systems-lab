@@ -1,12 +1,11 @@
 # ---------------------------------------------------------------------------
-# GPU instance for self-hosted vLLM: its inputs, launch template and security
-# group. First boot runs templates/vllm-user-data.sh.tftpl, which copies the
-# weights to the instance-store disk and starts the digest-pinned container.
+# GPU instance for self-hosted vLLM: its inputs, IAM role, launch template and
+# security group. First boot runs templates/vllm-user-data.sh.tftpl, which
+# copies the weights to the instance-store disk and starts the digest-pinned
+# container.
 #
-# The template has no instance profile yet: the GPU role and the
-# iam_instance_profile block come in a separate change (#171), and so does the
-# Auto Scaling group (#114). Until then nothing starts an instance from this
-# template, so no instance can boot without a profile.
+# The Auto Scaling group comes in a separate change (#114). Until then nothing
+# starts an instance from this template.
 #
 # templatefile() quotes nothing, so every string below that reaches the script
 # is validated against a pattern with no quotes, spaces or shell metacharacters.
@@ -136,6 +135,105 @@ locals {
     workstream = "01"
     ttl        = var.ttl
   }
+
+  # "aws" in arn:aws:ecr:...; the weights bucket is in the same partition as the repository.
+  gpu_partition = split(":", var.vllm_ecr_repository_arn)[1]
+}
+
+# ---------------------------------------------------------------------------
+# Instance role: pull the one vLLM image, read the one model revision's weights
+# and be reachable through Session Manager. One inline policy holds every grant;
+# there is no managed policy and no attachment.
+# ---------------------------------------------------------------------------
+
+resource "aws_iam_role" "gpu" {
+  name = "${local.name}-gpu"
+
+  # No aws:SourceAccount condition, unlike the ECS roles: AWS doesn't document it for EC2
+  # instance roles, and a condition that never matches would leave the instance without
+  # credentials.
+  assume_role_policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Effect = "Allow"
+        Principal = {
+          Service = "ec2.amazonaws.com"
+        }
+        Action = "sts:AssumeRole"
+      },
+    ]
+  })
+
+  tags = {
+    Name = "${local.name}-gpu"
+  }
+}
+
+resource "aws_iam_role_policy" "gpu" {
+  name = "pull-image-read-weights-and-session-manager"
+  role = aws_iam_role.gpu.id
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        # GetAuthorizationToken has no resource-level permissions; AWS accepts only "*".
+        Sid      = "EcrAuthToken"
+        Effect   = "Allow"
+        Action   = ["ecr:GetAuthorizationToken"]
+        Resource = ["*"]
+      },
+      {
+        Sid    = "EcrPullVllmImage"
+        Effect = "Allow"
+        Action = [
+          "ecr:BatchCheckLayerAvailability",
+          "ecr:BatchGetImage",
+          "ecr:GetDownloadUrlForLayer",
+        ]
+        Resource = [var.vllm_ecr_repository_arn]
+      },
+      {
+        # First boot copies the files its manifest names one by one, so it needs no s3:ListBucket.
+        Sid      = "ReadModelWeights"
+        Effect   = "Allow"
+        Action   = ["s3:GetObject"]
+        Resource = ["arn:${local.gpu_partition}:s3:::${var.weights_bucket_name}/${var.weights_prefix}/${var.model_revision}/*"]
+      },
+      {
+        # This statement and the next are the minimum AWS documents for Session Manager. The
+        # managed policy AmazonSSMManagedInstanceCore would also let the instance read every
+        # parameter in the account's Parameter Store. The channel actions have no
+        # resource-level permissions; AWS accepts only "*".
+        Sid    = "SessionManagerChannels"
+        Effect = "Allow"
+        Action = [
+          "ssmmessages:CreateControlChannel",
+          "ssmmessages:CreateDataChannel",
+          "ssmmessages:OpenControlChannel",
+          "ssmmessages:OpenDataChannel",
+        ]
+        Resource = ["*"]
+      },
+      {
+        # The agent registers its own instance and reports its status.
+        Sid      = "SessionManagerStatus"
+        Effect   = "Allow"
+        Action   = ["ssm:UpdateInstanceInformation"]
+        Resource = ["arn:${local.gpu_partition}:ec2:${var.aws_region}:${data.aws_caller_identity.current.account_id}:instance/*"]
+      },
+    ]
+  })
+}
+
+resource "aws_iam_instance_profile" "gpu" {
+  name = "${local.name}-gpu"
+  role = aws_iam_role.gpu.name
+
+  tags = {
+    Name = "${local.name}-gpu"
+  }
 }
 
 # ---------------------------------------------------------------------------
@@ -159,6 +257,10 @@ resource "aws_launch_template" "gpu" {
     served_model_name       = var.served_model_name
     vllm_max_model_len      = var.vllm_max_model_len
   }))
+
+  iam_instance_profile {
+    name = aws_iam_instance_profile.gpu.name
+  }
 
   # IMDSv2 only. A hop limit of 1 keeps the instance role's credentials on the host: a
   # reply to a container on Docker's bridge network needs a second hop.

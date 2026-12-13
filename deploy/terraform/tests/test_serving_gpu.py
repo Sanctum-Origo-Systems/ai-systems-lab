@@ -1,8 +1,8 @@
 """Offline guards on 01-serving/gpu.tf: no terraform binary, AWS or network needed.
 
-The test reads the launch template, the security group and the variables out of the .tf
-source. Each variable's validation is turned into a Python check, so good and bad values
-run against the condition that terraform evaluates.
+The test reads the IAM role, the launch template, the security group and the variables out
+of the .tf source. Each variable's validation is turned into a Python check, so good and bad
+values run against the condition that terraform evaluates.
 """
 
 import math
@@ -111,6 +111,29 @@ def _entries(body: str) -> dict[str, str]:
             assert match[1] not in entries, f"duplicate key {match[1]}"
             entries[match[1]] = match[2].strip()
     return entries
+
+
+def _items(value: str) -> list[str]:
+    """The raw items of a `[a, b]` list."""
+    body = _enclosed(value, 0)
+    cuts = [i for i, ch, depth in _scan(body) if depth == 0 and ch == ","]
+    bounds = zip([-1, *cuts], [*cuts, len(body)], strict=True)
+    return [item for start, end in bounds if (item := body[start + 1 : end].strip())]
+
+
+def _statements(policy: str) -> list[dict[str, str]]:
+    """The statements of a `jsonencode({ ... })` policy document."""
+    call = re.fullmatch(r"jsonencode\((\{.*\})\)", policy, re.DOTALL)
+    assert call, policy
+    document = _entries(_enclosed(call[1], 0))
+    assert sorted(document) == ["Statement", "Version"]
+    assert document["Version"] == '"2012-10-17"'
+    return [_entries(_enclosed(statement, 0)) for statement in _items(document["Statement"])]
+
+
+def _root_source() -> str:
+    """Every .tf file in the root."""
+    return "\n".join(_source(path) for path in sorted(ROOT.glob("*.tf")))
 
 
 def _launch_template() -> str:
@@ -262,13 +285,113 @@ def test_ami_description_says_what_the_ami_must_contain():
 
 
 # ---------------------------------------------------------------------------
+# Instance role, its one inline policy and the instance profile
+# ---------------------------------------------------------------------------
+
+# The only statements that may use Resource "*", and why.
+STAR_RESOURCE_ALLOWED = [
+    # GetAuthorizationToken has no resource-level permissions, so AWS accepts only "*".
+    ["ecr:GetAuthorizationToken"],
+    # Session Manager's channel actions have none either.
+    [
+        "ssmmessages:CreateControlChannel",
+        "ssmmessages:CreateDataChannel",
+        "ssmmessages:OpenControlChannel",
+        "ssmmessages:OpenDataChannel",
+    ],
+]
+
+
+def _grants() -> list[tuple[list[str], list[str]]]:
+    """(sorted actions, raw resources) of each statement in the gpu role's inline policy."""
+    policy = _entries(_block(_source(), r'resource\s+"aws_iam_role_policy"\s+"gpu"'))
+    assert policy["role"] == "aws_iam_role.gpu.id"
+    grants = []
+    for statement in _statements(policy["policy"]):
+        # Plain allows only: no NotAction or NotResource.
+        assert sorted(statement) == ["Action", "Effect", "Resource", "Sid"]
+        assert statement["Effect"] == '"Allow"'
+        actions = sorted(action.strip('"') for action in _items(statement["Action"]))
+        grants.append((actions, _items(statement["Resource"])))
+    return grants
+
+
+def _grant_of(action: str) -> tuple[list[str], list[str]]:
+    """The one statement that grants `action`."""
+    matches = [grant for grant in _grants() if action in grant[0]]
+    assert len(matches) == 1, f"{action}: {matches}"
+    return matches[0]
+
+
+def test_gpu_role_trusts_only_ec2():
+    role = _entries(_block(_source(), r'resource\s+"aws_iam_role"\s+"gpu"'))
+    (statement,) = _statements(role["assume_role_policy"])
+    # No Condition: AWS doesn't document aws:SourceAccount for EC2 instance roles, and one
+    # that never matches would leave the instance without credentials.
+    assert sorted(statement) == ["Action", "Effect", "Principal"]
+    assert statement["Effect"] == '"Allow"'
+    assert statement["Action"] == '"sts:AssumeRole"'
+    assert _entries(_enclosed(statement["Principal"], 0)) == {"Service": '"ec2.amazonaws.com"'}
+
+
+def test_gpu_role_has_five_statements_and_two_allowed_star_resources():
+    grants = _grants()
+    assert len(grants) == 5
+    assert [action for actions, _ in grants for action in actions if "*" in action] == []
+    starred = [(actions, resources) for actions, resources in grants if '"*"' in resources]
+    assert sorted(starred) == [(actions, ['"*"']) for actions in STAR_RESOURCE_ALLOWED]
+
+
+def test_gpu_role_pulls_only_the_vllm_repository():
+    assert _grant_of("ecr:BatchGetImage") == (
+        ["ecr:BatchCheckLayerAvailability", "ecr:BatchGetImage", "ecr:GetDownloadUrlForLayer"],
+        ["var.vllm_ecr_repository_arn"],
+    )
+
+
+def test_gpu_role_reads_only_the_pinned_revision_of_the_weights():
+    key = "${var.weights_prefix}/${var.model_revision}/*"
+    arn = f'"arn:${{local.gpu_partition}}:s3:::${{var.weights_bucket_name}}/{key}"'
+    assert _grant_of("s3:GetObject") == (["s3:GetObject"], [arn])
+    partition = _entries(_block(_source(), "locals"))["gpu_partition"]
+    assert partition == 'split(":", var.vllm_ecr_repository_arn)[1]'
+
+
+def test_gpu_role_reports_status_only_for_instances_in_this_account_and_region():
+    account = "${data.aws_caller_identity.current.account_id}"
+    arn = f'"arn:${{local.gpu_partition}}:ec2:${{var.aws_region}}:{account}:instance/*"'
+    assert _grant_of("ssm:UpdateInstanceInformation") == (["ssm:UpdateInstanceInformation"], [arn])
+
+
+def test_gpu_role_cannot_list_buckets_or_read_parameters():
+    granted = [action for actions, _ in _grants() for action in actions]
+    assert "s3:ListBucket" not in granted
+    assert [action for action in granted if action.startswith("ssm:GetParameter")] == []
+
+
+def test_root_has_no_managed_policy_or_attachment():
+    # AmazonSSMManagedInstanceCore would let the instance read every SSM parameter.
+    root = _root_source()
+    assert "aws_iam_role_policy_attachment" not in root
+    assert "managed_policy_arns" not in root
+
+
+def test_launch_template_uses_the_profile_that_wraps_the_gpu_role():
+    profile = _entries(_block(_source(), r'resource\s+"aws_iam_instance_profile"\s+"gpu"'))
+    assert profile["role"] == "aws_iam_role.gpu.name"
+    assert _entries(_block(_launch_template(), "iam_instance_profile")) == {
+        "name": "aws_iam_instance_profile.gpu.name"
+    }
+
+
+# ---------------------------------------------------------------------------
 # Launch template
 # ---------------------------------------------------------------------------
 
 
 def test_template_holds_only_the_expected_settings():
-    # Anything else needs a decision first: spot capacity or an instance profile, for
-    # example, or vpc_security_group_ids, which AWS refuses next to network_interfaces.
+    # Anything else needs a decision first: spot capacity, for example, or
+    # vpc_security_group_ids, which AWS refuses next to network_interfaces.
     body = _launch_template()
     assert sorted(_entries(body)) == [
         "description",
@@ -282,6 +405,7 @@ def test_template_holds_only_the_expected_settings():
     blocks = [m[1] for m in re.finditer(r"(?m)^  (\w+)\s*\{", body)]
     assert sorted(blocks) == [
         "block_device_mappings",
+        "iam_instance_profile",
         "metadata_options",
         "network_interfaces",
         "tag_specifications",
@@ -366,7 +490,7 @@ def test_user_data_is_the_base64_rendered_template():
 
 def test_gpu_group_has_no_ingress_and_only_the_https_egress_rule():
     # The whole root, so a rule on this group in another file is seen too.
-    root = "\n".join(_source(path) for path in sorted(ROOT.glob("*.tf")))
+    root = _root_source()
     group = _block(root, r'resource\s+"aws_security_group"\s+"gpu"')
     assert not re.search(r"\b(ingress|egress)\b\s*[={]", group), "inline rules on the group"
 
@@ -399,7 +523,9 @@ def test_gpu_tf_has_no_credentials_endpoints_or_account_ids():
     assert not re.search(r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b", text)
     assert not re.search(r"access_key|secret_key|session_token|password", text, re.IGNORECASE)
     assert not re.search(r"(?<!\d)\d{12}(?!\d)", text)
-    assert not re.search(r"https?://|amazonaws\.com|endpoint_url", text)
+    assert not re.search(r"https?://|endpoint_url", text)
+    # The role's trust policy names a service principal, which is not an endpoint.
+    assert re.findall(r"[\w.-]*amazonaws\.com[\w.]*", text) == ["ec2.amazonaws.com"]
     assert re.findall(r"\d+\.\d+\.\d+\.\d+", text) == ["0.0.0.0"], "only the egress CIDR"
 
 

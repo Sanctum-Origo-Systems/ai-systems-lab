@@ -3,7 +3,8 @@
 An open-weights LLM behind an admission layer. The question this workstream answers:
 what does admission control buy when the model server is overloaded, and what does it cost?
 
-Status: skeleton. Each section below is filled in by the task that builds that part.
+Status: in progress. The admission service runs locally with the fake backend. Each
+section marked TODO is filled in by the task that builds that part.
 Measured numbers go in [RESULTS.md](RESULTS.md).
 
 ## Layout
@@ -22,6 +23,55 @@ All Python lives in `src/lab_serving/`:
 
 Tests live in `tests/` and run offline with the fake backend and labkit's in-memory
 Queue and ObjectStore.
+
+## Run it locally
+
+```bash
+make serve
+```
+
+This starts the admission service on `127.0.0.1:8080` with the fake backend. It needs no GPU,
+Docker or AWS account. The fake backend simulates the engine's timing and memory limits
+and doesn't generate real text. The service stays in the foreground and logs there as
+JSON, so run the `curl` commands in a second terminal. Ctrl-C stops it, after waiting up
+to 5 seconds for open streams.
+
+Stream a response. `-N` turns off curl's buffering, so tokens show up as they are sent:
+
+```bash
+curl -N http://127.0.0.1:8080/v1/generate \
+  -H 'Content-Type: application/json' \
+  -d '{"prompt": "Describe a fictitious lighthouse.", "max_tokens": 50}'
+```
+
+Check that it is ready, and read its metrics:
+
+```bash
+curl http://127.0.0.1:8080/readyz
+curl http://127.0.0.1:8080/metrics
+```
+
+To see a rejection, stop the service and start it with room for one request at a time:
+
+```bash
+LAB_TOKEN_BUDGET_CONCURRENCY=1 make serve
+```
+
+Then send one long request in the background (1000 tokens, about 10 seconds) and a second
+one while the first is still streaming:
+
+```bash
+curl -sN -o /dev/null http://127.0.0.1:8080/v1/generate \
+  -H 'Content-Type: application/json' \
+  -d '{"prompt": "Describe a fictitious lighthouse.", "max_tokens": 1000}' &
+sleep 1
+curl -i http://127.0.0.1:8080/v1/generate \
+  -H 'Content-Type: application/json' \
+  -d '{"prompt": "Describe a fictitious harbour.", "max_tokens": 50}'
+```
+
+The second request gets a `503` with a `Retry-After` header and the body
+`{"error": "over_capacity"}`. Once the first one finishes, the same request is admitted.
 
 ## Configuration
 
@@ -91,14 +141,26 @@ strict, so `"16"`, `true` and `16.0` are not integers. Unknown fields are ignore
 | `max_tokens` | integer | required, 1 to 4096 |
 | `priority` | string | `interactive` (default) or `batch` |
 
+The optional `X-Lab-Deadline` header is the time after which the caller no longer wants the
+answer, in absolute epoch seconds: 1 to 11 digits, then optionally a dot and 1 to 9 more.
+Eleven digits reach the year 5138, so a millisecond timestamp is refused instead of meaning
+"never". Without the header there is no deadline. A deadline has passed once the server's
+clock is at or after it. The checks run in this order: the header's format, the body, the
+deadline, the policy.
+
 | Status | Body | When |
 |---|---|---|
+| 400 | `{"error": "invalid_deadline"}` | `X-Lab-Deadline` is malformed or repeated. Sent before the body is read |
 | 422 | `{"error": "invalid_request", "fields": [...]}` | `fields` is the sorted names of the known fields that failed, or `[]` if the body isn't a JSON object in UTF-8 or the content type isn't JSON |
+| 504 | `{"error": "deadline_exceeded"}` | The deadline had passed by the time the body was read. No `Retry-After`, because the same deadline can't succeed later |
 | 503 | `{"error": "over_capacity"}` | The policy rejected the request. `Retry-After` is the decision's `retry_after_s`, or 1 |
 | 500 | `{"error": "internal"}` | The policy raised, or the request failed before its stream started |
 
-A 422 is sent before the policy is asked, so it changes no metrics and logs nothing. Every
-other request is counted once by final status and logged once. The app raises
+A 400 or 422 is sent before the policy is asked, so it changes no metrics and logs nothing.
+Every other request is counted once by final status and logged once. A 504 counts as
+`deadline_exceeded`. It reaches neither the policy nor the backend, so it isn't counted as
+an admission decision. A deadline that passes after admission ends the stream instead, as
+described in [Streaming an admitted request](#streaming-an-admitted-request). The app raises
 `lab_inflight_tokens` when a request is admitted. The stream's cleanup lowers it and
 releases the reservation. If the request fails or is cancelled before the stream takes
 over, the app does both itself.
@@ -109,7 +171,10 @@ the request id in the log. Invalid requests are invisible in the metrics, so a c
 keeps sending bad bodies doesn't show up there. A request cancelled while the policy is
 still deciding is neither counted nor logged. TTFT starts before the body is read, so a
 slow upload counts towards it. The app sets no limit on body size: the token budget rejects
-a huge prompt, but only after the whole body has been read into memory.
+a huge prompt, but only after the whole body has been read into memory. An absolute deadline
+includes the time a request spends on the network, but the client's and the server's clocks
+must roughly agree. If the client's clock is behind, live requests expire early. If it is
+ahead, the engine keeps working after the client has given up.
 
 ### Policies
 
@@ -179,20 +244,33 @@ server-sent events and returns its reservation exactly once, however the respons
   fixed code: `throttled` for `BackendThrottled`, which also calls `policy.on_throttled()`
   if the policy has it, and `backend_error` for anything else, including a stream that
   ends early. The backend's own message is never sent, because it may quote the prompt.
-- **Cleanup** closes the backend stream, calls `policy.release(request)`, then calls
-  `on_finish(StreamOutcome)`. The close gets at most 5 seconds, and its errors are
-  ignored.
+- **Expiry.** If `request.deadline` passes on the injected clock before `done` or `error`
+  was sent, the read or send in progress is cancelled and the backend stream is closed,
+  which aborts the request upstream. Then an `error` event with the text
+  `deadline_exceeded` ends the response, which is still a 200. No tokens follow. This also
+  covers a deadline that passes before the first byte, while the backend is silent, or
+  while the client isn't reading. Those last sends get at most 5 seconds in total.
+- **Disconnect.** When the client leaves, the backend stream is closed, which aborts the
+  request upstream, and nothing more is sent.
+- **Cleanup** closes the backend stream unless expiry already has, calls
+  `policy.release(request)`, then calls `on_finish(StreamOutcome)`. The close gets at most
+  5 seconds, and its errors are ignored.
 - **`StreamOutcome`** has `status`, the number of token events sent, the first and last
   token times on the injected clock, and `error_type`, the name of the exception type the
-  backend raised. `status` is `ok` once `done` was sent, `error` once an `error` event was
-  sent, and `cancelled` if the client left or the task was cancelled before either. The
-  module logs nothing and records no metrics. That is the caller's job.
+  backend raised. `status` is `ok` once `done` was sent, and `error` once the `error` event
+  of a backend failure was sent. Before either, whatever ended the stream first decides:
+  `deadline_exceeded` if the deadline passed, always without an `error_type`, or
+  `cancelled` if the client left or the task was cancelled. The module logs nothing and
+  records no metrics. That is the caller's job.
 
 Trade-offs: the 200 goes out before the backend answers, so a client has to read the
 stream to learn that the request failed. A fixed error code protects the prompt but gives
 the client nothing to debug with. A backend that hangs on close holds its reservation for
 up to 5 seconds, and after that the engine may still be working on a request the policy no
-longer counts.
+longer counts. An expired request can hold its reservation for up to 10 seconds past its
+deadline: 5 to close the stream and 5 to send the last event. The deadline doesn't interrupt
+the status line or the empty body after `done`, so a client that stops reading at either
+point holds its reservation until it disconnects.
 
 ### Fair scheduling
 
@@ -226,7 +304,7 @@ given:
 | Metric | Type | Labels | Meaning |
 |---|---|---|---|
 | `lab_admission_decisions_total` | counter | `decision`: `admitted`, `rejected` | Policy decisions |
-| `lab_requests_total` | counter | `status`: `ok`, `rejected_capacity`, `cancelled`, `error` | Each request once, by final status |
+| `lab_requests_total` | counter | `status`: `ok`, `rejected_capacity`, `deadline_exceeded`, `cancelled`, `error` | Each request once, by final status |
 | `lab_ttft_seconds` | histogram | `backend` | Handler start to first token, for any stream that produced one |
 | `lab_tpot_seconds` | histogram | `backend` | `(last - first) / (tokens - 1)`, for `ok` streams with at least 2 tokens |
 | `lab_inflight_tokens` | gauge | | Estimated tokens admitted and not yet released |
@@ -554,6 +632,70 @@ Trade-offs: a closed loop holds the number of in-flight requests fixed, not the 
 rate, so when the server slows down the offered load drops with it and queueing delay
 is understated compared with an open-loop client. Up to `concurrency` requests can be
 backing off at once, so a level with many retries runs below its nominal concurrency.
+
+### HTTP client and CLI
+
+`HttpTarget(base_url, http_client, clock, caller=None, priority="interactive", *,
+name="http")` in `bench/client.py` is a `Target` that drives a running admission service.
+It posts to `/v1/generate` with the request id in `X-Request-ID` (and `X-Lab-Caller` when
+`caller` is set) and stamps each server-sent event when its line arrives, so TTFT and TPOT
+include the network and the admission layer. It never raises for a failed request, retries
+or follows a redirect; `run_sweep` does the retries. Events received before a failure are
+kept.
+
+| Response | Status |
+|---|---|
+| 200 that ends with `done` | `ok` |
+| 200 that ends with an `error` event | `503` for the text `throttled`, `504` for `deadline_exceeded`, else `error` |
+| 200 with no final event, an event after the final one, or a `data:` line that isn't a JSON object with a known `type` | `error` |
+| 429, 503, 504 | the same, with a numeric `Retry-After` in seconds |
+| Any other status, a connection error or a timeout | `error` |
+
+`python -m lab_serving.bench` runs the sweep and writes one results file:
+
+```
+python -m lab_serving.bench --concurrency 1,4,16,64 --requests 50 --setting admission_policy=off
+```
+
+| Option | Default | |
+|---|---|---|
+| `--url` | `http://127.0.0.1:8080` | The service. Only loopback hosts, unless `--allow-remote` is given |
+| `--concurrency` | `1,4,16,64` | Levels, run in order |
+| `--requests` | `50` | Requests per level |
+| `--out` | `results/` here | Created if needed |
+| `--prompts` | `bench/prompts.jsonl` here | |
+| `--priority` | `interactive` | `interactive` or `batch` |
+| `--caller` | none | Sent as `X-Lab-Caller`. The service ignores it for now |
+| `--seed` | `0` | Seeds the retry jitter |
+| `--setting KEY=VALUE` | none | Recorded in `meta.settings`. Repeatable |
+
+- **Output.** The file is `<UTC start time>-<backend>.json`, such as
+  `20260102T030405Z-fake.json`. The backend name is the `backend` label of
+  `lab_ttft_seconds` in the service's `/metrics`. The file is created before the first
+  request is sent, never replaces an existing one, and is removed if the run is
+  interrupted.
+- **Exit status.** 0 once the file is written, with only its path on stdout. Failed
+  requests don't change that, because they are the data. Bad arguments, a service whose
+  `/metrics` doesn't give exactly one usable backend name, or a file that can't be created
+  exit 2 before any work is sent.
+- **Settings.** `meta.settings` holds `priority`, `requests`, `seed`, `max_retries` and
+  every `--setting`. The client can't see how the service was configured, so whoever runs
+  it has to say so. A key given twice is an error.
+- **Privacy.** Results are committed to a public repository, so the file holds prompt ids
+  but never the URL, the caller or any prompt text.
+- **Remote hosts.** The loopback check stops a mistyped URL from sending load to someone
+  else's server. An SSM tunnel is a 127.0.0.1 URL and needs no flag. A URL with a user
+  name or password is always refused.
+
+The HTTP client ignores proxy variables, which could reroute loopback traffic. It has no
+connection cap, because requests waiting for a connection inside the client would be
+measured as server latency. Timeouts are 5 s to connect, 10 s to write and 300 s between
+reads.
+
+Trade-offs: the recorded settings are only as true as what was typed. Client and service
+usually share a machine, so at high concurrency the client competes for CPU and its
+latencies include that. With no connection cap, the largest level needs as many sockets as
+its concurrency.
 
 ### Results report
 

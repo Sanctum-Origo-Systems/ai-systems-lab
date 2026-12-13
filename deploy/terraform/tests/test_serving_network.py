@@ -697,7 +697,8 @@ def test_task_definition_logs_with_awslogs_and_uses_existing_roles(service):
     task = _entries(_task_definitions()[service])
     assert task["execution_role_arn"] == "aws_iam_role.execution.arn"
     assert task["task_role_arn"] == f'aws_iam_role.task["{service}"].arn'
-    assert set(_resources(_source(), "aws_iam_role")) == {"execution", "task"}
+    # gpu is the EC2 instance role in gpu.tf; no task definition uses it.
+    assert set(_resources(_source(), "aws_iam_role")) == {"execution", "task", "gpu"}
     log = _object(_container(service)["logConfiguration"])
     assert _unquote(log["logDriver"]) == "awslogs"
     assert _object(log["options"]) == {
