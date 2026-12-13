@@ -658,7 +658,14 @@ async def test_event_stream_is_closed_when_the_default_thread_pool_is_full():
     other_streams = [object() for _ in range(int(limiter.total_tokens))]
     for other in other_streams:
         limiter.acquire_on_behalf_of_nowait(other)
-    await stream.aclose()
+    closing = asyncio.create_task(stream.aclose())
+    try:
+        await until(lambda: source.close_threads)
+    finally:
+        # The close is shielded, so if it did wait for the pool, only a free thread ends it.
+        for other in other_streams:
+            limiter.release_on_behalf_of(other)
+        await closing
 
     assert len(source.close_threads) == 1
 
