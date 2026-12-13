@@ -51,6 +51,9 @@ class ServingSettings(LabSettings):
     log_payloads: bool = False
     http_host: str = "127.0.0.1"
     http_port: int = Field(default=8080, ge=1, le=65535)
+    # The default token budget is about 128 KiB of English text, and JSON can escape one
+    # character as six bytes, so 1 MiB leaves room for any prompt the budget could admit.
+    max_request_bytes: int = Field(default=1_048_576, ge=1)
 
     # Required only by the adapter that names them; see _REQUIRED_WHEN.
     vllm_base_url: str | None = None

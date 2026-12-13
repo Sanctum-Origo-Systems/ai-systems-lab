@@ -90,6 +90,7 @@ environment.
 | `LAB_OBJECT_STORE_BACKEND` | `memory` | `memory`, `s3` | `LAB_RESULTS_BUCKET` for `s3` |
 | `LAB_AUTOSCALER_ACTUATOR` | `dry_run` | `dry_run`, `asg` | `LAB_ASG_NAME` for `asg` |
 | `LAB_HTTP_HOST`, `LAB_HTTP_PORT` | `127.0.0.1`, `8080` | | |
+| `LAB_MAX_REQUEST_BYTES` | `1048576` | at least 1 | |
 | `LAB_SERVICE_NAME` | `lab-serving` | | |
 | `LAB_ADMISSION_MAX_WAITING`, `LAB_ADMISSION_MAX_KV_USAGE`, `LAB_ADMISSION_RETRY_AFTER_S` | `4`, `0.9`, `1` | | |
 | `LAB_TOKEN_BUDGET_TOKENS`, `LAB_TOKEN_BUDGET_CONCURRENCY` | `32768`, `32` | | |
@@ -154,6 +155,7 @@ header's format, the body, the deadline, the quota, the policy.
 | Status | Body | When |
 |---|---|---|
 | 400 | `{"error": "invalid_deadline"}` | `X-Lab-Deadline` is malformed or repeated. Sent before the body is read |
+| 413 | `{"error": "request_too_large"}` | The body is over `LAB_MAX_REQUEST_BYTES`. Sent with `Connection: close` and without reading the rest of the body. Like a 422, it is neither counted nor logged |
 | 422 | `{"error": "invalid_request", "fields": [...]}` | `fields` is the sorted names of the known fields that failed, or `[]` if the body isn't a JSON object in UTF-8 or the content type isn't JSON |
 | 504 | `{"error": "deadline_exceeded"}` | The deadline had passed by the time the body was read. No `Retry-After`, because the same deadline can't succeed later |
 | 403 | `{"error": "priority_not_allowed"}` | An `interactive` request from a caller whose quota allows only `batch`. No `Retry-After` |
@@ -175,8 +177,10 @@ exception message. A client can't tell why it was rejected, and an operator has 
 the request id in the log. Invalid requests are invisible in the metrics, so a client that
 keeps sending bad bodies doesn't show up there. A request cancelled while the policy is
 still deciding is neither counted nor logged. TTFT starts before the body is read, so a
-slow upload counts towards it. The app sets no limit on body size: the token budget rejects
-a huge prompt, but only after the whole body has been read into memory. An absolute deadline
+slow upload counts towards it. `LAB_MAX_REQUEST_BYTES` limits the size of a body: the app
+refuses a larger `Content-Length` without reading anything, and otherwise counts the bytes
+and stops reading as soon as they pass the limit. That bounds the memory one request's body
+can take, not the number of requests uploading at once. An absolute deadline
 includes the time a request spends on the network, but the client's and the server's clocks
 must roughly agree. If the client's clock is behind, live requests expire early. If it is
 ahead, the engine keeps working after the client has given up.
