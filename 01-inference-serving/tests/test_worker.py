@@ -550,6 +550,24 @@ async def test_a_store_that_raises_leaves_the_message(lab, operation):
     assert await lab.worker().run_once() == "done"
 
 
+async def test_a_failure_between_the_result_and_the_delete_leaves_one_result(lab):
+    lab.submit()
+    lab.hooks["delete"] = fail
+    with pytest.raises(RuntimeError, match=LEAK):
+        await lab.worker().run_once()
+    first = lab.terminal
+    assert first.status == "done"
+    assert lab.messages == 1
+
+    lab.hooks.clear()
+    await lab.clock.sleep(VISIBILITY)
+    assert await lab.worker().run_once() == "already_finished"
+    assert len(lab.backend.requests) == 1
+    assert lab.terminal == first
+    assert lab.messages == 0
+    assert lab.duplicates == 0
+
+
 # --- messages that aren't a job ---
 
 MALFORMED = {

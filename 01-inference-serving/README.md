@@ -626,9 +626,9 @@ routes, `jobs/store.py` holds `JobStore`, which keeps the jobs, and `worker/work
 the `Worker` that runs them.
 
 `create_app` serves the routes only when it is given
-`Jobs(store, queue, id_factory=labkit.request_id.new_id)`. `composition.build_app` doesn't
-pass one yet, so **the running service answers 404 on both routes**. `Worker.run_once`
-handles one message, and no process calls it in a loop yet.
+`Jobs(store, queue, id_factory=labkit.request_id.new_id)`, and answers 404 on both otherwise.
+`composition.build_app` decides what the running service gets. `Worker.run_once` handles one
+message, and no process calls it in a loop yet.
 
 ### Submitting
 
