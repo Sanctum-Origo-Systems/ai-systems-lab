@@ -13,6 +13,7 @@ TARGETS = [
     "help",
     "verify",
     "check-bash32",
+    "serve",
     "up",
     "down",
     "clean",
@@ -68,6 +69,12 @@ def test_every_target_is_phony():
 
 def test_verify_runs_the_gate(repo: Path):
     assert "./scripts/verify.sh" in make(repo, "-n", "verify").stdout
+
+
+def test_serve_runs_the_admission_service(repo: Path):
+    result = make(repo, "-n", "serve")
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == "uv run --locked python -m lab_serving.admission\n"
 
 
 @pytest.mark.parametrize("target", ["up", "down", "clean"])

@@ -3,7 +3,8 @@
 An open-weights LLM behind an admission layer. The question this workstream answers:
 what does admission control buy when the model server is overloaded, and what does it cost?
 
-Status: skeleton. Each section below is filled in by the task that builds that part.
+Status: in progress. The admission service runs locally with the fake backend. Each
+section marked TODO is filled in by the task that builds that part.
 Measured numbers go in [RESULTS.md](RESULTS.md).
 
 ## Layout
@@ -22,6 +23,55 @@ All Python lives in `src/lab_serving/`:
 
 Tests live in `tests/` and run offline with the fake backend and labkit's in-memory
 Queue and ObjectStore.
+
+## Run it locally
+
+```bash
+make serve
+```
+
+This starts the admission service on `127.0.0.1:8080` with the fake backend. It needs no GPU,
+Docker or AWS account. The fake backend simulates the engine's timing and memory limits
+and doesn't generate real text. The service stays in the foreground and logs there as
+JSON, so run the `curl` commands in a second terminal. Ctrl-C stops it, after waiting up
+to 5 seconds for open streams.
+
+Stream a response. `-N` turns off curl's buffering, so tokens show up as they are sent:
+
+```bash
+curl -N http://127.0.0.1:8080/v1/generate \
+  -H 'Content-Type: application/json' \
+  -d '{"prompt": "Describe a fictitious lighthouse.", "max_tokens": 50}'
+```
+
+Check that it is ready, and read its metrics:
+
+```bash
+curl http://127.0.0.1:8080/readyz
+curl http://127.0.0.1:8080/metrics
+```
+
+To see a rejection, stop the service and start it with room for one request at a time:
+
+```bash
+LAB_TOKEN_BUDGET_CONCURRENCY=1 make serve
+```
+
+Then send one long request in the background (1000 tokens, about 10 seconds) and a second
+one while the first is still streaming:
+
+```bash
+curl -sN -o /dev/null http://127.0.0.1:8080/v1/generate \
+  -H 'Content-Type: application/json' \
+  -d '{"prompt": "Describe a fictitious lighthouse.", "max_tokens": 1000}' &
+sleep 1
+curl -i http://127.0.0.1:8080/v1/generate \
+  -H 'Content-Type: application/json' \
+  -d '{"prompt": "Describe a fictitious harbour.", "max_tokens": 50}'
+```
+
+The second request gets a `503` with a `Retry-After` header and the body
+`{"error": "over_capacity"}`. Once the first one finishes, the same request is admitted.
 
 ## Configuration
 
