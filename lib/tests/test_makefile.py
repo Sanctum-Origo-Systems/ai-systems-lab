@@ -158,9 +158,8 @@ def test_s3_live_starts_runs_and_always_tears_down(repo: Path):
     assert out.rstrip().endswith("exit $status")
 
 
-@pytest.mark.parametrize("target", ["bench", "push"])
-def test_stubs_exit_1(repo: Path, target: str):
-    result = make(repo, target, "WS=00")
+def test_bench_stub_exits_1(repo: Path):
+    result = make(repo, "bench", "WS=00")
     assert result.returncode == 2  # make reports a failed recipe (exit 1) as 2
     assert STUB_MSG in result.stderr
     assert "Error 1" in result.stderr
@@ -183,8 +182,9 @@ def recipes_by_target() -> dict[str, list[str]]:
 def test_no_terraform_or_aws_invocations():
     recipes = recipes_by_target()
     assert set(TARGETS) <= set(recipes)
-    other = [line for t, lines in recipes.items() if not t.startswith("tf-") for line in lines]
-    assert not [line for line in other if re.search(r"terraform|aws ", line)]
+    other = {t: lines for t, lines in recipes.items() if not t.startswith("tf-")}
+    assert not [line for lines in other.values() for line in lines if "terraform" in line]
+    assert {t for t, lines in other.items() for line in lines if "aws " in line} == {"push"}
 
 
 TF_TARGETS = ["tf-plan", "tf-apply", "tf-destroy"]
@@ -444,6 +444,209 @@ def test_no_auto_approve():
 def test_tfplan_is_git_ignored():
     gitignore = MAKEFILE.parent / ".gitignore"
     assert "tfplan" in gitignore.read_text().splitlines()
+
+
+REGISTRY = "000000000000.dkr.ecr.eu-west-1.amazonaws.com"
+DOCKERFILE = "01-inference-serving/services/serving/Dockerfile"
+FAKE_PASSWORD = "fake-ecr-password-not-real"
+FAKE_DIGEST = f"{REGISTRY}/ai-systems-lab/serving@sha256:{'0' * 64}"
+
+
+class PushRepo:
+    """A clean git repository holding the Makefile, with fake docker and aws first on PATH.
+
+    The fakes append each call to `log` and fail when the call starts with FAKE_FAIL. `docker login`
+    reads the password to its end before it logs, so the order of the pipe's two calls is fixed.
+    """
+
+    def __init__(self, root: Path, bin_dir: Path):
+        self.root = root
+        self.log = bin_dir / "calls"
+        self.stdin = bin_dir / "stdin"
+        # A hook's GIT_DIR would point git at the real repository; a user's config could hide files.
+        self.env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")} | {
+            "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
+            "GIT_CONFIG_GLOBAL": os.devnull,
+            "GIT_CONFIG_NOSYSTEM": "1",
+            "GIT_CEILING_DIRECTORIES": str(root.resolve().parent),
+            "LAB_ECR_REGISTRY": REGISTRY,
+            "AWS_PROFILE": "fake-profile",
+        }
+        fail = (
+            f'echo "$call" >> "{self.log}"\n'
+            'case "$call" in "${FAKE_FAIL:-none}"*) exit 1;; esac\n'
+        )
+        fakes = {
+            "docker": f'case "$call" in "docker login"*) cat > "{self.stdin}";; esac\n{fail}'
+            f'case "$call" in "docker inspect"*) echo "{FAKE_DIGEST}";; esac\n',
+            "aws": f'{fail}echo "{FAKE_PASSWORD}"\n',
+        }
+        for name, body in fakes.items():
+            (bin_dir / name).write_text(f'#!/bin/sh\ncall="{name} $*"\n{body}')
+            (bin_dir / name).chmod(0o755)
+
+    def git(self, *args: str) -> str:
+        identity = ["-c", "user.name=Fake", "-c", "user.email=fake@example.com"]
+        return subprocess.run(
+            ["git", "-C", str(self.root), *identity, *args],
+            capture_output=True,
+            text=True,
+            check=True,
+            env=self.env,
+        ).stdout.strip()
+
+    def push(self, *args: str, ws: str | None = "01") -> subprocess.CompletedProcess[str]:
+        ws_args = [] if ws is None else [f"WS={ws}"]
+        return make(self.root, *args, "push", *ws_args, env=self.env)
+
+    def calls(self) -> list[str]:
+        return self.log.read_text().splitlines() if self.log.exists() else []
+
+    def image(self) -> str:
+        return f"{REGISTRY}/ai-systems-lab/serving:{self.git('rev-parse', '--short=12', 'HEAD')}"
+
+
+@pytest.fixture
+def push_repo(tmp_path: Path, tmp_path_factory: pytest.TempPathFactory) -> PushRepo:
+    shutil.copy(MAKEFILE, tmp_path / "Makefile")
+    dockerfile = tmp_path / DOCKERFILE
+    dockerfile.parent.mkdir(parents=True)
+    dockerfile.write_text("FROM scratch\n")
+    repo = PushRepo(tmp_path, tmp_path_factory.mktemp("bin"))
+    repo.git("init", "-q")
+    repo.git("add", ".")
+    repo.git("commit", "-q", "-m", "fake")
+    return repo
+
+
+def test_push_dry_run_prints_exactly_the_four_commands(push_repo: PushRepo):
+    result = push_repo.push("-n")
+    assert result.returncode == 0, result.stderr
+    image = push_repo.image()
+    assert re.fullmatch(r".*:[0-9a-f]{12}", image)
+    assert result.stdout.splitlines() == [
+        f"docker build --platform linux/amd64 -f {DOCKERFILE} -t {image} .",
+        "aws ecr get-login-password --region eu-west-1"
+        f" | docker login --username AWS --password-stdin {REGISTRY}",
+        f"docker push {image}",
+        f"docker inspect --format '{{{{index .RepoDigests 0}}}}' {image}",
+    ]
+    assert "latest" not in result.stdout
+    assert push_repo.calls() == []
+
+
+def push_calls(image: str) -> list[str]:
+    return [
+        f"docker build --platform linux/amd64 -f {DOCKERFILE} -t {image} .",
+        "aws ecr get-login-password --region eu-west-1",
+        f"docker login --username AWS --password-stdin {REGISTRY}",
+        f"docker push {image}",
+        f"docker inspect --format {{{{index .RepoDigests 0}}}} {image}",
+    ]
+
+
+def test_push_prints_the_digest_and_never_the_password(push_repo: PushRepo):
+    result = push_repo.push()
+    assert result.returncode == 0, result.stderr
+    assert push_repo.calls() == push_calls(push_repo.image())
+    assert result.stdout.splitlines()[-1] == FAKE_DIGEST
+    assert push_repo.stdin.read_text() == f"{FAKE_PASSWORD}\n"
+    assert FAKE_PASSWORD not in result.stdout + result.stderr + push_repo.log.read_text()
+
+
+@pytest.mark.parametrize(
+    ("failing", "ran"),
+    [
+        ("docker build", 1),
+        ("aws ecr", 3),  # both sides of the pipe start
+        ("docker login", 3),
+        ("docker push", 4),
+        ("docker inspect", 5),
+    ],
+)
+def test_push_stops_at_the_first_failure(push_repo: PushRepo, failing: str, ran: int):
+    push_repo.env["FAKE_FAIL"] = failing
+    result = push_repo.push()
+    assert result.returncode != 0
+    assert push_repo.calls() == push_calls(push_repo.image())[:ran]
+
+
+def assert_push_refused(push_repo: PushRepo, message: str, ws: str | None = "01"):
+    for flags in ([], ["-n"]):
+        result = push_repo.push(*flags, ws=ws)
+        assert result.returncode != 0
+        assert message in result.stderr
+        assert result.stdout == ""
+        assert push_repo.calls() == []
+
+
+@pytest.mark.parametrize("ws", [None, "", "00", "02", "1", "base", "01 02"])
+def test_push_refuses_other_workstreams(push_repo: PushRepo, ws: str | None):
+    assert_push_refused(push_repo, "WS must be 01", ws=ws)
+
+
+@pytest.mark.parametrize("name", ["LAB_ECR_REGISTRY", "AWS_PROFILE"])
+@pytest.mark.parametrize("value", [None, ""])
+def test_push_requires_its_variables(push_repo: PushRepo, name: str, value: str | None):
+    del push_repo.env[name]
+    if value is not None:
+        push_repo.env[name] = value
+    assert_push_refused(push_repo, f"{name} is required")
+
+
+@pytest.mark.parametrize(
+    "registry",
+    [
+        REGISTRY[1:],
+        f"0{REGISTRY}",
+        f"https://{REGISTRY}",
+        f"{REGISTRY}/",
+        f"{REGISTRY}/ai-systems-lab",
+        f"{REGISTRY}:latest",
+        f"{REGISTRY}.cn",
+        f"{REGISTRY} ",
+        f"{REGISTRY}\nexample.com",
+        REGISTRY.replace("eu-west-1", ""),
+        REGISTRY.replace("eu-west-1", "EU-WEST-1"),
+        REGISTRY.replace(".ecr.", "-ecr."),
+        REGISTRY.replace("eu-west-1", "'; touch pwned; '"),
+        REGISTRY.replace("eu-west-1", "$(shell touch pwned)"),
+        "registry.example.com",
+    ],
+)
+def test_push_refuses_a_malformed_registry(push_repo: PushRepo, registry: str):
+    push_repo.env["LAB_ECR_REGISTRY"] = registry
+    assert_push_refused(
+        push_repo,
+        "LAB_ECR_REGISTRY must be <12 digits>.dkr.ecr.<region>.amazonaws.com with nothing after it",
+    )
+    assert not (push_repo.root / "pwned").exists()
+
+
+def test_push_refuses_without_the_dockerfile(push_repo: PushRepo):
+    push_repo.git("rm", "-q", DOCKERFILE)
+    push_repo.git("commit", "-q", "--allow-empty", "-m", "no dockerfile")
+    assert_push_refused(push_repo, f"missing {DOCKERFILE}")
+
+
+@pytest.mark.parametrize("change", ["modified", "staged", "untracked", "untracked-hidden"])
+def test_push_refuses_a_dirty_tree(push_repo: PushRepo, change: str):
+    if change.startswith("untracked"):
+        new = push_repo.root / "01-inference-serving" / "src" / "new.py"
+        new.parent.mkdir()
+        new.write_text("")
+    else:
+        (push_repo.root / DOCKERFILE).write_text("FROM scratch\nUSER 1000\n")
+    if change == "staged":
+        push_repo.git("add", ".")
+    if change == "untracked-hidden":
+        push_repo.git("config", "status.showUntrackedFiles", "no")
+    assert_push_refused(push_repo, "the git tree is dirty")
+
+
+def test_push_refuses_outside_a_git_repository(push_repo: PushRepo):
+    shutil.rmtree(push_repo.root / ".git")
+    assert_push_refused(push_repo, "not a git repository")
 
 
 EVAL_CMD = "autoloop eval --publish --pr"
