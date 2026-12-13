@@ -121,16 +121,19 @@ tail latency and goodput.
 
 ### HTTP API
 
-`create_app(settings, backend, policy, clock, registry, quotas=None, dispatcher=None)` in
-`admission/app.py` returns the FastAPI app. The caller builds the parts, and the app takes no
+`create_app(settings, backend, policy, clock, registry, quotas=None, dispatcher=None, jobs=None)`
+in `admission/app.py` returns the FastAPI app. The caller builds the parts, and the app takes no
 configuration from the environment. Without `quotas` there are no per-caller limits. Without
 a `dispatcher` the app builds one with `settings.dispatch_concurrency` slots, so
-[fair dispatch](#fair-dispatch) is always on. Its metrics live only on `registry`. The
-schema and docs pages are off, and every response carries `X-Request-ID`.
+[fair dispatch](#fair-dispatch) is always on. Without `jobs` the two `/v1/jobs` routes don't
+exist. Its metrics live only on `registry`. The schema and docs pages are off, and every
+response carries `X-Request-ID`.
 
 | Route | Answer |
 |---|---|
 | `POST /v1/generate` | The generated tokens as server-sent events, or one of the errors below |
+| `POST /v1/jobs` | 202 `{"job_id": "..."}` once the request is stored and queued, or an error. See [Async jobs](#async-jobs) |
+| `GET /v1/jobs/{job_id}` | 200 with the job's status, and its result once it is done, or 404 `{"error": "not_found"}` |
 | `GET /healthz` | 200 `{"status": "ok"}` while the process is up |
 | `GET /readyz` | 200 `{"status": "ok"}` if `backend.health()` is true, else 503 `{"status": "unavailable"}`, also when it raises |
 | `GET /metrics` | The registry in the Prometheus text format |
@@ -166,7 +169,7 @@ header's format, the body, the deadline, the quota, the policy.
 | 500 | `{"error": "internal"}` | The policy raised, or the request failed before its stream started |
 
 A 400 or 422 is sent before the policy is asked, so it changes no metrics and logs nothing.
-Every other request is counted once by final status and logged once. A 504 counts as
+Every other `/v1/generate` request is counted once by final status and logged once. A 504 counts as
 `deadline_exceeded`, and a 403 or 429 as `rejected_quota`. Those three reach neither the
 policy nor the backend, so they aren't counted as admission decisions. A deadline that
 passes after admission, even while the request waits for a dispatch slot, ends the 200
@@ -617,8 +620,88 @@ botocore's bundled service model. No AWS account or network is needed.
 
 ## Async jobs
 
-TODO: the submit/poll contract, where jobs and results are stored, and the delivery
-guarantees.
+A long generation, or one nobody is waiting for, doesn't need an open stream. The client
+submits it as a job, gets an id back, and polls for the result. `jobs/api.py` holds the two
+routes and `jobs/store.py` holds `JobStore`, which keeps the jobs.
+
+`create_app` serves the routes only when it is given
+`Jobs(store, queue, id_factory=labkit.request_id.new_id)`. `composition.build_app` doesn't
+pass one yet, so **the running service answers 404 on both routes**. The worker that runs
+the jobs isn't built either.
+
+### Submitting
+
+`POST /v1/jobs` takes the body and headers of `POST /v1/generate` and makes the same checks
+in the same order: 400, 413, 422, 504, then 403 or 429. `admission/parsing.py` holds the code
+both routes share, so their answers can't drift apart. The submission then does three things:
+
+1. stores the request in the object store;
+2. sends `{"job_id": "..."}` to the queue, with the request id in the attribute `request_id`;
+3. answers 202 `{"job_id": "..."}`.
+
+The 202 is sent only after both writes have succeeded, so with a durable store and queue an
+accepted job survives a restart of this process. If either raises, the answer is 503
+`{"error": "unavailable"}` with `Retry-After: 1`.
+
+**No admission policy and no dispatcher.** A job uses no engine capacity until a worker takes
+it, so neither is asked.
+
+**Quota.** A job takes its tokens when it is submitted. Nothing in this process learns when
+it ends, so the concurrency slot is freed as soon as the submission is answered.
+`tokens_per_minute` limits jobs and `max_concurrency` doesn't. A 503 refunds the tokens.
+
+### Polling
+
+`GET /v1/jobs/{job_id}` answers 200 with `Cache-Control: no-store`, `job_id` and `status`:
+
+| Status | Meaning | Extra fields |
+|---|---|---|
+| `queued` | Accepted and not finished. A running job is still `queued` | none |
+| `done` | Finished | `text`, `finish_reason`, and `usage` with `prompt_tokens` and `output_tokens` |
+| `failed` | Ended in an error | `error`, a fixed code |
+| `expired` | Its deadline passed first | none |
+
+An unknown id is 404 `{"error": "not_found"}`. So is an id that isn't 32 lowercase hex
+characters. That is checked before the object store is asked, because the id becomes part of
+an object key. If the store raises, the answer is the same 503 as for a submission.
+
+**Whoever knows a job id can read its result.** There is no other access check. An id is a
+128-bit random UUID (122 of the bits are random), too many to guess, and no route lists them.
+The log record of an accepted job does hold its id, so whoever reads the log can read the
+results.
+
+### What is stored
+
+| Object | Holds | Written by |
+|---|---|---|
+| `jobs/{job_id}/request.json` | Every field of the `GenerateRequest`, including the prompt | `JobStore.create` |
+| `jobs/{job_id}/terminal.json` | The `TerminalRecord`: status, attempt, text, token counts, finish reason, error code | `JobStore.commit_terminal` |
+
+Both are conditional puts (`If-None-Match: *`). The queue delivers at least once, so two
+workers may finish the same job. The first `commit_terminal` wins. The second returns False
+and changes nothing, so a job has exactly one terminal state. The bucket deletes objects
+after 7 days, and the id is then unknown.
+
+`JobStore`, the object store and the queue are synchronous. The routes call them in worker
+threads, so a slow AWS call doesn't hold up open streams.
+
+Each submission that reaches the deadline check logs one INFO record on `lab_serving.jobs`
+with `status` (`accepted`, `deadline_exceeded`, `rejected_quota` or `error`), `priority`,
+`prompt_tokens` and, once accepted, `job_id`. The prompt is never logged. Jobs add no metric
+and aren't counted in `lab_requests_total`.
+
+Trade-offs: a 503 can leave a trace. If the send fails after the store write, the request
+object stays until the bucket deletes it, and no client knows its id. If the send worked but
+its answer was lost, the job may still run, and a client that retries gets a second job.
+Nothing is deleted or retried here, because this process can't tell the two cases apart. The
+log record of a 503 doesn't say what failed, and polls aren't logged at all. The worker
+threads are anyio's default pool of 40, which the Bedrock backend's open streams also use. A
+stalled store under many polls can delay those streams, and a pool full of streams delays
+jobs.
+
+**Needed before this runs on S3.** S3 answers 403 instead of 404 for a missing object unless
+the role has `s3:ListBucket`, and the task roles in `deploy/terraform/01-serving` don't have
+it. The store treats only a 404 as missing, so polling a queued job there would answer 503.
 
 ## Autoscaler
 
