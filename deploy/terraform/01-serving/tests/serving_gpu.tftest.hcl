@@ -44,6 +44,13 @@ mock_provider "aws" {
       arn = "arn:aws:ecs:us-east-1:111111111111:task-definition/ai-systems-lab-01-service:1"
     }
   }
+
+  # An Auto Scaling group that uses the template accepts only an ID of this shape (#114).
+  mock_resource "aws_launch_template" {
+    defaults = {
+      id = "lt-0123456789abcdef0"
+    }
+  }
 }
 
 override_resource {
