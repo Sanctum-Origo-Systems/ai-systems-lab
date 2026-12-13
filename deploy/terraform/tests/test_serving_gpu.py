@@ -266,6 +266,29 @@ def test_ami_description_says_what_the_ami_must_contain():
 # ---------------------------------------------------------------------------
 
 
+def test_template_holds_only_the_expected_settings():
+    # Anything else needs a decision first: spot capacity or an instance profile, for
+    # example, or vpc_security_group_ids, which AWS refuses next to network_interfaces.
+    body = _launch_template()
+    assert sorted(_entries(body)) == [
+        "description",
+        "image_id",
+        "instance_type",
+        "name",
+        "tags",
+        "update_default_version",
+        "user_data",
+    ]
+    blocks = [m[1] for m in re.finditer(r"(?m)^  (\w+)\s*\{", body)]
+    assert sorted(blocks) == [
+        "block_device_mappings",
+        "metadata_options",
+        "network_interfaces",
+        "tag_specifications",
+        "tag_specifications",
+    ]
+
+
 def test_instance_settings_come_from_variables():
     template = _entries(_launch_template())
     assert template["image_id"] == "var.gpu_ami_id"
