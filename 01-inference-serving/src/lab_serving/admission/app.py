@@ -4,12 +4,18 @@ create_app wires parts the caller has already built. It reads no environment var
 and puts its metrics only on the registry it is given, so one process can hold several
 independent apps.
 
-A valid request ends in one of four ways. One whose X-Lab-Deadline has already passed
-gets a 504 without reaching the policy or the backend. An admitted one streams through
-AdmittedStreamResponse, which owns the reservation from then on. A rejected one gets a
-503 with Retry-After. One that fails before the stream takes over gets a 500, and its
-reservation is returned here. Error bodies hold fixed codes and field names only: the
-prompt, a rejection's reason and an exception's message never reach the client.
+A valid request ends in one of five ways. One whose X-Lab-Deadline has already passed
+gets a 504 without reaching the quotas, the policy or the backend. One over its caller's
+quota gets a 429, or a 403 for a priority class it may not use, without reaching the
+policy. An admitted one streams through AdmittedStreamResponse, which owns the reservation
+from then on. One the policy rejects gets a 503 with Retry-After. One that fails before
+the stream takes over gets a 500, and its reservation is returned here. Error bodies hold
+fixed codes and field names only: the prompt, a policy's or a 429's reason and an
+exception's message never reach the client.
+
+A request that passed the quota check holds a slot of its caller's quota until it ends.
+The stream's on_finish frees it. Every path that ends before the stream takes over frees
+it here and also refunds the tokens, because no work was done.
 """
 
 import asyncio
@@ -29,6 +35,14 @@ from starlette.requests import ClientDisconnect
 from lab_serving.admission.app_metrics import AdmissionMetrics, log_request
 from lab_serving.admission.estimate import estimate_prompt_tokens, estimate_tokens
 from lab_serving.admission.policy import CAPACITY_STATUS, AdmissionPolicy, Decision
+from lab_serving.admission.quotas import (
+    CALLER_HEADER,
+    PRIORITY_NOT_ALLOWED,
+    PRIORITY_STATUS,
+    QUOTA_STATUS,
+    QuotaBook,
+    read_caller,
+)
 from lab_serving.admission.streaming import (
     DEADLINE_EXCEEDED,
     AdmittedStreamResponse,
@@ -63,7 +77,9 @@ def create_app(
     policy: AdmissionPolicy,
     clock: Clock,
     registry: CollectorRegistry,
+    quotas: QuotaBook | None = None,
 ) -> FastAPI:
+    """Build the app. Without quotas, only the policy limits what a caller may use."""
     app = FastAPI(
         docs_url=None,
         redoc_url=None,
@@ -92,8 +108,15 @@ def create_app(
             log_payloads=settings.log_payloads,
         )
 
-    def stream_admitted(request: GenerateRequest, started_at: float) -> Response:
-        """Hand an admitted request to its stream, or return its reservation and answer 500."""
+    def release_quota(request: GenerateRequest, refund_tokens: int = 0) -> None:
+        if quotas is not None:
+            quotas.release(request.caller, refund_tokens)
+
+    def stream_admitted(request: GenerateRequest, started_at: float, quota_tokens: int) -> Response:
+        """Hand an admitted request to its stream, or return its reservation and answer 500.
+
+        quota_tokens is what the request took from its caller's quota.
+        """
         gauge_tokens = 0
         try:
             tokens = estimate_tokens(request)
@@ -101,6 +124,8 @@ def create_app(
             gauge_tokens = tokens
 
             def on_finish(outcome: StreamOutcome) -> None:
+                # First, so a failing metric or log call can't leak the slot.
+                release_quota(request)
                 metrics.released(tokens)
                 metrics.finished(
                     outcome.status,
@@ -118,6 +143,7 @@ def create_app(
 
             return AdmittedStreamResponse(backend, policy, request, clock, on_finish)
         except BaseException as exc:
+            release_quota(request, quota_tokens)
             policy.release(request)
             metrics.released(gauge_tokens)
             cancelled = isinstance(exc, asyncio.CancelledError)
@@ -144,6 +170,7 @@ def create_app(
             max_tokens=body.max_tokens,
             prompt_tokens=estimate_prompt_tokens(body.prompt),
             priority=body.priority,
+            caller=read_caller(http_request.headers.getlist(CALLER_HEADER)),
             deadline=deadline,
         )
         # Checked once the body has arrived, to cover a deadline that passed meanwhile.
@@ -151,16 +178,28 @@ def create_app(
             metrics.expired()
             log(request, "deadline_exceeded")
             return JSONResponse({"error": DEADLINE_EXCEEDED}, 504)
+        quota_tokens = 0
+        if quotas is not None:
+            quota_tokens = estimate_tokens(request)
+            quota_decision = quotas.check(request.caller, quota_tokens, request.priority)
+            if not quota_decision.admit:
+                metrics.over_quota()
+                log(request, "rejected_quota", reason=quota_decision.reason)
+                return _over_quota(quota_decision)
         try:
             decision = await policy.decide(request)
-        except Exception as exc:
+        except BaseException as exc:
+            release_quota(request, quota_tokens)
+            if not isinstance(exc, Exception):
+                raise
             metrics.failed()
             log(request, "error", error_type=type(exc).__name__)
             return _internal_error()
         # Nothing is awaited from here until the response runs, so a cancellation that
         # arrives now is raised inside the response, which returns the reservation.
         if decision.admit:
-            return stream_admitted(request, started_at)
+            return stream_admitted(request, started_at, quota_tokens)
+        release_quota(request, quota_tokens)
         metrics.rejected()
         log(request, "rejected_capacity", reason=decision.reason)
         return _over_capacity(decision)
@@ -227,6 +266,15 @@ def _is_json(content_type: str) -> bool:
 
 def _reject_constant(name: str) -> NoReturn:
     raise ValueError(f"{name} is not JSON")
+
+
+def _over_quota(decision: Decision) -> Response:
+    if decision.status == PRIORITY_STATUS:
+        return JSONResponse({"error": PRIORITY_NOT_ALLOWED}, PRIORITY_STATUS)
+    headers = {}
+    if decision.retry_after_s is not None:
+        headers["Retry-After"] = str(decision.retry_after_s)
+    return JSONResponse({"error": "over_quota"}, QUOTA_STATUS, headers=headers)
 
 
 def _over_capacity(decision: Decision) -> Response:
