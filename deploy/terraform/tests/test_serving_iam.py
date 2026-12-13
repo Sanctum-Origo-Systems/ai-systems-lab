@@ -1,8 +1,12 @@
-"""Offline guards on 01-serving/iam.tf: no terraform binary, AWS or network needed.
+"""Offline guards on 01-serving's IAM: no terraform binary, AWS or network needed.
 
 The test reads every inline policy statement out of the .tf source, works out which
 role it lands on and which inference_backend or admission_exec_enabled guard it depends
 on, and checks the resulting grants per role against the spec.
+
+The ECS roles' tests read iam.tf. The whole-root guards read every .tf file in the root,
+so a role, policy or wildcard added to any other file is caught too. The GPU role's own
+grants are checked in test_serving_gpu.py.
 """
 
 import re
@@ -11,7 +15,8 @@ from pathlib import Path
 
 import pytest
 
-IAM = Path(__file__).resolve().parent.parent / "01-serving" / "iam.tf"
+ROOT = Path(__file__).resolve().parent.parent / "01-serving"
+IAM = ROOT / "iam.tf"
 SERVICES = ("admission", "worker", "autoscaler")
 ROLES = ("execution", *SERVICES)
 BACKENDS = ("vllm", "bedrock")
@@ -28,7 +33,8 @@ EXECUTION_ACTIONS = {
 JOB_OBJECTS = {"s3:GetObject", "s3:PutObject"}
 BEDROCK = "bedrock:InvokeModelWithResponseStream"
 SCALE = "autoscaling:SetDesiredCapacity"
-# ECS Exec channel actions. They have no resource-level permissions, so AWS accepts only "*".
+# Session channel actions, for ECS Exec and for Session Manager on the GPU instance. They
+# have no resource-level permissions, so AWS accepts only "*".
 EXEC_CHANNELS = {
     "ssmmessages:CreateControlChannel",
     "ssmmessages:CreateDataChannel",
@@ -66,7 +72,7 @@ TASK_RESOURCES = {
 
 
 # ---------------------------------------------------------------------------
-# A small reader for the HCL subset iam.tf uses.
+# A small reader for the HCL subset the root's IAM resources use.
 # ---------------------------------------------------------------------------
 
 
@@ -79,6 +85,13 @@ def _strip_comments(text: str) -> str:
 def _source() -> str:
     assert IAM.is_file(), f"missing {IAM}"
     return _strip_comments(IAM.read_text())
+
+
+def _root_source() -> str:
+    """Every .tf file in the root."""
+    paths = sorted(ROOT.glob("*.tf"))
+    assert IAM in paths and ROOT / "gpu.tf" in paths, paths
+    return "\n".join(_strip_comments(path.read_text()) for path in paths)
 
 
 def _scan(text: str):
@@ -210,6 +223,8 @@ def _guard(entries: dict[str, str]) -> tuple[str | None, list[str] | None, bool]
 def _roles(role: str, keys: list[str] | None) -> tuple[str, ...]:
     if role == "aws_iam_role.execution.id":
         return ("execution",)
+    if role == "aws_iam_role.gpu.id":
+        return ("gpu",)
     if match := re.fullmatch(r'aws_iam_role\.task\["(\w+)"\]\.id', role):
         return (match[1],)
     assert role == "aws_iam_role.task[each.key].id" and keys, f"unrecognised role: {role}"
@@ -246,17 +261,29 @@ def _is_exec_channels(s: Statement) -> bool:
     return s.roles == ("admission",) and s.exec_only and s.backend is None and exact
 
 
-def _wildcards(source: str) -> list[str]:
-    """Every wildcard action, and every bare "*" resource outside the two allowed statements.
+def _is_gpu_ecr_token(s: Statement) -> bool:
+    return s.roles == ("gpu",) and s.actions == ["ecr:GetAuthorizationToken"]
 
-    Only the ECR token statement on the execution role and the ECS Exec channel statement
-    on the admission task role may use a bare "*" resource: neither has resource-level
-    permissions.
+
+def _is_gpu_session(s: Statement) -> bool:
+    """The GPU role's Session Manager grant: exactly the four channel actions."""
+    return s.roles == ("gpu",) and sorted(s.actions) == sorted(EXEC_CHANNELS)
+
+
+STAR_ALLOWED = (_is_ecr_token, _is_exec_channels, _is_gpu_ecr_token, _is_gpu_session)
+
+
+def _wildcards(source: str) -> list[str]:
+    """Every wildcard action, and every bare "*" resource outside the four allowed statements.
+
+    Only the ECR token statements on the execution and gpu roles, the ECS Exec channel
+    statement on the admission task role and the Session Manager channel statement on the
+    gpu role may use a bare "*" resource: none has resource-level permissions.
     """
     found = []
     for s in _policy_statements(source):
         found += [f"{s.policy}: action {a}" for a in s.actions if "*" in a]
-        if not (_is_ecr_token(s) or _is_exec_channels(s)):
+        if not any(allowed(s) for allowed in STAR_ALLOWED):
             found += [f"{s.policy}: resource {r}" for r in s.resources if r == '"*"']
     return found
 
@@ -268,7 +295,7 @@ def _wildcards(source: str) -> list[str]:
 
 def test_no_wildcard_action_or_resource():
     assert _policy_statements(_source()), "iam.tf defines no policy statements"
-    assert _wildcards(_source()) == []
+    assert _wildcards(_root_source()) == []
 
 
 def test_wildcard_scan_catches_star_actions_and_resources():
@@ -294,18 +321,16 @@ def test_wildcard_scan_catches_star_actions_and_resources():
     assert _wildcards(source) == ["bad: action s3:*", 'bad: resource "*"']
 
 
-def test_only_bare_star_resources_are_ecr_token_and_exec_channels():
-    starred = [s for s in _policy_statements(_source()) if '"*"' in s.resources]
-    assert len(starred) == 2, [s.policy for s in starred]
-    token, channels = sorted(starred, key=lambda s: s.roles != ("execution",))
-    assert token.roles == ("execution",)
-    assert token.backend is None and not token.exec_only
-    assert token.actions == ["ecr:GetAuthorizationToken"]
-    assert token.resources == ['"*"']
-    assert channels.roles == ("admission",)
-    assert channels.backend is None and channels.exec_only
-    assert sorted(channels.actions) == sorted(EXEC_CHANNELS)
-    assert channels.resources == ['"*"']
+def test_only_bare_star_resources_are_the_four_named_statements():
+    starred = [s for s in _policy_statements(_root_source()) if '"*"' in s.resources]
+    assert all(s.resources == ['"*"'] for s in starred)
+    found = [(s.policy, s.roles, s.backend, s.exec_only, sorted(s.actions)) for s in starred]
+    assert sorted(found, key=lambda f: (f[0], f[4])) == [
+        ("admission_exec", ("admission",), None, True, sorted(EXEC_CHANNELS)),
+        ("execution", ("execution",), None, False, ["ecr:GetAuthorizationToken"]),
+        ("gpu", ("gpu",), None, False, ["ecr:GetAuthorizationToken"]),
+        ("gpu", ("gpu",), None, False, sorted(EXEC_CHANNELS)),
+    ]
 
 
 def _exec_grant(role: str = "admission", extra_action: str = "", guarded: bool = True) -> str:
@@ -335,6 +360,34 @@ def test_wildcard_scan_allows_the_exec_grant_only_as_specified():
     assert _wildcards(_exec_grant(guarded=False)) == flagged
 
 
+def _star_grant(role: str, actions: set[str]) -> str:
+    """One statement granting `actions` on a bare "*" resource to the role `role` refers to."""
+    names = ", ".join(f'"{a}"' for a in sorted(actions))
+    return f"""
+    resource "aws_iam_role_policy" "star" {{
+      role = {role}
+      policy = jsonencode({{
+        Statement = [
+          {{ Effect = "Allow", Action = [{names}], Resource = ["*"] }},
+        ]
+      }})
+    }}
+    """
+
+
+def test_wildcard_scan_allows_the_gpu_grants_only_as_specified():
+    gpu, execution = "aws_iam_role.gpu.id", "aws_iam_role.execution.id"
+    token = {"ecr:GetAuthorizationToken"}
+    assert _wildcards(_star_grant(gpu, token)) == []
+    assert _wildcards(_star_grant(gpu, EXEC_CHANNELS)) == []
+    flagged = ['star: resource "*"']
+    assert _wildcards(_star_grant(execution, EXEC_CHANNELS)) == flagged
+    for extra in ("ssm:GetParameter", "ssm:UpdateInstanceInformation", *token):
+        assert _wildcards(_star_grant(gpu, EXEC_CHANNELS | {extra})) == flagged
+    assert _wildcards(_star_grant(gpu, EXEC_CHANNELS - {"ssmmessages:OpenDataChannel"})) == flagged
+    assert _wildcards(_star_grant(gpu, token | {"ecr:BatchGetImage"})) == flagged
+
+
 def test_exec_grant_is_one_count_guarded_policy_on_the_admission_task_role():
     header = r'resource\s+"aws_iam_role_policy"\s+"admission_exec"'
     entries = _entries(_block(_source(), header))
@@ -346,12 +399,13 @@ def test_exec_grant_is_one_count_guarded_policy_on_the_admission_task_role():
 
 
 def test_every_statement_allows_with_plain_action_and_resource():
-    for s in _policy_statements(_source()):
+    root = _root_source()
+    for s in _policy_statements(root):
         assert _literal(s.entries["Effect"]) == "Allow", s.policy
         assert s.actions and s.resources, s.policy
     # NotAction and NotResource grant everything except a list, which is a wildcard in disguise.
-    assert "NotAction" not in _source()
-    assert "NotResource" not in _source()
+    assert "NotAction" not in root
+    assert "NotResource" not in root
 
 
 # ---------------------------------------------------------------------------
@@ -359,12 +413,34 @@ def test_every_statement_allows_with_plain_action_and_resource():
 # ---------------------------------------------------------------------------
 
 
-def test_iam_surface_is_only_roles_and_inline_policies():
+def _names(source: str, resource_type: str) -> list[str]:
+    return sorted(re.findall(rf'resource\s+"{resource_type}"\s+"([^"]+)"', source))
+
+
+def test_iam_surface_is_only_roles_inline_policies_and_the_gpu_profile():
     # No managed policies or attachments, so the inline policies are every grant there is.
-    types = set(re.findall(r'resource\s+"(aws_iam_\w+)"', _source()))
-    assert types == {"aws_iam_role", "aws_iam_role_policy"}
-    roles = [m[1] for m, _ in _blocks(_source(), r'resource\s+"aws_iam_role"\s+"(\w+)"')]
-    assert sorted(roles) == ["execution", "task"]
+    root = _root_source()
+    types = set(re.findall(r'(?:resource|data)\s+"(aws_iam_\w+)"', root))
+    assert types == {"aws_iam_role", "aws_iam_role_policy", "aws_iam_instance_profile"}
+    # These two settings of aws_iam_role grant without a resource of their own.
+    assert "managed_policy_arns" not in root
+    assert "inline_policy" not in root
+    assert _names(root, "aws_iam_role") == ["execution", "gpu", "task"]
+    assert _names(root, "aws_iam_instance_profile") == ["gpu"]
+    # The ECS grants below are read from iam.tf, so no policy but the gpu one may be elsewhere.
+    ecs_policies = [
+        "admission",
+        "admission_exec",
+        "autoscaler",
+        "autoscaler_scaling",
+        "bedrock",
+        "execution",
+        "worker",
+    ]
+    assert _names(_source(), "aws_iam_role_policy") == ecs_policies
+    assert _names(root, "aws_iam_role_policy") == sorted([*ecs_policies, "gpu"])
+    (gpu_roles,) = {s.roles for s in _policy_statements(root) if s.policy == "gpu"}
+    assert gpu_roles == ("gpu",)
     task = _entries(_block(_source(), r'resource\s+"aws_iam_role"\s+"task"'))
     assert sorted(re.findall(r'"(\w+)"', task["for_each"])) == sorted(SERVICES)
 
@@ -477,6 +553,27 @@ def test_every_role_trusts_only_ecs_tasks_in_this_account():
         "aws:SourceAccount": "data.aws_caller_identity.current.account_id"
     }
     assert _blocks(_source(), r'data\s+"aws_caller_identity"\s+"current"')
+
+
+def test_only_the_gpu_role_trusts_ec2():
+    root = _root_source()
+    root_locals = {}
+    for _, body in _blocks(root, r"\blocals"):
+        root_locals |= _entries(body)
+    principals = {}
+    for header, body in _blocks(root, r'resource\s+"aws_iam_role"\s+"([^"]+)"'):
+        trust = _entries(body)["assume_role_policy"]
+        if trust.startswith("local."):
+            trust = root_locals[trust.removeprefix("local.")]
+        principals[header[1]] = [
+            _entries(_enclosed(statement["Principal"], 0)) for statement in _statements(trust)
+        ]
+    ecs_tasks = [{"Service": '"ecs-tasks.amazonaws.com"'}]
+    assert principals == {
+        "execution": ecs_tasks,
+        "task": ecs_tasks,
+        "gpu": [{"Service": '"ec2.amazonaws.com"'}],
+    }
 
 
 ARNS = {
