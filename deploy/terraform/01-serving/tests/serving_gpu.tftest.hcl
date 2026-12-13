@@ -98,6 +98,9 @@ variables {
   weights_prefix          = "models/lab-fictional-chat-7b"
   model_revision          = "0123456789abcdef0123456789abcdef01234567"
   served_model_name       = "lab-fictional-chat"
+
+  # Required by observability.tf.
+  adot_image_digest = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 }
 
 run "vllm_launch_template" {
