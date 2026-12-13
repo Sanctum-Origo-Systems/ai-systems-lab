@@ -6,8 +6,6 @@ private_subnet_ids = ["subnet-0123456789abcdef0", "subnet-0fedcba9876543210"]
 
 # Single ARNs that the IAM policies are scoped to. Replace every <...> placeholder.
 ecr_repository_arn = "arn:aws:ecr:us-east-1:<account-id>:repository/ai-systems-lab-01"
-# Required when inference_backend = "vllm".
-gpu_asg_arn = "arn:aws:autoscaling:us-east-1:<account-id>:autoScalingGroup:<asg-id>:autoScalingGroupName/ai-systems-lab-01-gpu"
 # Required when inference_backend = "bedrock".
 # bedrock_model_arn = "arn:aws:bedrock:us-east-1::foundation-model/<model-id>"
 
@@ -29,6 +27,8 @@ served_model_name       = "lab-fictional-chat-7b"
 # gpu_instance_type  = "g6.xlarge"
 # gpu_root_volume_gb = 100 # at least 75
 # vllm_max_model_len = 8192
+# gpu_max_size       = 1 # 1 to 4
+# gpu_desired        = 0 # above 0 costs money: creating the group starts paid GPU instances
 
 # Service environments: the deploy/env/aws-*.env values as maps.
 # admission_env  = { LAB_LOG_LEVEL = "INFO" }

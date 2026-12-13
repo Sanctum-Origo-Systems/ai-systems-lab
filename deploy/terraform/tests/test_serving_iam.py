@@ -66,7 +66,7 @@ TASK_RESOURCES = {
     "sqs": ["aws_sqs_queue.jobs.arn"],
     "s3": ["local.job_objects_arn"],
     "bedrock": ["var.bedrock_model_arn"],
-    "autoscaling": ["var.gpu_asg_arn"],
+    "autoscaling": ["aws_autoscaling_group.gpu.arn"],
     "ssmmessages": ['"*"'],
 }
 
@@ -581,16 +581,16 @@ ARNS = {
         "arn:aws:ecr:us-east-1:111111111111:repository/ai-systems-lab-01",
         "arn:aws:ecr:us-east-1:111111111111:repository/*",
     ),
-    "gpu_asg_arn": (
-        "arn:aws:autoscaling:us-east-1:111111111111:autoScalingGroup:"
-        "0a1b2c3d-0000-4000-8000-000000000000:autoScalingGroupName/ai-systems-lab-01-gpu",
-        "arn:aws:autoscaling:us-east-1:111111111111:autoScalingGroup:*",
-    ),
     "bedrock_model_arn": (
         "arn:aws:bedrock:us-east-1::foundation-model/example.text-model-v1:0",
         "arn:aws:bedrock:us-east-1::foundation-model/*",
     ),
 }
+
+
+def test_iam_tf_declares_exactly_the_arns_this_stack_does_not_create():
+    # The Auto Scaling group is created by the same apply, so its ARN is never an input.
+    assert sorted(re.findall(r'variable\s+"(\w+)"', _source())) == sorted(ARNS)
 
 
 @pytest.mark.parametrize("name", ARNS)

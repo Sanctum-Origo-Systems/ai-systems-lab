@@ -1,8 +1,9 @@
 """Offline guards on 01-serving/gpu.tf: no terraform binary, AWS or network needed.
 
-The test reads the IAM role, the launch template, the security group and the variables out
-of the .tf source. Each variable's validation is turned into a Python check, so good and bad
-values run against the condition that terraform evaluates.
+The test reads the IAM role, the launch template, the Auto Scaling group, the security group
+and the variables out of the .tf source, and the outputs built on them. Each variable's
+validation is turned into a Python check, so good and bad values run against the condition
+that terraform evaluates.
 """
 
 import math
@@ -36,7 +37,12 @@ STRINGS = {
     "model_revision": REVISION,
     "served_model_name": "lab-fictional-chat-7b",
 }
-NUMBER_DEFAULTS = {"gpu_root_volume_gb": 100, "vllm_max_model_len": 8192}
+NUMBER_DEFAULTS = {
+    "gpu_root_volume_gb": 100,
+    "vllm_max_model_len": 8192,
+    "gpu_max_size": 1,
+    "gpu_desired": 0,
+}
 REQUIRED = sorted(set(STRINGS) - {"gpu_instance_type"})
 INJECTIONS = ("*", ":latest", ";", "; id", "$(id)", "`id`", "'", '"', "|id", "&", " ", "\n")
 
@@ -149,8 +155,11 @@ def _variable(name: str) -> str:
 # ---------------------------------------------------------------------------
 
 
-def _accepts(name: str) -> Callable[[str | int | float], bool]:
-    """The variable's validation condition. Fails on any form it can't evaluate exactly."""
+def _accepts(name: str, **others: int) -> Callable[[str | int | float], bool]:
+    """The variable's validation condition. Fails on any form it can't evaluate exactly.
+
+    `others` sets a variable the condition refers to; its default is used otherwise.
+    """
     condition = _entries(_block(_variable(name), "validation"))["condition"]
     var = rf"var\.{name}"
     if match := re.fullmatch(rf'can\(regex\("((?:[^"\\]|\\.)*)", {var}\)\)', condition):
@@ -159,10 +168,15 @@ def _accepts(name: str) -> Callable[[str | int | float], bool]:
         # Terraform's $ matches only at the very end. Python's also matches before a newline.
         anchored = re.compile(pattern[:-1] + r"\Z")
         return lambda value: bool(anchored.search(str(value)))
-    match = re.fullmatch(rf"{var} >= (\d+) && floor\({var}\) == {var}", condition)
+    at_most = rf"(?: && {var} <= (?:(\d+)|var\.(\w+)))?"
+    match = re.fullmatch(rf"{var} >= (\d+){at_most} && floor\({var}\) == {var}", condition)
     assert match, f"{name}: unrecognised condition {condition}"
-    minimum = int(match[1])
-    return lambda value: value >= minimum and math.floor(value) == value
+    minimum, maximum = int(match[1]), math.inf
+    if match[2]:
+        maximum = int(match[2])
+    elif match[3]:
+        maximum = others.get(match[3], NUMBER_DEFAULTS[match[3]])
+    return lambda value: minimum <= value <= maximum and math.floor(value) == value
 
 
 def test_gpu_tf_declares_exactly_these_variables():
@@ -214,6 +228,8 @@ def test_number_defaults_are_accepted(name):
         ("weights_prefix", "models/lab_fictional-chat-1.5/awq"),
         ("served_model_name", "lab/Fictional_Chat-1.5"),
         ("vllm_max_model_len", 1),
+        ("gpu_max_size", 4),
+        ("gpu_desired", 1),
     ],
 )
 def test_variable_accepts(name, value):
@@ -272,10 +288,30 @@ def test_variable_accepts(name, value):
         ("vllm_max_model_len", 0),
         ("vllm_max_model_len", -1),
         ("vllm_max_model_len", 4096.5),
+        ("gpu_max_size", 0),
+        ("gpu_max_size", 5),
+        ("gpu_max_size", 1.5),
+        ("gpu_desired", -1),
+        ("gpu_desired", 0.5),
+        ("gpu_desired", 2),
     ],
 )
 def test_variable_rejects(name, value):
     assert not _accepts(name)(value)
+
+
+def test_gpu_desired_is_limited_by_gpu_max_size():
+    accepts = _accepts("gpu_desired", gpu_max_size=3)
+    assert accepts(3)
+    assert not accepts(4)
+
+
+def test_size_descriptions_warn_about_cost_and_the_autoscaler():
+    desired = _entries(_variable("gpu_desired"))["description"]
+    for needed in ("first created", "above 0 starts paid GPU instances", "autoscaler"):
+        assert needed in desired, needed
+    maximum = _entries(_variable("gpu_max_size"))["description"]
+    assert "autoscaler's own maximum must not be larger" in maximum
 
 
 def test_ami_description_says_what_the_ami_must_contain():
@@ -484,11 +520,79 @@ def test_user_data_is_the_base64_rendered_template():
 
 
 # ---------------------------------------------------------------------------
+# Auto Scaling group and the outputs the services use
+# ---------------------------------------------------------------------------
+
+
+def _auto_scaling_group() -> str:
+    return _block(_source(), r'resource\s+"aws_autoscaling_group"\s+"gpu"')
+
+
+def test_root_has_one_auto_scaling_group_and_no_other_way_to_start_instances():
+    root = _root_source()
+    assert re.findall(r'resource\s+"aws_autoscaling_group"\s+"(\w+)"', root) == ["gpu"]
+    others = r'"(aws_instance|aws_spot_\w+|aws_ec2_fleet|aws_autoscaling_(?!group")\w+)"'
+    assert re.findall(rf"resource\s+{others}", root) == []
+
+
+def test_auto_scaling_group_holds_exactly_the_expected_settings():
+    assert _entries(_auto_scaling_group()) == {
+        "name": '"${local.name}-gpu"',
+        "vpc_zone_identifier": "var.private_subnet_ids",
+        "min_size": "0",
+        "max_size": 'var.inference_backend == "vllm" ? var.gpu_max_size : 0',
+        "desired_capacity": 'var.inference_backend == "vllm" ? var.gpu_desired : 0',
+        "target_group_arns": "[aws_lb_target_group.vllm.arn]",
+        "health_check_type": '"EC2"',
+        "wait_for_capacity_timeout": '"0"',
+        # First boot is not retried, so the instance's permissions and egress come first.
+        "depends_on": "[aws_iam_role_policy.gpu, aws_vpc_security_group_egress_rule.gpu_https]",
+    }
+    blocks = re.findall(r'(?m)^  (\w+(?: "\w+")?)\s*\{', _auto_scaling_group())
+    assert sorted(blocks) == ['dynamic "tag"', "launch_template", "lifecycle"]
+
+
+def test_auto_scaling_group_uses_the_latest_version_of_the_launch_template():
+    assert _entries(_block(_auto_scaling_group(), "launch_template")) == {
+        "id": "aws_launch_template.gpu.id",
+        "version": "aws_launch_template.gpu.latest_version",
+    }
+
+
+def test_terraform_ignores_only_the_desired_count():
+    lifecycle = _entries(_block(_auto_scaling_group(), "lifecycle"))
+    assert list(lifecycle) == ["ignore_changes"]
+    assert _items(lifecycle["ignore_changes"]) == ["desired_capacity"]
+
+
+def test_auto_scaling_group_has_every_shared_tag_and_does_not_propagate_it():
+    tag = _block(_auto_scaling_group(), r'dynamic\s+"tag"')
+    assert _entries(tag) == {"for_each": "local.gpu_instance_tags"}
+    assert _entries(_block(tag, "content")) == {
+        "key": "tag.key",
+        "value": "tag.value",
+        "propagate_at_launch": "false",
+    }
+
+
+def test_outputs_give_the_group_name_and_the_vllm_base_url():
+    outputs = _source(ROOT / "outputs.tf")
+    values = {
+        name: _entries(_block(outputs, rf'output\s+"{name}"'))
+        for name in ("gpu_asg_name", "vllm_base_url")
+    }
+    assert values["gpu_asg_name"]["value"] == "aws_autoscaling_group.gpu.name"
+    assert "LAB_ASG_NAME" in values["gpu_asg_name"]["description"]
+    assert values["vllm_base_url"]["value"] == '"http://${aws_lb.admission.dns_name}:8000"'
+    assert "LAB_VLLM_BASE_URL" in values["vllm_base_url"]["description"]
+
+
+# ---------------------------------------------------------------------------
 # Security group
 # ---------------------------------------------------------------------------
 
 
-def test_gpu_group_has_no_ingress_and_only_the_https_egress_rule():
+def test_gpu_group_has_only_the_alb_ingress_and_the_https_egress_rule():
     # The whole root, so a rule on this group in another file is seen too.
     root = _root_source()
     group = _block(root, r'resource\s+"aws_security_group"\s+"gpu"')
@@ -501,15 +605,23 @@ def test_gpu_group_has_no_ingress_and_only_the_https_egress_rule():
         if (entries := _entries(_enclosed(root, m.end())))["security_group_id"]
         == "aws_security_group.gpu.id"
     }
-    assert list(on_gpu) == [("aws_vpc_security_group_egress_rule", "gpu_https")]
-    (rule,) = on_gpu.values()
-    assert rule.pop("description").strip('"')
-    assert rule == {
-        "security_group_id": "aws_security_group.gpu.id",
-        "ip_protocol": '"tcp"',
-        "from_port": "443",
-        "to_port": "443",
-        "cidr_ipv4": '"0.0.0.0/0"',
+    for rule in on_gpu.values():
+        assert rule.pop("description").strip('"')
+    assert on_gpu == {
+        ("aws_vpc_security_group_ingress_rule", "gpu_from_alb"): {
+            "security_group_id": "aws_security_group.gpu.id",
+            "ip_protocol": '"tcp"',
+            "from_port": "8000",
+            "to_port": "8000",
+            "referenced_security_group_id": "aws_security_group.alb.id",
+        },
+        ("aws_vpc_security_group_egress_rule", "gpu_https"): {
+            "security_group_id": "aws_security_group.gpu.id",
+            "ip_protocol": '"tcp"',
+            "from_port": "443",
+            "to_port": "443",
+            "cidr_ipv4": '"0.0.0.0/0"',
+        },
     }
 
 
@@ -548,3 +660,4 @@ def test_commented_example_values_are_the_defaults():
         name: _entries(_variable(name))["default"].strip('"')
         for name in ("gpu_instance_type", *NUMBER_DEFAULTS)
     }
+    assert re.search(r"(?m)^# gpu_desired\s*= 0 # above 0 costs money", text)

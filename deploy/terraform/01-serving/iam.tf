@@ -18,17 +18,6 @@ variable "ecr_repository_arn" {
   }
 }
 
-variable "gpu_asg_arn" {
-  description = "ARN of the GPU Auto Scaling group the autoscaler resizes. Required when inference_backend is vllm; unused for bedrock."
-  type        = string
-  default     = null
-
-  validation {
-    condition     = var.inference_backend != "vllm" || can(regex("^arn:aws[a-z-]*:autoscaling:[a-z0-9-]+:[0-9]{12}:autoScalingGroup:[^*]+$", var.gpu_asg_arn))
-    error_message = "gpu_asg_arn must be a single Auto Scaling group ARN with no wildcards when inference_backend is vllm."
-  }
-}
-
 variable "bedrock_model_arn" {
   description = "ARN of the one Bedrock model admission and workers may invoke. Required when inference_backend is bedrock; unused for vllm."
   type        = string
@@ -260,7 +249,7 @@ resource "aws_iam_role_policy" "autoscaler_scaling" {
         Sid      = "ResizeGpuAsg"
         Effect   = "Allow"
         Action   = ["autoscaling:SetDesiredCapacity"]
-        Resource = [var.gpu_asg_arn]
+        Resource = [aws_autoscaling_group.gpu.arn]
       },
     ]
   })

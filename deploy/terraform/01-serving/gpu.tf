@@ -1,11 +1,12 @@
 # ---------------------------------------------------------------------------
-# GPU instance for self-hosted vLLM: its inputs, IAM role, launch template and
-# security group. First boot runs templates/vllm-user-data.sh.tftpl, which
-# copies the weights to the instance-store disk and starts the digest-pinned
-# container.
+# GPU instance for self-hosted vLLM: its inputs, IAM role, launch template, Auto
+# Scaling group, target group and security group. First boot runs
+# templates/vllm-user-data.sh.tftpl, which copies the weights to the
+# instance-store disk and starts the digest-pinned container.
 #
-# The Auto Scaling group comes in a separate change (#114). Until then nothing
-# starts an instance from this template.
+# The Auto Scaling group starts at zero instances by default. The autoscaler
+# service sets the count from then on, and the services reach vLLM only through
+# the internal load balancer's port 8000 listener in alb.tf.
 #
 # templatefile() quotes nothing, so every string below that reaches the script
 # is validated against a pattern with no quotes, spaces or shell metacharacters.
@@ -123,6 +124,28 @@ variable "vllm_max_model_len" {
   validation {
     condition     = var.vllm_max_model_len >= 1 && floor(var.vllm_max_model_len) == var.vllm_max_model_len
     error_message = "vllm_max_model_len must be a whole number of at least 1."
+  }
+}
+
+variable "gpu_max_size" {
+  description = "The most GPU instances that can ever run. AWS refuses a desired count above it, so the autoscaler's own maximum must not be larger."
+  type        = number
+  default     = 1
+
+  validation {
+    condition     = var.gpu_max_size >= 1 && var.gpu_max_size <= 4 && floor(var.gpu_max_size) == var.gpu_max_size
+    error_message = "gpu_max_size must be a whole number from 1 to 4."
+  }
+}
+
+variable "gpu_desired" {
+  description = "Number of GPU instances to start when the Auto Scaling group is first created. Any value above 0 starts paid GPU instances on apply. Later changes go through the autoscaler: Terraform ignores this value once the group exists."
+  type        = number
+  default     = 0
+
+  validation {
+    condition     = var.gpu_desired >= 0 && var.gpu_desired <= var.gpu_max_size && floor(var.gpu_desired) == var.gpu_desired
+    error_message = "gpu_desired must be a whole number from 0 to gpu_max_size."
   }
 }
 
@@ -305,18 +328,107 @@ resource "aws_launch_template" "gpu" {
 }
 
 # ---------------------------------------------------------------------------
-# Security group: nothing in, HTTPS out. Terraform removes AWS's default
-# allow-all egress rule, so the rule below is the only one on the group.
+# Auto Scaling group: zero instances unless someone asks for one.
+# ---------------------------------------------------------------------------
+
+resource "aws_autoscaling_group" "gpu" {
+  # The autoscaler finds the group by this name, in LAB_ASG_NAME.
+  name                = "${local.name}-gpu"
+  vpc_zone_identifier = var.private_subnet_ids
+
+  min_size         = 0
+  max_size         = var.inference_backend == "vllm" ? var.gpu_max_size : 0
+  desired_capacity = var.inference_backend == "vllm" ? var.gpu_desired : 0
+
+  target_group_arns = [aws_lb_target_group.vllm.arn]
+
+  # Loading the weights takes minutes, and load balancer health checks would replace an
+  # instance that is still starting. Docker restarts the container if vLLM exits.
+  health_check_type = "EC2"
+
+  # An apply doesn't wait for a GPU instance to boot.
+  wait_for_capacity_timeout = "0"
+
+  launch_template {
+    id      = aws_launch_template.gpu.id
+    version = aws_launch_template.gpu.latest_version
+  }
+
+  # The provider's default_tags don't reach an Auto Scaling group. The launch template
+  # already tags the instances, so these tags stay on the group.
+  dynamic "tag" {
+    for_each = local.gpu_instance_tags
+
+    content {
+      key                 = tag.key
+      value               = tag.value
+      propagate_at_launch = false
+    }
+  }
+
+  # The autoscaler owns the count after creation; without this every apply would reset it.
+  # The limits are not ignored: switching to bedrock sets the maximum to 0, and AWS then
+  # lowers the desired count to 0 too, so no GPU instance is left running.
+  lifecycle {
+    ignore_changes = [desired_capacity]
+  }
+
+  # First boot gives up on any error and is not retried, so an instance that gpu_desired
+  # starts needs its permissions and its way out to AWS before it boots.
+  depends_on = [aws_iam_role_policy.gpu, aws_vpc_security_group_egress_rule.gpu_https]
+}
+
+# ---------------------------------------------------------------------------
+# Target group: the Auto Scaling group registers its instances here, and the
+# vllm listener in alb.tf forwards to it.
+# ---------------------------------------------------------------------------
+
+resource "aws_lb_target_group" "vllm" {
+  #checkov:skip=CKV_AWS_378:Decided: plain HTTP from the ALB to the vLLM host, for both forwarding and the /health check. The hop stays inside the VPC, the host's security group admits only the ALB's, and TLS would need a certificate on every GPU instance.
+  name                 = "${local.name}-vllm"
+  port                 = 8000
+  protocol             = "HTTP"
+  target_type          = "instance"
+  vpc_id               = var.vpc_id
+  deregistration_delay = 120
+
+  health_check {
+    path     = "/health"
+    port     = "traffic-port"
+    protocol = "HTTP"
+    matcher  = "200"
+  }
+
+  tags = {
+    Name = "${local.name}-vllm"
+  }
+}
+
+# ---------------------------------------------------------------------------
+# Security group: vLLM's port in from the internal ALB, HTTPS out. Terraform
+# removes AWS's default allow-all egress rule, so the two rules below are the
+# only ones on the group.
 # ---------------------------------------------------------------------------
 
 resource "aws_security_group" "gpu" {
   name        = "${local.name}-gpu"
-  description = "vLLM GPU host: no ingress, HTTPS to AWS APIs"
+  description = "vLLM GPU host: vLLM port from the internal ALB, HTTPS to AWS APIs"
   vpc_id      = var.vpc_id
 
   tags = {
     Name = "${local.name}-gpu"
   }
+}
+
+# The ALB forwards requests and runs the health checks from its own group, so that group
+# is the port's only client.
+resource "aws_vpc_security_group_ingress_rule" "gpu_from_alb" {
+  security_group_id            = aws_security_group.gpu.id
+  description                  = "vLLM HTTP port from the internal ALB"
+  ip_protocol                  = "tcp"
+  from_port                    = 8000
+  to_port                      = 8000
+  referenced_security_group_id = aws_security_group.alb.id
 }
 
 # Accepted egress path (2026-12-12): with NAT and no interface endpoints, ECR and SSM sit

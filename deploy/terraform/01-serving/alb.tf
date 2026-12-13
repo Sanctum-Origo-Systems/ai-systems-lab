@@ -1,13 +1,16 @@
 # ---------------------------------------------------------------------------
-# Internal ALB in front of the admission service.
+# Internal ALB in front of the admission service (port 80) and the vLLM GPU host
+# (port 8000).
 #
-# The ALB has no public address. Its only client is the admission task itself:
-# an ECS Exec port-forwarding session starts on the admission task and opens a
-# tunnel to the ALB's listener, so a load test reaches the ALB through the task.
+# The ALB has no public address. Its only clients are this stack's ECS tasks:
+#   - Port 80: an ECS Exec port-forwarding session starts on the admission task
+#     and opens a tunnel to the ALB's listener, so a load test reaches the ALB
+#     through the task.
+#   - Port 8000: the services call vLLM.
 # ---------------------------------------------------------------------------
 
 resource "aws_lb" "admission" {
-  #checkov:skip=CKV_AWS_91:Decided: no ALB access logs. The only client is the ECS Exec tunnel from the admission task, admission logs every request itself, and a log bucket would be a second bucket to secure and tear down for a lab stack that lives a few days.
+  #checkov:skip=CKV_AWS_91:Decided: no ALB access logs. The only clients are this stack's own ECS tasks, admission logs every request itself, and a log bucket would be a second bucket to secure and tear down for a lab stack that lives a few days.
   #checkov:skip=CKV_AWS_150:Decided: no deletion protection. The stack carries a ttl tag and is destroyed after every demo; protection would make every teardown a two-step apply.
   #checkov:skip=CKV2_AWS_20:Decided: no HTTP-to-HTTPS redirect. The internal ALB serves plain HTTP only, inside the VPC, and has no certificate to redirect to.
   #checkov:skip=CKV2_AWS_28:Decided: no WAF. The ALB is internal and admits only the admission task's security group, so no untrusted traffic reaches it.
@@ -57,6 +60,21 @@ resource "aws_lb_listener" "http" {
   }
 }
 
+# vLLM gets a listener of its own, not a rule on port 80: its /v1 and /metrics paths
+# overlap with admission's. Its target group is in gpu.tf.
+resource "aws_lb_listener" "vllm" {
+  #checkov:skip=CKV_AWS_2:Decided: HTTP listener, no HTTPS. The ALB is internal, this port admits only the ECS tasks' security group, and an ACM certificate needs a domain this lab does not own.
+  #checkov:skip=CKV_AWS_103:Decided: no TLS policy because the listener is HTTP only; see CKV_AWS_2 above.
+  load_balancer_arn = aws_lb.admission.arn
+  port              = 8000
+  protocol          = "HTTP"
+
+  default_action {
+    type             = "forward"
+    target_group_arn = aws_lb_target_group.vllm.arn
+  }
+}
+
 # ---------------------------------------------------------------------------
 # Security groups. Every rule is a separate rule resource, and the groups hold
 # no inline blocks. Terraform removes AWS's default allow-all egress rule, so
@@ -102,6 +120,25 @@ resource "aws_vpc_security_group_egress_rule" "alb_to_admission" {
   referenced_security_group_id = aws_security_group.admission.id
 }
 
+# All three ECS services use the admission group, so they are port 8000's only clients.
+resource "aws_vpc_security_group_ingress_rule" "alb_vllm_from_admission" {
+  security_group_id            = aws_security_group.alb.id
+  description                  = "vLLM listener port from the ECS services"
+  ip_protocol                  = "tcp"
+  from_port                    = 8000
+  to_port                      = 8000
+  referenced_security_group_id = aws_security_group.admission.id
+}
+
+resource "aws_vpc_security_group_egress_rule" "alb_to_gpu" {
+  security_group_id            = aws_security_group.alb.id
+  description                  = "Forwarding and health checks to the vLLM GPU host"
+  ip_protocol                  = "tcp"
+  from_port                    = 8000
+  to_port                      = 8000
+  referenced_security_group_id = aws_security_group.gpu.id
+}
+
 resource "aws_vpc_security_group_ingress_rule" "admission_from_alb" {
   security_group_id            = aws_security_group.admission.id
   description                  = "Admission HTTP port from the internal ALB"
@@ -123,6 +160,15 @@ resource "aws_vpc_security_group_egress_rule" "admission_https" {
   from_port         = 443
   to_port           = 443
   cidr_ipv4         = "0.0.0.0/0"
+}
+
+resource "aws_vpc_security_group_egress_rule" "admission_to_alb_vllm" {
+  security_group_id            = aws_security_group.admission.id
+  description                  = "vLLM listener port on the ALB, for the ECS services"
+  ip_protocol                  = "tcp"
+  from_port                    = 8000
+  to_port                      = 8000
+  referenced_security_group_id = aws_security_group.alb.id
 }
 
 resource "aws_vpc_security_group_egress_rule" "admission_to_alb" {
