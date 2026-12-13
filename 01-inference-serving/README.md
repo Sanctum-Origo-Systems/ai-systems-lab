@@ -122,6 +122,34 @@ a model-dependent factor, and its error is systematic, not random.
 `max_tokens` up front. Requests that stop early leave the budget under-used until they
 are released. Its budget is fixed, so it doesn't follow the engine's real KV pressure.
 
+### Streaming an admitted request
+
+`admission/streaming.py` sends an admitted request's events to the client as
+server-sent events and returns its reservation exactly once, however the response ends.
+
+- **Wire format.** `encode_event(event)` writes `data: {}` and a blank line. The JSON has
+  `type` and only that type's fields: `text` for `token` and `error`, `prompt_tokens` and
+  `output_tokens` for `usage`, `finish_reason` for `done`.
+- **`AdmittedStreamResponse(backend, policy, request, clock, on_finish)`** always answers
+  200 with `Cache-Control: no-store`. A failure is a final `error` event whose `text` is a
+  fixed code: `throttled` for `BackendThrottled`, which also calls `policy.on_throttled()`
+  if the policy has it, and `backend_error` for anything else, including a stream that
+  ends early. The backend's own message is never sent, because it may quote the prompt.
+- **Cleanup** closes the backend stream, calls `policy.release(request)`, then calls
+  `on_finish(StreamOutcome)`. The close gets at most 5 seconds, and its errors are
+  ignored.
+- **`StreamOutcome`** has `status`, the number of token events sent, the first and last
+  token times on the injected clock, and `error_type`, the name of the exception type the
+  backend raised. `status` is `ok` once `done` was sent, `error` once an `error` event was
+  sent, and `cancelled` if the client left or the task was cancelled before either. The
+  module logs nothing and records no metrics. That is the caller's job.
+
+Trade-offs: the 200 goes out before the backend answers, so a client has to read the
+stream to learn that the request failed. A fixed error code protects the prompt but gives
+the client nothing to debug with. A backend that hangs on close holds its reservation for
+up to 5 seconds, and after that the engine may still be working on a request the policy no
+longer counts.
+
 ### Fair scheduling
 
 Admission decides how much work is accepted. `admission/fairness.py` holds
