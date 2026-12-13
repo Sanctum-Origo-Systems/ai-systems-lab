@@ -120,10 +120,10 @@ tail latency and goodput.
 
 ### HTTP API
 
-`create_app(settings, backend, policy, clock, registry)` in `admission/app.py` returns the
-FastAPI app. The caller builds the parts, and the app takes no configuration from the
-environment. Its metrics live only on `registry`. The schema and docs pages are off, and
-every response carries `X-Request-ID`.
+`create_app(settings, backend, policy, clock, registry, quotas=None)` in `admission/app.py`
+returns the FastAPI app. The caller builds the parts, and the app takes no configuration
+from the environment. Without `quotas` there are no per-caller limits. Its metrics live only
+on `registry`. The schema and docs pages are off, and every response carries `X-Request-ID`.
 
 | Route | Answer |
 |---|---|
@@ -145,21 +145,26 @@ The optional `X-Lab-Deadline` header is the time after which the caller no longe
 answer, in absolute epoch seconds: 1 to 11 digits, then optionally a dot and 1 to 9 more.
 Eleven digits reach the year 5138, so a millisecond timestamp is refused instead of meaning
 "never". Without the header there is no deadline. A deadline has passed once the server's
-clock is at or after it. The checks run in this order: the header's format, the body, the
-deadline, the policy.
+clock is at or after it.
+
+The optional `X-Lab-Caller` header names the caller whose quota the request uses, as
+described in [Caller quotas](#caller-quotas). The checks run in this order: the deadline
+header's format, the body, the deadline, the quota, the policy.
 
 | Status | Body | When |
 |---|---|---|
 | 400 | `{"error": "invalid_deadline"}` | `X-Lab-Deadline` is malformed or repeated. Sent before the body is read |
 | 422 | `{"error": "invalid_request", "fields": [...]}` | `fields` is the sorted names of the known fields that failed, or `[]` if the body isn't a JSON object in UTF-8 or the content type isn't JSON |
 | 504 | `{"error": "deadline_exceeded"}` | The deadline had passed by the time the body was read. No `Retry-After`, because the same deadline can't succeed later |
+| 403 | `{"error": "priority_not_allowed"}` | An `interactive` request from a caller whose quota allows only `batch`. No `Retry-After` |
+| 429 | `{"error": "over_quota"}` | The caller is over its own quota. `Retry-After` says how long to wait. It is missing if the request is larger than the whole quota, because waiting doesn't help |
 | 503 | `{"error": "over_capacity"}` | The policy rejected the request. `Retry-After` is the decision's `retry_after_s`, or 1 |
 | 500 | `{"error": "internal"}` | The policy raised, or the request failed before its stream started |
 
 A 400 or 422 is sent before the policy is asked, so it changes no metrics and logs nothing.
 Every other request is counted once by final status and logged once. A 504 counts as
-`deadline_exceeded`. It reaches neither the policy nor the backend, so it isn't counted as
-an admission decision. A deadline that passes after admission ends the stream instead, as
+`deadline_exceeded`, and a 403 or 429 as `rejected_quota`. Those three reach neither the
+policy nor the backend, so they aren't counted as admission decisions. A deadline that passes after admission ends the stream instead, as
 described in [Streaming an admitted request](#streaming-an-admitted-request). The app raises
 `lab_inflight_tokens` when a request is admitted. The stream's cleanup lowers it and
 releases the reservation. If the request fails or is cancelled before the stream takes
@@ -175,6 +180,77 @@ a huge prompt, but only after the whole body has been read into memory. An absol
 includes the time a request spends on the network, but the client's and the server's clocks
 must roughly agree. If the client's clock is behind, live requests expire early. If it is
 ahead, the engine keeps working after the client has given up.
+
+### Caller quotas
+
+The policy protects the engine. It doesn't stop one caller from using the whole budget, or
+a batch caller from sending `interactive` traffic. `admission/quotas.py` limits each caller
+before the policy is asked, so a caller over its quota never consumes service capacity. The
+two rejections are distinct: `429` means this caller sent too much, `503` means the service
+is full.
+
+**`X-Lab-Caller` is declared by the client and not authenticated.** Anyone who can reach the
+service can use a listed caller's name and quota. Quotas protect against mistakes and noisy
+neighbours, not attackers. `read_caller(values)` accepts exactly one value of 1 to 64
+characters of `[A-Za-z0-9._-]`. Anything else, including a missing or repeated header, is
+the caller `anonymous`, not an error.
+
+`QuotaBook.from_toml(path, clock)` loads the quotas from a TOML file, which `LAB_QUOTA_FILE`
+is meant to name. `composition.build_app` doesn't load it yet, so **`LAB_QUOTA_FILE` has no
+effect on the running service**. For now, only code that passes `quotas` to `create_app` gets
+them. [config/quotas.example.toml](config/quotas.example.toml) is a complete example. Two of
+its tables:
+
+```toml
+[default]
+tokens_per_minute = 20000
+max_concurrency = 4
+max_priority = "interactive"
+
+[callers.demo-nightly-batch]
+tokens_per_minute = 60000
+max_concurrency = 8
+max_priority = "batch"
+```
+
+`[default]` is required, and so are all three keys in every table. A bad value, an unknown
+key or table, a caller name that breaks the header's rule or an unreadable file raises
+`SettingsError` naming `LAB_QUOTA_FILE` and the problem.
+
+**Unlisted callers share one quota.** Every caller without a table draws on the same
+`[default]` token bucket and concurrency count. The client picks its own name, so a quota
+per unlisted name could be escaped by changing the name on each request, and memory would
+grow with every new name.
+
+`check(caller, estimate, priority)` returns a `Decision`. An admission takes
+`estimate_tokens(request)` from the caller's bucket and one concurrency slot. A rejection
+takes nothing. The checks run in order, and the first match is the reason in the log record:
+
+| Reason | Status | `Retry-After` |
+|---|---|---|
+| `priority_not_allowed` | 403 | none |
+| `request_exceeds_quota`: larger than `tokens_per_minute`, so it can never fit | 429 | none |
+| `quota_concurrency_full` | 429 | 1, because when a slot will free up isn't known |
+| `quota_tokens_exhausted` | 429 | whole seconds until enough tokens refill, rounded up |
+
+The bucket holds up to `tokens_per_minute`, starts full and refills continuously on the
+injected clock. If the clock moves backwards, nothing is added or removed. A bucket that is
+short by at most one millisecond of refill counts as full enough, so a caller that waits
+exactly `Retry-After` seconds isn't refused because of float rounding in the time.
+
+`release(caller, refund_tokens=0)` frees the slot, and the app calls it exactly once per
+request that passed the check. When the stream ends, in any way, nothing is refunded. When
+the policy rejects the request or raises, or the request fails or is cancelled before its
+stream takes over, the tokens are refunded too, because no work was done.
+
+Trade-offs: callers are charged for `max_tokens`, not for what was generated, so one that
+asks for long outputs and stops early runs out sooner than its output suggests. A full bucket
+can be spent at once and refills meanwhile, so a caller can use nearly twice
+`tokens_per_minute` within one minute. One noisy unlisted caller can use up the shared quota
+for all the others, until it or they get a table of their own. Usage lives in the process's
+memory, so a restart fills every bucket and each replica counts separately. The caller name
+is never a metric label and isn't in the log record, so neither shows which caller was
+rejected.
 
 ### Policies
 
@@ -304,7 +380,7 @@ given:
 | Metric | Type | Labels | Meaning |
 |---|---|---|---|
 | `lab_admission_decisions_total` | counter | `decision`: `admitted`, `rejected` | Policy decisions |
-| `lab_requests_total` | counter | `status`: `ok`, `rejected_capacity`, `deadline_exceeded`, `cancelled`, `error` | Each request once, by final status |
+| `lab_requests_total` | counter | `status`: `ok`, `rejected_capacity`, `rejected_quota`, `deadline_exceeded`, `cancelled`, `error` | Each request once, by final status |
 | `lab_ttft_seconds` | histogram | `backend` | Handler start to first token, for any stream that produced one |
 | `lab_tpot_seconds` | histogram | `backend` | `(last - first) / (tokens - 1)`, for `ok` streams with at least 2 tokens |
 | `lab_inflight_tokens` | gauge | | Estimated tokens admitted and not yet released |
@@ -645,7 +721,7 @@ python -m lab_serving.bench --concurrency 1,4,16,64 --requests 50 --setting admi
 | `--out` | `results/` here | Created if needed |
 | `--prompts` | `bench/prompts.jsonl` here | |
 | `--priority` | `interactive` | `interactive` or `batch` |
-| `--caller` | none | Sent as `X-Lab-Caller`. The service ignores it for now |
+| `--caller` | none | Sent as `X-Lab-Caller`. The running service applies no quotas yet |
 | `--seed` | `0` | Seeds the retry jitter |
 | `--setting KEY=VALUE` | none | Recorded in `meta.settings`. Repeatable |
 

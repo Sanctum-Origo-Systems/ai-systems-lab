@@ -1,0 +1,30 @@
+# Example quota file for the admission service. All caller names are fictitious.
+#
+# Every table needs all three keys:
+#   tokens_per_minute  estimated prompt tokens plus max_tokens, refilled continuously
+#   max_concurrency    requests in flight at once
+#   max_priority       "interactive" allows both classes, "batch" only batch requests
+#
+# A name is 1 to 64 characters of A-Z a-z 0-9 . _ - and is matched against X-Lab-Caller.
+
+# One quota shared by every caller that has no table below, including "anonymous".
+[default]
+tokens_per_minute = 20000
+max_concurrency = 4
+max_priority = "interactive"
+
+[callers.demo-chat]
+tokens_per_minute = 120000
+max_concurrency = 16
+max_priority = "interactive"
+
+[callers.demo-nightly-batch]
+tokens_per_minute = 60000
+max_concurrency = 8
+max_priority = "batch"
+
+# A name with a dot needs quotes.
+[callers."demo.search"]
+tokens_per_minute = 30000
+max_concurrency = 4
+max_priority = "interactive"
