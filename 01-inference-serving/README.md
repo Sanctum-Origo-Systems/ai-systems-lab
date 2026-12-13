@@ -134,18 +134,18 @@ The `memory` queue belongs to one process. A worker or autoscaler started with t
 A missing required variable, a value or combination outside the choices, a quota file that
 can't be used, or a URL or region that a client refuses raises `SettingsError` at startup
 naming the variable, so a bad combination fails before the service takes traffic.
-`build_backend` looks the backend up in `BACKEND_BUILDERS`, which registers `fake`, `vllm` and `bedrock`. The vllm
-builder serves local and EC2 deployments alike; only `LAB_VLLM_BASE_URL` differs.
-`LAB_VLLM_MODEL` is vLLM's `--served-model-name` and goes out as `model` in every
-request, and `LAB_VLLM_MAX_MODEL_LEN` becomes the backend's `max_context_tokens`. The
-bedrock builder calls the model that `LAB_BEDROCK_MODEL_ID` names in `LAB_AWS_REGION`,
-and `LAB_BEDROCK_MAX_CONTEXT_TOKENS` becomes its `max_context_tokens`. The fake backend
-uses a Qwen2.5-7B-shaped KV cache (57,344 bytes per token) sized by
-`LAB_FAKE_KV_BUDGET_TOKENS` (default 4,096), with `LAB_FAKE_MAX_NUM_SEQS` (default 8) and
-`LAB_FAKE_STEP_MS` (default 10). The defaults are deliberately small, so preemption and
-admission pressure show up in tests and demos. Building the SQS and S3 adapters and the
-bedrock backend only creates boto3 clients, and building the vllm backend only creates an
-`httpx.AsyncClient`. None of them makes a network call until first use.
+`build_backend` looks the backend up in `BACKEND_BUILDERS`, which registers `fake`, `vllm` and
+`bedrock`. The vllm builder serves local and EC2 deployments alike; only `LAB_VLLM_BASE_URL`
+differs. `LAB_VLLM_MODEL` is vLLM's `--served-model-name` and goes out as `model` in every
+request, and `LAB_VLLM_MAX_MODEL_LEN` becomes the backend's `max_context_tokens`. The bedrock
+builder calls the model that `LAB_BEDROCK_MODEL_ID` names in `LAB_AWS_REGION`, and
+`LAB_BEDROCK_MAX_CONTEXT_TOKENS` becomes its `max_context_tokens`. The fake backend uses a
+Qwen2.5-7B-shaped KV cache (57,344 bytes per token) sized by `LAB_FAKE_KV_BUDGET_TOKENS`
+(default 4,096), with `LAB_FAKE_MAX_NUM_SEQS` (default 8) and `LAB_FAKE_STEP_MS` (default 10).
+The defaults are deliberately small, so preemption and admission pressure show up in tests and
+demos. Building the SQS and S3 adapters and the bedrock backend only creates boto3 clients, and
+building the vllm backend only creates an `httpx.AsyncClient`. None of them makes a network
+call until first use.
 
 ## Admission
 

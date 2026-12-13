@@ -154,6 +154,13 @@ def test_a_value_out_of_range_names_its_variable(monkeypatch, variable, value):
         load_settings(ServingSettings)
 
 
+@pytest.mark.parametrize("field", ["autoscaler_max_replicas", "autoscaler_cooldown_s"])
+def test_zero_is_allowed_where_it_means_off(monkeypatch, field):
+    """No GPU server at all, and no wait before scaling down."""
+    monkeypatch.setenv(f"LAB_{field}".upper(), "0")
+    assert getattr(load_settings(ServingSettings), field) == 0
+
+
 @pytest.mark.parametrize(
     ("low", "high", "above", "equal"),
     [
@@ -438,6 +445,12 @@ async def test_a_growing_queue_scales_up_in_dry_run(scaler):
     assert scaler.waits == [15] * 4
     # Both may block, so neither is called on the event loop.
     assert scaler.blocking_calls == ["approximate_depth", "set_desired"] * 4
+
+
+async def test_it_ticks_at_the_configured_interval(scaler):
+    await scaler.run(nothing, autoscaler_interval_s=7)
+    assert scaler.waits == [7, 7]
+    assert scaler.decisions == [(0, 0), (7, 0)]
 
 
 async def test_it_goes_back_to_0_once_the_queue_was_empty_for_the_cooldown(scaler):
@@ -786,6 +799,22 @@ def test_main_runs_the_real_loop_until_sigterm(monkeypatch, port, entrypoint, se
         assert [json.loads(line)["desired"] for line in written] == [0]
     else:
         assert written == []
+
+
+@pytest.mark.parametrize(("entrypoint", "service"), SERVICES)
+def test_main_logs_json_under_the_services_name(monkeypatch, port, entrypoint, service, capsys):
+    monkeypatch.setenv("LAB_SERVICE_NAME", "demo-service")
+
+    async def loop(*args, **kwargs):
+        logging.getLogger("lab_serving").info("loop started")
+
+    monkeypatch.setattr(service, "run", loop)
+
+    assert entrypoint.main() == 0
+    [line] = [
+        json.loads(line) for line in capsys.readouterr().err.splitlines() if "loop started" in line
+    ]
+    assert (line["service"], line["msg"]) == ("demo-service", "loop started")
 
 
 @pytest.mark.parametrize(
