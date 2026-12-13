@@ -1,12 +1,11 @@
 """Offline guards on 01-serving's IAM: no terraform binary, AWS or network needed.
 
 The test reads every inline policy statement out of the .tf source, works out which
-role it lands on and which inference_backend or admission_exec_enabled guard it depends
-on, and checks the resulting grants per role against the spec.
+role it lands on and which inference_backend, admission_exec_enabled or enable_tracing
+guard it depends on, and checks the resulting grants per role against the spec.
 
-The ECS roles' tests read iam.tf. The whole-root guards read every .tf file in the root,
-so a role, policy or wildcard added to any other file is caught too. The GPU role's own
-grants are checked in test_serving_gpu.py.
+Policies are read from every .tf file in the root, so a role, policy or wildcard added to
+any file is caught. The GPU role's own grants are checked in test_serving_gpu.py.
 """
 
 import re
@@ -41,17 +40,22 @@ EXEC_CHANNELS = {
     "ssmmessages:OpenControlChannel",
     "ssmmessages:OpenDataChannel",
 }
+# The collector sidecar's actions, on every task role. X-Ray's has no resource-level
+# permissions either, and exists only with enable_tracing.
+WRITE_METRICS = "aps:RemoteWrite"
+WRITE_TRACES = "xray:PutTraceSegments"
 ALWAYS = {
     "execution": EXECUTION_ACTIONS,
-    "admission": {"sqs:SendMessage"} | JOB_OBJECTS,
+    "admission": {"sqs:SendMessage", WRITE_METRICS} | JOB_OBJECTS,
     "worker": {
         "sqs:ReceiveMessage",
         "sqs:DeleteMessage",
         "sqs:ChangeMessageVisibility",
         "sqs:GetQueueAttributes",
+        WRITE_METRICS,
     }
     | JOB_OBJECTS,
-    "autoscaler": {"sqs:GetQueueAttributes"},
+    "autoscaler": {"sqs:GetQueueAttributes", WRITE_METRICS},
 }
 EXPECTED = {
     "vllm": {**ALWAYS, "autoscaler": ALWAYS["autoscaler"] | {SCALE}},
@@ -68,6 +72,8 @@ TASK_RESOURCES = {
     "bedrock": ["var.bedrock_model_arn"],
     "autoscaling": ["aws_autoscaling_group.gpu.arn"],
     "ssmmessages": ['"*"'],
+    "aps": ["aws_prometheus_workspace.serving.arn"],
+    "xray": ['"*"'],
 }
 
 
@@ -186,6 +192,7 @@ class Statement:
     roles: tuple[str, ...]
     backend: str | None  # the inference_backend the statement exists for, or None if always
     exec_only: bool  # exists only when admission_exec_enabled is true
+    tracing_only: bool  # exists only when enable_tracing is true
     entries: dict
 
     @property
@@ -198,26 +205,29 @@ class Statement:
 
 
 EXEC_GUARD = re.compile(r"var\.admission_exec_enabled\s*\?\s*1\s*:\s*0")
+# toset([...]), alone or behind an inference_backend or enable_tracing condition.
+FOR_EACH = re.compile(
+    r'(?P<guard>(?:var\.inference_backend\s*==\s*"(?P<backend>\w+)"|(?P<tracing>var\.enable_tracing))\s*\?\s*)?'
+    r"toset\((?P<keys>\[[^\]]*\])\)(?(guard)\s*:\s*toset\(\[\s*\]\))"
+)
 
 
-def _guard(entries: dict[str, str]) -> tuple[str | None, list[str] | None, bool]:
-    """(backend, for_each keys, exec_only) of a policy resource's count or for_each guard."""
+def _guard(entries: dict[str, str]) -> tuple[str | None, list[str] | None, bool, bool]:
+    """(backend, for_each keys, exec_only, tracing_only) of a policy's count or for_each."""
     if "count" in entries:
         if EXEC_GUARD.fullmatch(entries["count"]):
-            return None, None, True
+            return None, None, True, False
         match = re.fullmatch(
             r'var\.inference_backend\s*==\s*"(\w+)"\s*\?\s*1\s*:\s*0', entries["count"]
         )
         assert match, f"unrecognised count guard: {entries['count']}"
-        return match[1], None, False
+        return match[1], None, False, False
     if "for_each" in entries:
-        match = re.fullmatch(
-            r'var\.inference_backend\s*==\s*"(\w+)"\s*\?\s*toset\((\[[^\]]*\])\)\s*:\s*toset\(\[\s*\]\)',
-            entries["for_each"],
-        )
+        match = FOR_EACH.fullmatch(entries["for_each"])
         assert match, f"unrecognised for_each guard: {entries['for_each']}"
-        return match[1], [_literal(key) for key in _items(match[2])], False
-    return None, None, False
+        keys = [_literal(key) for key in _items(match["keys"])]
+        return match["backend"], keys, False, match["tracing"] is not None
+    return None, None, False, False
 
 
 def _roles(role: str, keys: list[str] | None) -> tuple[str, ...]:
@@ -235,19 +245,27 @@ def _policy_statements(source: str) -> list[Statement]:
     statements = []
     for header, body in _blocks(source, r'resource\s+"aws_iam_role_policy"\s+"(\w+)"'):
         entries = _entries(body)
-        backend, keys, exec_only = _guard(entries)
+        backend, keys, exec_only, tracing_only = _guard(entries)
         roles = _roles(entries["role"], keys)
         for statement in _statements(body):
-            statements.append(Statement(header[1], roles, backend, exec_only, statement))
+            statements.append(
+                Statement(header[1], roles, backend, exec_only, tracing_only, statement)
+            )
     return statements
 
 
-def _grants(backend: str, exec_enabled: bool = False) -> dict[str, set[str]]:
+def _ecs_statements() -> list[Statement]:
+    """Every statement in the root on the execution role or a task role."""
+    return [s for s in _policy_statements(_root_source()) if s.roles != ("gpu",)]
+
+
+def _grants(backend: str, exec_enabled: bool = False, tracing: bool = False) -> dict[str, set[str]]:
     grants = {role: set() for role in ROLES}
-    for statement in _policy_statements(_source()):
-        if statement.backend in (None, backend) and (exec_enabled or not statement.exec_only):
-            for role in statement.roles:
-                grants[role] |= set(statement.actions)
+    for s in _ecs_statements():
+        switched_off = (s.exec_only and not exec_enabled) or (s.tracing_only and not tracing)
+        if s.backend in (None, backend) and not switched_off:
+            for role in s.roles:
+                grants[role] |= set(s.actions)
     return grants
 
 
@@ -270,15 +288,29 @@ def _is_gpu_session(s: Statement) -> bool:
     return s.roles == ("gpu",) and sorted(s.actions) == sorted(EXEC_CHANNELS)
 
 
-STAR_ALLOWED = (_is_ecr_token, _is_exec_channels, _is_gpu_ecr_token, _is_gpu_session)
+def _is_write_traces(s: Statement) -> bool:
+    """The sidecar's X-Ray grant on the three task roles, guarded by enable_tracing."""
+    guarded = s.tracing_only and not s.exec_only and s.backend is None
+    named = s.policy == "write_traces" and s.roles == SERVICES
+    return named and guarded and s.actions == [WRITE_TRACES]
+
+
+STAR_ALLOWED = (
+    _is_ecr_token,
+    _is_exec_channels,
+    _is_gpu_ecr_token,
+    _is_gpu_session,
+    _is_write_traces,
+)
 
 
 def _wildcards(source: str) -> list[str]:
-    """Every wildcard action, and every bare "*" resource outside the four allowed statements.
+    """Every wildcard action, and every bare "*" resource outside the five allowed statements.
 
     Only the ECR token statements on the execution and gpu roles, the ECS Exec channel
-    statement on the admission task role and the Session Manager channel statement on the
-    gpu role may use a bare "*" resource: none has resource-level permissions.
+    statement on the admission task role, the Session Manager channel statement on the gpu
+    role and the write_traces statement on the task roles may use a bare "*" resource: none
+    has resource-level permissions.
     """
     found = []
     for s in _policy_statements(source):
@@ -321,7 +353,7 @@ def test_wildcard_scan_catches_star_actions_and_resources():
     assert _wildcards(source) == ["bad: action s3:*", 'bad: resource "*"']
 
 
-def test_only_bare_star_resources_are_the_four_named_statements():
+def test_only_bare_star_resources_are_the_five_named_statements():
     starred = [s for s in _policy_statements(_root_source()) if '"*"' in s.resources]
     assert all(s.resources == ['"*"'] for s in starred)
     found = [(s.policy, s.roles, s.backend, s.exec_only, sorted(s.actions)) for s in starred]
@@ -330,7 +362,9 @@ def test_only_bare_star_resources_are_the_four_named_statements():
         ("execution", ("execution",), None, False, ["ecr:GetAuthorizationToken"]),
         ("gpu", ("gpu",), None, False, ["ecr:GetAuthorizationToken"]),
         ("gpu", ("gpu",), None, False, sorted(EXEC_CHANNELS)),
+        ("write_traces", SERVICES, None, False, [WRITE_TRACES]),
     ]
+    assert [s.policy for s in starred if s.tracing_only] == ["write_traces"]
 
 
 def _exec_grant(role: str = "admission", extra_action: str = "", guarded: bool = True) -> str:
@@ -388,12 +422,43 @@ def test_wildcard_scan_allows_the_gpu_grants_only_as_specified():
     assert _wildcards(_star_grant(gpu, token | {"ecr:BatchGetImage"})) == flagged
 
 
+def _traces_grant(
+    name: str = "write_traces",
+    actions: tuple[str, ...] = (WRITE_TRACES,),
+    for_each: str = 'var.enable_tracing ? toset(["admission", "worker", "autoscaler"]) : toset([])',
+) -> str:
+    """The X-Ray grant, optionally renamed, widened or with another for_each."""
+    names = ", ".join(f'"{a}"' for a in actions)
+    return f"""
+    resource "aws_iam_role_policy" "{name}" {{
+      for_each = {for_each}
+      role     = aws_iam_role.task[each.key].id
+      policy = jsonencode({{
+        Statement = [
+          {{ Effect = "Allow", Action = [{names}], Resource = ["*"] }},
+        ]
+      }})
+    }}
+    """
+
+
+def test_wildcard_scan_allows_the_traces_grant_only_as_specified():
+    assert _wildcards(_traces_grant()) == []
+    flagged = ['write_traces: resource "*"']
+    assert _wildcards(_traces_grant(name="other")) == ['other: resource "*"']
+    assert _wildcards(_traces_grant(actions=(WRITE_TRACES, "xray:GetTraceSummaries"))) == flagged
+    unguarded = 'toset(["admission", "worker", "autoscaler"])'
+    assert _wildcards(_traces_grant(for_each=unguarded)) == flagged
+    by_backend = f'var.inference_backend == "vllm" ? {unguarded} : toset([])'
+    assert _wildcards(_traces_grant(for_each=by_backend)) == flagged
+
+
 def test_exec_grant_is_one_count_guarded_policy_on_the_admission_task_role():
     header = r'resource\s+"aws_iam_role_policy"\s+"admission_exec"'
     entries = _entries(_block(_source(), header))
     assert EXEC_GUARD.fullmatch(entries["count"]), entries["count"]
     assert entries["role"] == 'aws_iam_role.task["admission"].id'
-    exec_statements = [s for s in _policy_statements(_source()) if s.exec_only]
+    exec_statements = [s for s in _ecs_statements() if s.exec_only]
     assert [s.policy for s in exec_statements] == ["admission_exec"]
     assert all(_is_exec_channels(s) for s in exec_statements)
 
@@ -427,7 +492,7 @@ def test_iam_surface_is_only_roles_inline_policies_and_the_gpu_profile():
     assert "inline_policy" not in root
     assert _names(root, "aws_iam_role") == ["execution", "gpu", "task"]
     assert _names(root, "aws_iam_instance_profile") == ["gpu"]
-    # The ECS grants below are read from iam.tf, so no policy but the gpu one may be elsewhere.
+    # Only the gpu policy and the collector sidecar's two policies are outside iam.tf.
     ecs_policies = [
         "admission",
         "admission_exec",
@@ -438,7 +503,8 @@ def test_iam_surface_is_only_roles_inline_policies_and_the_gpu_profile():
         "worker",
     ]
     assert _names(_source(), "aws_iam_role_policy") == ecs_policies
-    assert _names(root, "aws_iam_role_policy") == sorted([*ecs_policies, "gpu"])
+    sidecar_policies = ["write_metrics", "write_traces"]
+    assert _names(root, "aws_iam_role_policy") == sorted([*ecs_policies, "gpu", *sidecar_policies])
     (gpu_roles,) = {s.roles for s in _policy_statements(root) if s.policy == "gpu"}
     assert gpu_roles == ("gpu",)
     task = _entries(_block(_source(), r'resource\s+"aws_iam_role"\s+"task"'))
@@ -456,17 +522,25 @@ def test_exec_adds_only_the_channel_actions_to_admission(backend):
     assert _grants(backend, exec_enabled=True) == expected
 
 
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_tracing_adds_only_the_xray_write_action_to_the_task_roles(backend):
+    expected = {role: set(actions) for role, actions in EXPECTED[backend].items()}
+    for service in SERVICES:
+        expected[service].add(WRITE_TRACES)
+    assert _grants(backend, tracing=True) == expected
+
+
 @pytest.mark.parametrize("exec_enabled", [False, True])
 @pytest.mark.parametrize("backend", BACKENDS)
 def test_no_task_role_has_ecr_or_logs_actions(backend, exec_enabled):
     for service in SERVICES:
-        grants = _grants(backend, exec_enabled)[service]
+        grants = _grants(backend, exec_enabled, tracing=True)[service]
         leaked = [a for a in grants if a.startswith(("ecr:", "logs:"))]
         assert leaked == [], service
 
 
 def test_execution_role_pulls_one_repository_and_writes_three_log_groups():
-    statements = [s for s in _policy_statements(_source()) if s.roles == ("execution",)]
+    statements = [s for s in _ecs_statements() if "execution" in s.roles]
     by_resource = {tuple(s.resources): set(s.actions) for s in statements}
     log_streams = tuple(
         f'"${{aws_cloudwatch_log_group.service["{service}"].arn}}:*"' for service in SERVICES
@@ -483,7 +557,7 @@ def test_execution_role_pulls_one_repository_and_writes_three_log_groups():
 
 
 def test_task_statements_are_scoped_to_their_own_resources():
-    for s in _policy_statements(_source()):
+    for s in _ecs_statements():
         if s.roles == ("execution",):
             continue
         services = {a.split(":")[0] for a in s.actions}
@@ -522,14 +596,19 @@ def test_bedrock_is_granted_only_to_admission_and_worker_when_backend_is_bedrock
 
 
 def test_only_backend_specific_statements_are_guarded():
-    for s in _policy_statements(_source()):
+    for s in _ecs_statements():
         backend_specific = {SCALE, BEDROCK} & set(s.actions)
         assert (s.backend is not None) == bool(backend_specific), s.policy
 
 
 def test_only_exec_channel_statements_are_guarded_by_admission_exec_enabled():
-    for s in _policy_statements(_source()):
+    for s in _ecs_statements():
         assert s.exec_only == bool(EXEC_CHANNELS & set(s.actions)), s.policy
+
+
+def test_only_the_xray_statement_is_guarded_by_enable_tracing():
+    for s in _ecs_statements():
+        assert s.tracing_only == any(a.startswith("xray:") for a in s.actions), s.policy
 
 
 # ---------------------------------------------------------------------------

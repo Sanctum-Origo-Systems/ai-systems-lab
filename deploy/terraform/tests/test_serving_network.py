@@ -520,7 +520,10 @@ def test_network_variables_have_no_default(name):
 
 SERVICES = ("admission", "worker", "autoscaler")
 NON_ROOT_USER = "10001:10001"
+SIDECAR_USER = "4317:4317"
+SIDECAR = re.compile(r'local\.adot_container\["(\w+)"\]')
 IMAGE_FORM = re.compile(r'"\$\{var\.(\w+)\}@\$\{var\.(\w+)\}"')
+SIDECAR_IMAGE = '"public.ecr.aws/aws-observability/aws-otel-collector@${var.adot_image_digest}"'
 CONTAINER_INSIGHTS_RULE = "CKV_AWS_65"
 FAKE_DIGEST = "sha256:" + "0123456789abcdef" * 4
 FAKE_REPOSITORY_URL = "111111111111.dkr.ecr.us-east-1.amazonaws.com/ai-systems-lab-01"
@@ -564,18 +567,38 @@ def _task_definitions() -> dict[str, str]:
 
 
 def _containers(task_definition: str) -> list[dict[str, str]]:
-    """Each container object in a task definition's jsonencode'd container_definitions."""
+    """Each container in a task definition's jsonencode'd container_definitions.
+
+    A container is written in place or as local.adot_container["<service>"], the sidecar.
+    """
     match = re.search(r"container_definitions\s*=\s*jsonencode\(\s*\[", task_definition)
     assert match, "container_definitions must be written as jsonencode([...]) so it can be read"
-    return [_object(item) for item in _items(task_definition[match.end() - 1 :])]
+    items = _items(task_definition[match.end() - 1 :])
+    return [_sidecar(m[1]) if (m := SIDECAR.fullmatch(item)) else _object(item) for item in items]
+
+
+def _sidecar(service: str) -> dict[str, str]:
+    """The container that local.adot_container holds for every service in SERVICES."""
+    assert service in SERVICES, service
+    source = _strip_comments((ROOT / "observability.tf").read_text())
+    containers = _entries(_block(source, r"(?m)^locals"))["adot_container"]
+    each = r"\{\s*for service, config in local\.adot_config : service => (\{.*\})\s*\}"
+    match = re.fullmatch(each, containers, re.DOTALL)
+    assert match, "adot_container must map each service to one container object"
+    return _object(match[1])
+
+
+def _pair(task_definition: str, service: str) -> tuple[dict[str, str], dict[str, str]]:
+    """(service container, sidecar). Fails on a third container, or on another order."""
+    containers = _containers(task_definition)
+    names = [_unquote(container["name"]) for container in containers]
+    assert names == [service, "adot"], f"{service} has containers {names}"
+    assert f'local.adot_container["{service}"]' in task_definition, "another service's sidecar"
+    return containers[0], containers[1]
 
 
 def _container(service: str) -> dict[str, str]:
-    containers = _containers(_task_definitions()[service])
-    assert len(containers) == 1, f"{service} must define exactly one container"
-    (container,) = containers
-    assert _unquote(container["name"]) == service
-    return container
+    return _pair(_task_definitions()[service], service)[0]
 
 
 def _network(service: str) -> dict[str, str]:
@@ -583,12 +606,12 @@ def _network(service: str) -> dict[str, str]:
 
 
 def _image_problems(source: str) -> list[str]:
-    """Every image value that is not `"${var.<repository>}@${var.<digest>}"`.
+    """Every image value that is not `"${var.<repository>}@${var.<digest>}"` or the sidecar's.
 
     Anything else, a literal tag such as :latest included, is reported.
     """
     images = re.findall(r'(?m)^\s*"?image"?\s*=\s*(.+?)\s*$', source)
-    return [image for image in images if not IMAGE_FORM.fullmatch(image)]
+    return [i for i in images if not IMAGE_FORM.fullmatch(i) and i != SIDECAR_IMAGE]
 
 
 def test_no_resource_assigns_a_public_ip():
@@ -620,13 +643,44 @@ def test_worker_and_autoscaler_are_always_read_only_and_admission_follows_exec()
 
 
 @pytest.mark.parametrize("service", SERVICES)
-def test_container_runs_as_non_root_and_drops_all_capabilities(service):
-    container = _container(service)
-    assert _unquote(container["user"]) == NON_ROOT_USER
-    capabilities = _object(_object(container["linuxParameters"])["capabilities"])
-    assert [_unquote(c) for c in _items(capabilities["drop"])] == ["ALL"]
-    assert "add" not in capabilities
-    assert "privileged" not in container
+def test_task_has_the_service_container_then_the_sidecar_and_no_third(service):
+    task_definition = _task_definitions()[service]
+    _pair(task_definition, service)
+    sidecar = f'local.adot_container["{service}"],'
+    assert task_definition.count(sidecar) == 1
+    other = next(s for s in SERVICES if s != service)
+    for changed in (
+        f'{sidecar}\n{{ name = "extra" }},',
+        f"{sidecar}\n{sidecar}",
+        f'local.adot_container["{other}"],',
+        "",
+    ):
+        with pytest.raises(AssertionError):
+            _pair(task_definition.replace(sidecar, changed), service)
+
+
+@pytest.mark.parametrize("service", SERVICES)
+def test_containers_run_as_non_root_and_drop_all_capabilities(service):
+    pair = _pair(_task_definitions()[service], service)
+    for container, user in zip(pair, (NON_ROOT_USER, SIDECAR_USER), strict=True):
+        assert _unquote(container["user"]) == user
+        capabilities = _object(_object(container["linuxParameters"])["capabilities"])
+        assert [_unquote(c) for c in _items(capabilities["drop"])] == ["ALL"]
+        assert "add" not in capabilities
+        assert "privileged" not in container
+
+
+@pytest.mark.parametrize("service", SERVICES)
+def test_only_the_service_container_is_essential(service):
+    container, sidecar = _pair(_task_definitions()[service], service)
+    assert (container["essential"], sidecar["essential"]) == ("true", "false")
+
+
+@pytest.mark.parametrize("service", SERVICES)
+def test_sidecar_is_read_only_with_no_mounts_and_no_ports(service):
+    _, sidecar = _pair(_task_definitions()[service], service)
+    assert sidecar["readonlyRootFilesystem"] == "true"
+    assert {"mountPoints", "volumesFrom", "portMappings"} & set(sidecar) == set()
 
 
 def test_no_container_is_privileged_and_admission_has_an_init_process():
@@ -652,11 +706,13 @@ def test_container_runs_its_service_module(service):
 
 
 @pytest.mark.parametrize("service", SERVICES)
-def test_image_is_the_repository_at_a_digest_variable(service):
-    match = IMAGE_FORM.fullmatch(_container(service)["image"])
-    assert match, _container(service)["image"]
+def test_images_are_a_repository_at_a_digest_variable(service):
+    container, sidecar = _pair(_task_definitions()[service], service)
+    match = IMAGE_FORM.fullmatch(container["image"])
+    assert match, container["image"]
     assert (match[1], match[2]) == ("ecr_repository_url", "serving_image_digest")
-    for name in match.groups():
+    assert sidecar["image"] == SIDECAR_IMAGE
+    for name in (*match.groups(), "adot_image_digest"):
         assert "default" not in _entries(_variable(name)), name
 
 
@@ -672,12 +728,15 @@ def test_image_scan_rejects_tags_and_literals():
       image = "111111111111.dkr.ecr.us-east-1.amazonaws.com/ai-systems-lab-01:v1"
       "image" = "${var.ecr_repository_url}@${var.serving_image_digest}:latest"
       image = local.image
+      image = "public.ecr.aws/aws-observability/aws-otel-collector@${var.adot_image_digest}"
+      image = "public.ecr.aws/aws-observability/aws-otel-collector:latest"
     """
     assert _image_problems(source) == [
         '"${var.ecr_repository_url}:latest"',
         '"111111111111.dkr.ecr.us-east-1.amazonaws.com/ai-systems-lab-01:v1"',
         '"${var.ecr_repository_url}@${var.serving_image_digest}:latest"',
         "local.image",
+        '"public.ecr.aws/aws-observability/aws-otel-collector:latest"',
     ]
 
 
@@ -781,8 +840,10 @@ def test_container_env_comes_from_the_service_variable(service):
     assert variable["type"] == "map(string)"
     assert variable["default"] == "{}"
     # A for expression over a map iterates in key order, so the list is sorted by name.
+    # tracing_env is empty unless enable_tracing; see test_serving_observability.py.
+    env = rf'merge\(local\.container_env\["{service}"\], local\.tracing_env\)'
     pattern = (
-        rf'\[\s*for\s+(\w+)\s*,\s*(\w+)\s+in\s+local\.container_env\["{service}"\]\s*:'
+        rf"\[\s*for\s+(\w+)\s*,\s*(\w+)\s+in\s+{env}\s*:"
         r"\s*\{\s*name\s*=\s*\1\s*,\s*value\s*=\s*\2\s*\}\s*\]"
     )
     environment = _container(service)["environment"]
