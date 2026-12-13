@@ -3,6 +3,7 @@
 import asyncio
 import json
 import logging
+import math
 import os
 from pathlib import Path
 
@@ -696,9 +697,12 @@ def test_a_finished_stream_frees_the_slot_but_refunds_nothing():
     # A full refill takes a minute, and the stream only a few seconds.
     lab = Lab(demo=quota(tokens=COST, concurrency=1))
     assert lab.run("demo").status == 200
-    assert lab.clock.now() < START + 10
+    elapsed = lab.clock.now() - START
+    assert elapsed < 10
     lab.assert_no_slot_held("demo")
-    assert lab.quotas.check("demo", COST, "interactive").reason == "quota_tokens_exhausted"
+    # The whole wait is still ahead, so not even one token came back.
+    full_wait = tokens_exhausted(math.ceil(60 - elapsed))
+    assert lab.quotas.check("demo", COST, "interactive") == full_wait
 
 
 def test_a_metric_that_fails_cannot_leak_the_slot(monkeypatch):
