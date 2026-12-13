@@ -73,6 +73,26 @@ curl -i http://127.0.0.1:8080/v1/generate \
 The second request gets a `503` with a `Retry-After` header and the body
 `{"error": "over_capacity"}`. Once the first one finishes, the same request is admitted.
 
+To try [per-caller quotas](#caller-quotas), start the service with the example quota file:
+
+```bash
+LAB_QUOTA_FILE=01-inference-serving/config/quotas.example.toml make serve
+```
+
+`demo-nightly-batch` may only send batch work there, so this `interactive` request gets a
+`403`:
+
+```bash
+curl -i http://127.0.0.1:8080/v1/generate \
+  -H 'Content-Type: application/json' -H 'X-Lab-Caller: demo-nightly-batch' \
+  -d '{"prompt": "Describe a fictitious harbour.", "max_tokens": 50}'
+```
+
+`/v1/jobs` accepts jobs here too, but they stay `queued`. The default queue and object store
+are in this process's memory, where no worker can reach them, and they are lost when the
+service stops. Jobs finish only when the admission service and the worker share a real queue
+and bucket, which is what the workstream's compose file sets up (#97, not built yet).
+
 ## Configuration
 
 Every 01 service loads `ServingSettings` (`settings.py`) from `LAB_*` environment
@@ -95,13 +115,13 @@ environment.
 | `LAB_ADMISSION_MAX_WAITING`, `LAB_ADMISSION_MAX_KV_USAGE`, `LAB_ADMISSION_RETRY_AFTER_S` | `4`, `0.9`, `1` | | |
 | `LAB_TOKEN_BUDGET_TOKENS`, `LAB_TOKEN_BUDGET_CONCURRENCY` | `32768`, `32` | | |
 | `LAB_DISPATCH_CONCURRENCY` | `16` | | |
-| `LAB_QUOTA_FILE` | unset | | |
+| `LAB_QUOTA_FILE` | unset, so no quotas | path of a TOML file, see [Caller quotas](#caller-quotas) | |
 | `LAB_LOG_PAYLOADS` | `false` | | |
 
-A missing required variable, or a value outside the choices, raises `SettingsError`
-at startup naming the variable, so a bad combination fails before the service takes
-traffic. `build_backend` looks the backend up in `BACKEND_BUILDERS`, which registers
-`fake`, `vllm` and `bedrock`. The vllm
+A missing required variable, a value outside the choices, a quota file that can't be used,
+or a URL or region that a client refuses raises `SettingsError` at startup naming the
+variable, so a bad combination fails before the service takes traffic. `build_backend` looks
+the backend up in `BACKEND_BUILDERS`, which registers `fake`, `vllm` and `bedrock`. The vllm
 builder serves local and EC2 deployments alike; only `LAB_VLLM_BASE_URL` differs.
 `LAB_VLLM_MODEL` is vLLM's `--served-model-name` and goes out as `model` in every
 request, and `LAB_VLLM_MAX_MODEL_LEN` becomes the backend's `max_context_tokens`. The
@@ -206,11 +226,13 @@ neighbours, not attackers. `read_caller(values)` accepts exactly one value of 1 
 characters of `[A-Za-z0-9._-]`. Anything else, including a missing or repeated header, is
 the caller `anonymous`, not an error.
 
-`QuotaBook.from_toml(path, clock)` loads the quotas from a TOML file, which `LAB_QUOTA_FILE`
-is meant to name. `composition.build_app` doesn't load it yet, so **`LAB_QUOTA_FILE` has no
-effect on the running service**. For now, only code that passes `quotas` to `create_app` gets
-them. [config/quotas.example.toml](config/quotas.example.toml) is a complete example. Two of
-its tables:
+To turn quotas on, set `LAB_QUOTA_FILE` to the path of a TOML file. A relative path is
+relative to the directory the service starts in, which for `make serve` is the repository
+root. `composition.build_app` loads the file with `QuotaBook.from_toml(path, clock)` once, at
+startup, so a change to it needs a restart. Without the variable there are no quotas. If it
+is set but empty, startup fails, so a blank value can't turn quotas off unnoticed.
+[config/quotas.example.toml](config/quotas.example.toml) is a complete example. Two of its
+tables:
 
 ```toml
 [default]
@@ -881,7 +903,7 @@ python -m lab_serving.bench --concurrency 1,4,16,64 --requests 50 --setting admi
 | `--out` | `results/` here | Created if needed |
 | `--prompts` | `bench/prompts.jsonl` here | |
 | `--priority` | `interactive` | `interactive` or `batch` |
-| `--caller` | none | Sent as `X-Lab-Caller`. The running service applies no quotas yet |
+| `--caller` | none | Sent as `X-Lab-Caller`. Matters only if the service has a `LAB_QUOTA_FILE` |
 | `--seed` | `0` | Seeds the retry jitter |
 | `--setting KEY=VALUE` | none | Recorded in `meta.settings`. Repeatable |
 
