@@ -29,6 +29,7 @@ from lab_serving.autoscaler.actuator import (
     ScaleActuator,
     autoscaling_client,
 )
+from lab_serving.autoscaler.policy import ScalePolicy
 from lab_serving.backends.base import InferenceBackend
 from lab_serving.backends.bedrock import BedrockBackend, bedrock_client
 from lab_serving.backends.fake import FakeBackend
@@ -38,6 +39,7 @@ from lab_serving.jobs.api import Jobs
 from lab_serving.jobs.store import JobStore
 from lab_serving.settings import ServingSettings, env_name
 from lab_serving.sim.engine import SimConfig, kv_bytes_per_token
+from lab_serving.worker.worker import Worker
 
 # Qwen2.5-7B: 28 layers, 4 KV heads, head_dim 128, fp16 cache.
 FAKE_KV_BYTES_PER_TOKEN = kv_bytes_per_token(layers=28, kv_heads=4, head_dim=128)
@@ -129,11 +131,25 @@ def build_actuator(
     if settings.autoscaler_actuator == "dry_run":
         return DryRunActuator(stream, clock=clock)
     if settings.autoscaler_actuator == "asg" and settings.asg_name:
-        return AsgActuator(settings.asg_name, autoscaling_client(settings.aws_region))
+        with _client_settings(env_name("aws_region")):
+            client = autoscaling_client(settings.aws_region)
+        return AsgActuator(settings.asg_name, client)
     # ServingSettings' validator already requires the name when LAB_AUTOSCALER_ACTUATOR=asg.
     raise SettingsError(
         f"cannot build an actuator for {env_name('autoscaler_actuator')}="
         f"{settings.autoscaler_actuator}; asg requires {env_name('asg_name')}"
+    )
+
+
+def build_scale_policy(settings: ServingSettings, clock: Clock) -> ScalePolicy:
+    return ScalePolicy(
+        target_backlog_per_replica=settings.autoscaler_target_backlog,
+        kv_high=settings.autoscaler_kv_high,
+        kv_low=settings.autoscaler_kv_low,
+        min_replicas=settings.autoscaler_min_replicas,
+        max_replicas=settings.autoscaler_max_replicas,
+        scale_down_cooldown_s=settings.autoscaler_cooldown_s,
+        clock=clock,
     )
 
 
@@ -155,6 +171,19 @@ def build_object_store(settings: ServingSettings) -> ObjectStore:
             client = s3_client(settings)
         return S3ObjectStore(settings.results_bucket, client)
     raise SettingsError(f"cannot build an object store for {env_name('object_store_backend')}")
+
+
+def build_worker(
+    settings: ServingSettings, backend: InferenceBackend, clock: Clock, registry: CollectorRegistry
+) -> Worker:
+    """A worker on the configured queue and store. It registers its metric on registry."""
+    return Worker(
+        build_queue(settings, clock),
+        JobStore(build_object_store(settings)),
+        backend,
+        clock,
+        registry,
+    )
 
 
 def build_app(settings: ServingSettings, clock: Clock | None = None) -> FastAPI:

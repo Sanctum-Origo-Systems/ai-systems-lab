@@ -2,8 +2,9 @@
 
 ServingSettings names which backend, admission policy, queue, object store and
 autoscaler actuator a service runs with. Choosing a non-default adapter makes its
-location variable required, and the model validator raises SettingsError naming
-that variable, so a bad combination fails at startup rather than on first use.
+location variable required, and a minimum must not be above its maximum. The model
+validator raises SettingsError naming the variables, so a bad combination fails at
+startup rather than on first use.
 lab_serving.composition turns these settings into objects.
 """
 
@@ -20,6 +21,12 @@ _REQUIRED_WHEN = (
     ("queue_backend", "sqs", "job_queue_url"),
     ("object_store_backend", "s3", "results_bucket"),
     ("autoscaler_actuator", "asg", "asg_name"),
+)
+
+# (field, field it must not be above)
+_NOT_ABOVE = (
+    ("autoscaler_kv_low", "autoscaler_kv_high"),
+    ("autoscaler_min_replicas", "autoscaler_max_replicas"),
 )
 
 
@@ -46,6 +53,20 @@ class ServingSettings(LabSettings):
     token_budget_concurrency: int = Field(default=32, ge=1)
     dispatch_concurrency: int = Field(default=16, ge=1)
     quota_file: str | None = None
+
+    # How long the worker waits when there is no job, or no healthy backend to run it on.
+    worker_idle_s: float = Field(default=1, gt=0, allow_inf_nan=False)
+
+    # The autoscaler's loop, and the ScalePolicy it asks at every tick.
+    autoscaler_interval_s: float = Field(default=15, gt=0, allow_inf_nan=False)
+    autoscaler_target_backlog: float = Field(default=4, gt=0, allow_inf_nan=False)
+    autoscaler_kv_high: float = Field(default=0.8, gt=0, le=1)
+    # Not 0: the policy scales down only while cache use is below it, so 0 would keep a
+    # paid server running for good.
+    autoscaler_kv_low: float = Field(default=0.3, gt=0, le=1)
+    autoscaler_min_replicas: int = Field(default=0, ge=0)
+    autoscaler_max_replicas: int = Field(default=1, ge=0)
+    autoscaler_cooldown_s: float = Field(default=300, ge=0, allow_inf_nan=False)
 
     # Off by default so prompts and outputs never reach the logs.
     log_payloads: bool = False
@@ -89,11 +110,16 @@ class ServingSettings(LabSettings):
     fake_step_ms: int = Field(default=10, ge=0)
 
     @model_validator(mode="after")
-    def _check_required_locations(self) -> Self:
+    def _check_combinations(self) -> Self:
         problems = [
             f"{env_name(required)} is required when {env_name(selector)}={value}"
             for selector, value, required in _REQUIRED_WHEN
             if getattr(self, selector) == value and not getattr(self, required)
+        ]
+        problems += [
+            f"{env_name(low)} must not be above {env_name(high)}"
+            for low, high in _NOT_ABOVE
+            if getattr(self, low) > getattr(self, high)
         ]
         if problems:
             # SettingsError is not a ValueError, so pydantic lets it through unwrapped.
