@@ -1,8 +1,8 @@
 """Offline guards on the 01-serving network: no terraform binary, AWS or network needed.
 
 The test reads every top-level .tf file in deploy/terraform/01-serving (the files
-terraform loads), checks the internal ALB, its listener and the admission target
-group, and turns every security group rule, in whichever form it is written, into
+terraform loads), checks the internal ALB, its two listeners and their target
+groups, and turns every security group rule, in whichever form it is written, into
 one normalised Rule so the rule set can be compared against the spec.
 """
 
@@ -15,12 +15,48 @@ import pytest
 ROOT = Path(__file__).resolve().parent.parent / "01-serving"
 OPEN_TO_CLOSE = {"{": "}", "[": "]", "(": ")"}
 OPEN_CIDRS = {"0.0.0.0/0", "::/0"}
+LISTENER_PORT = 80
 ADMISSION_PORT = 8080
+VLLM_PORT = 8000
 HTTPS = 443
 # The root's three security groups, by resource name.
 ALB_GROUP, TASK_GROUP, GPU_GROUP = "alb", "admission", "gpu"
+# Every security group rule in the root: name -> (group, direction, port, only peer).
+EXPECTED_RULES = {
+    "alb_from_admission": (ALB_GROUP, "ingress", LISTENER_PORT, f"sg:{TASK_GROUP}"),
+    "alb_vllm_from_admission": (ALB_GROUP, "ingress", VLLM_PORT, f"sg:{TASK_GROUP}"),
+    "alb_to_admission": (ALB_GROUP, "egress", ADMISSION_PORT, f"sg:{TASK_GROUP}"),
+    "alb_to_gpu": (ALB_GROUP, "egress", VLLM_PORT, f"sg:{GPU_GROUP}"),
+    "admission_from_alb": (TASK_GROUP, "ingress", ADMISSION_PORT, f"sg:{ALB_GROUP}"),
+    "admission_https": (TASK_GROUP, "egress", HTTPS, "cidr:0.0.0.0/0"),
+    "admission_to_alb": (TASK_GROUP, "egress", LISTENER_PORT, f"sg:{ALB_GROUP}"),
+    "admission_to_alb_vllm": (TASK_GROUP, "egress", VLLM_PORT, f"sg:{ALB_GROUP}"),
+    "gpu_from_alb": (GPU_GROUP, "ingress", VLLM_PORT, f"sg:{ALB_GROUP}"),
+    "gpu_https": (GPU_GROUP, "egress", HTTPS, "cidr:0.0.0.0/0"),
+}
+# Listener name -> (port, the target group its default action forwards to).
+LISTENERS = {"http": (LISTENER_PORT, "admission"), "vllm": (VLLM_PORT, "vllm")}
+# The settings of each target group, without its health check.
+TARGET_GROUPS = {
+    "admission": {
+        "name": '"${local.name}-admission"',
+        "port": str(ADMISSION_PORT),
+        "protocol": '"HTTP"',
+        "target_type": '"ip"',
+        "vpc_id": "var.vpc_id",
+    },
+    "vllm": {
+        "name": '"${local.name}-vllm"',
+        "port": str(VLLM_PORT),
+        "protocol": '"HTTP"',
+        "target_type": '"instance"',
+        "vpc_id": "var.vpc_id",
+        "deregistration_delay": "120",
+    },
+}
+HEALTH_CHECK_PATHS = {"admission": "/healthz", "vllm": "/health"}
 # The checkov rule that flags plain HTTP on a target group, which is also the protocol
-# of its /healthz health check.
+# of its health check.
 HEALTH_CHECK_RULE = "CKV_AWS_378"
 SKIP = re.compile(r"#\s*checkov:skip=(?P<id>[^:\s]*):?(?P<reason>.*)$")
 
@@ -264,16 +300,6 @@ def _alb() -> tuple[str, dict[str, str]]:
     return name, _entries(body)
 
 
-def _listener() -> tuple[str, str]:
-    return _only_resource(_source(), "aws_lb_listener")
-
-
-def _listener_port() -> int:
-    port = _port(_entries(_listener()[1])["port"])
-    assert isinstance(port, int), f"listener port must be a number literal, got {port}"
-    return port
-
-
 def _groups() -> tuple[str, str]:
     """(ALB security group, admission task security group) names."""
     groups = set(_resources(_source(), "aws_security_group"))
@@ -285,8 +311,13 @@ def _groups() -> tuple[str, str]:
 
 
 # ---------------------------------------------------------------------------
-# ALB, listener and target group
+# ALB, listeners and target groups
 # ---------------------------------------------------------------------------
+
+
+def _nested_blocks(body: str) -> list[str]:
+    """The type of every block directly inside a top-level resource."""
+    return re.findall(r'(?m)^  (\w+)(?: "\w+")?\s*\{', body)
 
 
 def test_load_balancer_is_internal_alb_in_private_subnets():
@@ -298,46 +329,57 @@ def test_load_balancer_is_internal_alb_in_private_subnets():
     assert alb["subnets"] == "var.private_subnet_ids"
 
 
-def test_http_listener_forwards_to_admission_target_group():
+def test_the_listeners_are_exactly_the_two_expected_and_have_no_rules():
     alb_name, _ = _alb()
-    tg_name, _ = _only_resource(_source(), "aws_lb_target_group")
-    assert tg_name == "admission"
-    _, body = _listener()
-    listener = _entries(body)
-    assert listener["load_balancer_arn"] == f"aws_lb.{alb_name}.arn"
-    assert _unquote(listener["protocol"]) == "HTTP"
-    actions = _blocks(body, r"(?m)^\s*default_action")
-    assert len(actions) == 1, "the listener needs exactly one default_action"
-    action = _entries(actions[0][1])
-    assert _unquote(action["type"]) == "forward"
-    assert action.get("target_group_arn") == "aws_lb_target_group.admission.arn"
+    listeners = _resources(_source(), "aws_lb_listener")
+    assert sorted(listeners) == sorted(LISTENERS)
+    for name, (port, target_group) in LISTENERS.items():
+        body = listeners[name]
+        assert _entries(body) == {
+            "load_balancer_arn": f"aws_lb.{alb_name}.arn",
+            "port": str(port),
+            "protocol": '"HTTP"',
+        }, name
+        assert _nested_blocks(body) == ["default_action"], name
+        assert _entries(_block(body, r"(?m)^\s*default_action")) == {
+            "type": '"forward"',
+            "target_group_arn": f"aws_lb_target_group.{target_group}.arn",
+        }, name
     assert _resources(_source(), "aws_lb_listener_rule") == {}, "rules could bypass the default"
 
 
-def test_target_group_serves_8080_with_healthz_check():
-    _, body = _only_resource(_source(), "aws_lb_target_group")
-    target_group = _entries(body)
-    assert _port(target_group["port"]) == ADMISSION_PORT
-    assert _unquote(target_group["protocol"]) == "HTTP"
-    assert target_group["vpc_id"] == "var.vpc_id"
-    health_check = _entries(_block(body, r"(?m)^\s*health_check"))
-    assert _unquote(health_check["path"]) == "/healthz"
-    # The ALB may only reach tasks on 8080, so the check must use the traffic port.
-    assert _port(health_check.get("port", '"traffic-port"')) in ("traffic-port", ADMISSION_PORT)
+def test_the_target_groups_are_exactly_the_two_expected():
+    target_groups = _resources(_source(), "aws_lb_target_group")
+    assert sorted(target_groups) == sorted(TARGET_GROUPS)
+    for name, settings in TARGET_GROUPS.items():
+        body = target_groups[name]
+        entries = _entries(body)
+        assert _object(entries.pop("tags")) == {"Name": settings["name"]}, name
+        assert entries == settings, name
+        assert _nested_blocks(body) == ["health_check"], name
+        # The ALB may only reach its targets on the traffic port, so the check must use it.
+        assert _entries(_block(body, r"(?m)^\s*health_check")) == {
+            "path": f'"{HEALTH_CHECK_PATHS[name]}"',
+            "port": '"traffic-port"',
+            "protocol": '"HTTP"',
+            "matcher": '"200"',
+        }, name
 
 
-def _skips_in(resource_type: str) -> list[re.Match]:
-    """checkov skip comments inside the body of the one resource of this type."""
+def _skips_in(resource_type: str, name: str) -> list[re.Match]:
+    """checkov skip comments inside the body of one resource."""
     source, raw_lines = _source(), _raw().splitlines()
-    (match,) = list(re.finditer(rf'resource\s+"{resource_type}"\s+"\w+"\s*\{{', source))
+    (match,) = list(re.finditer(rf'resource\s+"{resource_type}"\s+"{name}"\s*\{{', source))
     first = source.count("\n", 0, match.end())
     last = source.count("\n", 0, _close(source, match.end() - 1))
     lines = raw_lines[first : last + 1]
     return [m for line in lines if (m := SKIP.search(line))]
 
 
-def test_health_check_rule_skip_is_inline_with_a_reason():
-    skips = _skips_in("aws_lb_target_group") + _skips_in("aws_lb_listener")
+@pytest.mark.parametrize("listener", LISTENERS)
+def test_health_check_rule_skip_is_inline_with_a_reason(listener):
+    _, target_group = LISTENERS[listener]
+    skips = _skips_in("aws_lb_target_group", target_group) + _skips_in("aws_lb_listener", listener)
     found = [m for m in skips if m["id"] == HEALTH_CHECK_RULE]
     assert len(found) == 1, f"expected one {HEALTH_CHECK_RULE} skip in target group or listener"
     assert found[0]["reason"].strip(), found[0].group(0)
@@ -435,54 +477,20 @@ def test_only_open_rules_are_task_and_gpu_https_egress():
     ]
 
 
-def test_alb_group_has_one_ingress_rule_from_task_group_on_listener_port():
-    alb_group, task_group = _groups()
-    ingress = [r for r in _rules(_source()) if r.group == alb_group and r.direction == "ingress"]
-    assert len(ingress) == 1, [r.name for r in ingress]
-    (rule,) = ingress
-    port = _listener_port()
-    assert rule.shape == (alb_group, "ingress", "tcp", port, port)
-    assert rule.peers == (f"sg:{task_group}",)
-
-
-def test_alb_group_has_one_egress_rule_to_task_group_on_8080():
-    alb_group, task_group = _groups()
-    egress = [r for r in _rules(_source()) if r.group == alb_group and r.direction == "egress"]
-    assert len(egress) == 1, [r.name for r in egress]
-    (rule,) = egress
-    assert rule.shape == (alb_group, "egress", "tcp", ADMISSION_PORT, ADMISSION_PORT)
-    assert rule.peers == (f"sg:{task_group}",)
-
-
-def test_task_group_has_one_ingress_rule_from_alb_group_on_8080():
-    alb_group, task_group = _groups()
-    ingress = [r for r in _rules(_source()) if r.group == task_group and r.direction == "ingress"]
-    assert len(ingress) == 1, [r.name for r in ingress]
-    (rule,) = ingress
-    assert rule.shape == (task_group, "ingress", "tcp", ADMISSION_PORT, ADMISSION_PORT)
-    assert rule.peers == (f"sg:{alb_group}",)
-
-
-def test_task_group_egress_is_https_and_the_alb_tunnel():
-    alb_group, task_group = _groups()
-    port = _listener_port()
-    egress = [r for r in _rules(_source()) if r.group == task_group and r.direction == "egress"]
-    for rule in egress:
-        assert len(rule.peers) == 1, f"{rule.name} must have exactly one peer: {rule.peers}"
-    found = sorted((r.protocol, r.from_port, r.to_port, r.peers[0]) for r in egress)
-    expected = [
-        ("tcp", HTTPS, HTTPS, "cidr:0.0.0.0/0"),
-        ("tcp", port, port, f"sg:{alb_group}"),
-    ]
-    assert found == sorted(expected)
-
-
-def test_gpu_group_has_no_ingress_and_one_https_egress_rule():
+def test_the_three_groups_have_exactly_the_expected_rules():
     _groups()  # the root holds exactly the three named groups
-    rules = [r for r in _rules(_source()) if r.group == GPU_GROUP]
-    assert [(r.name, r.shape, r.peers) for r in rules] == [
-        ("gpu_https", (GPU_GROUP, "egress", "tcp", HTTPS, HTTPS), ("cidr:0.0.0.0/0",))
-    ]
+    # Sorted lists, not dicts: two rules of different types may share a name.
+    assert sorted((r.name, r.shape, r.peers) for r in _rules(_source())) == sorted(
+        (name, (group, direction, "tcp", port, port), (peer,))
+        for name, (group, direction, port, peer) in EXPECTED_RULES.items()
+    )
+
+
+def test_vllm_port_rules_have_one_group_as_their_only_peer():
+    rules = [r for r in _rules(_source()) if r.from_port <= VLLM_PORT <= r.to_port]
+    assert len(rules) == 4, [r.name for r in rules]
+    for rule in rules:
+        assert [peer.split(":")[0] for peer in rule.peers] == ["sg"], f"{rule.name}: {rule.peers}"
 
 
 def test_rules_only_target_the_three_groups():
@@ -804,5 +812,5 @@ def test_cluster_keeps_container_insights_off_and_logs_exec_by_default():
     }
     exec_config = _entries(_block(body, r"(?m)^\s*execute_command_configuration"))
     assert exec_config == {"logging": '"DEFAULT"'}
-    skips = [m for m in _skips_in("aws_ecs_cluster") if m["id"] == CONTAINER_INSIGHTS_RULE]
+    skips = [m for m in _skips_in("aws_ecs_cluster", r"\w+") if m["id"] == CONTAINER_INSIGHTS_RULE]
     assert len(skips) == 1 and skips[0]["reason"].strip()
