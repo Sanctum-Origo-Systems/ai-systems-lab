@@ -3,6 +3,8 @@
 import importlib.util
 import json
 import os
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -402,3 +404,24 @@ def test_layers_file_errors(
 def test_bad_arguments_return_1_with_usage(lab: Lab, capsys, argv: list[str]):
     assert tfl.main(argv, lab.root) == 1
     assert capsys.readouterr().err.startswith("error: usage: tf_layers.py")
+
+
+# --- as a command ----------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("args", "message"),
+    [
+        ([], "error: usage: tf_layers.py"),
+        # No stage 99 exists, so this stops at layers.toml, before any terraform command.
+        (["check-destroy", "99", "data"], "layers.toml"),
+    ],
+)
+def test_run_as_a_command_a_failure_is_the_exit_status(args, message):
+    # The Makefile runs the file. If that did nothing, every destroy would look safe.
+    result = subprocess.run(
+        [sys.executable, str(SCRIPT), *args], capture_output=True, text=True, check=False
+    )
+    assert result.returncode == 1
+    assert message in result.stderr
+    assert result.stdout == ""
