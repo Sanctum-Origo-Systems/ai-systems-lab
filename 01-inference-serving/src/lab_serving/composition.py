@@ -9,17 +9,21 @@ backend creates an httpx client; none of them makes a network call until used.
 from collections.abc import Callable
 
 import httpx
+from fastapi import FastAPI
 from labkit.objectstore import InMemoryObjectStore, ObjectStore
 from labkit.objectstore_s3 import S3ObjectStore, s3_client
 from labkit.queue import InMemoryQueue, Queue
 from labkit.queue_sqs import SqsQueue, sqs_client
 from labkit.settings import SettingsError
+from prometheus_client import CollectorRegistry
 
+from lab_serving.admission.app import create_app
+from lab_serving.admission.policy import policy_from_settings
 from lab_serving.backends.base import InferenceBackend
 from lab_serving.backends.bedrock import BedrockBackend, bedrock_client
 from lab_serving.backends.fake import FakeBackend
 from lab_serving.backends.vllm import VllmBackend
-from lab_serving.clock import Clock
+from lab_serving.clock import Clock, SystemClock
 from lab_serving.settings import ServingSettings, env_name
 from lab_serving.sim.engine import SimConfig, kv_bytes_per_token
 
@@ -105,3 +109,12 @@ def build_object_store(settings: ServingSettings) -> ObjectStore:
     if settings.object_store_backend == "s3" and settings.results_bucket:
         return S3ObjectStore(settings.results_bucket, s3_client(settings))
     raise SettingsError(f"cannot build an object store for {env_name('object_store_backend')}")
+
+
+def build_app(settings: ServingSettings, clock: Clock | None = None) -> FastAPI:
+    """The admission service's app, with its own backend, policy and metrics registry."""
+    if clock is None:
+        clock = SystemClock()
+    backend = build_backend(settings, clock)
+    policy = policy_from_settings(settings, backend, clock)
+    return create_app(settings, backend, policy, clock, CollectorRegistry())
