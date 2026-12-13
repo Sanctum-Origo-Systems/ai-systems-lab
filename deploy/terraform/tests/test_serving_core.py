@@ -1,4 +1,7 @@
-"""Offline guards on the 01-serving root's .tf source: no terraform binary needed."""
+"""Offline guards on the 01-data and 01-serving roots' .tf source: no terraform binary needed.
+
+test_serving_layers.py checks what the two roots share and what passes between them.
+"""
 
 import re
 from pathlib import Path
@@ -7,7 +10,9 @@ import pytest
 
 TERRAFORM = Path(__file__).resolve().parent.parent
 ROOT = TERRAFORM / "01-serving"
+DATA = TERRAFORM / "01-data"
 BASE = TERRAFORM / "base"
+EACH_ROOT = pytest.mark.parametrize("root", [DATA, ROOT], ids=lambda root: root.name)
 EXPECTED_FILES = (
     "versions.tf",
     "providers.tf",
@@ -52,12 +57,12 @@ def _block_body(source: str, header: str) -> str:
     return source[start : i - 1]
 
 
-def _resource(resource_type: str, name: str) -> str:
-    return _block_body(_source(), rf'resource\s+"{resource_type}"\s+"{name}"')
+def _resource(resource_type: str, name: str, root: Path = DATA) -> str:
+    return _block_body(_source(root), rf'resource\s+"{resource_type}"\s+"{name}"')
 
 
-def _variable(name: str) -> str:
-    return _block_body(_source(), rf'variable\s+"{name}"')
+def _variable(name: str, root: Path = ROOT) -> str:
+    return _block_body(_source(root), rf'variable\s+"{name}"')
 
 
 def _attr(body: str, key: str) -> str:
@@ -73,28 +78,32 @@ def _versions(root: Path) -> tuple[str, str]:
     return _attr(terraform, "required_version"), _attr(aws, "version")
 
 
-def test_root_files_exist():
+@EACH_ROOT
+def test_root_files_exist(root):
     for name in EXPECTED_FILES:
-        assert (ROOT / name).is_file(), f"missing {name}"
+        assert (root / name).is_file(), f"missing {name}"
 
 
-def test_required_version_and_aws_pin_match_base():
-    assert _versions(ROOT) == _versions(BASE)
-    terraform = _block_body(_source(), r"terraform")
+@EACH_ROOT
+def test_required_version_and_aws_pin_match_base(root):
+    assert _versions(root) == _versions(BASE)
+    terraform = _block_body(_source(root), r"terraform")
     aws = _block_body(terraform, r"aws\s*=")
     assert _attr(aws, "source") == '"hashicorp/aws"'
 
 
-def test_s3_backend_is_partial_with_lockfile_and_encryption():
-    backend = _block_body(_source(), r'backend\s+"s3"')
+@EACH_ROOT
+def test_s3_backend_is_partial_with_lockfile_and_encryption(root):
+    backend = _block_body(_source(root), r'backend\s+"s3"')
     assert _attr(backend, "use_lockfile") == "true"
     assert _attr(backend, "encrypt") == "true"
     for key in ("bucket", "key", "region"):
         assert not re.search(rf"^\s*{key}\s*=", backend, re.MULTILINE), f"{key} is committed"
 
 
-def test_provider_region_and_default_tags():
-    provider = _block_body(_source(), r'provider\s+"aws"')
+@EACH_ROOT
+def test_provider_region_and_default_tags(root):
+    provider = _block_body(_source(root), r'provider\s+"aws"')
     assert _attr(provider, "region") == "var.aws_region"
     tags = _block_body(provider, r"default_tags")
     assert _attr(tags, "project") == '"ai-systems-lab"'
@@ -113,10 +122,17 @@ def test_dlq_is_named_jobs_dlq():
     assert _attr(_resource("aws_sqs_queue", "jobs_dlq"), "name").endswith('jobs-dlq"')
 
 
+def test_dlq_keeps_messages_longer_than_the_jobs_queue():
+    # A redriven message keeps its original age, so an equal retention would drop it early.
+    assert _attr(_resource("aws_sqs_queue", "jobs_dlq"), "message_retention_seconds") == "1209600"
+    assert "message_retention_seconds" not in _resource("aws_sqs_queue", "jobs")
+
+
 def test_max_receive_count_is_a_number_defaulting_to_3():
-    body = _variable("max_receive_count")
+    body = _variable("max_receive_count", DATA)
     assert _attr(body, "type") == "number"
     assert _attr(body, "default") == "3"
+    assert "max_receive_count" not in _source(ROOT)
 
 
 def test_both_queues_use_sqs_managed_sse():
@@ -144,9 +160,10 @@ def test_inference_backend_allows_exactly_vllm_and_bedrock():
     assert sorted(re.findall(r'"([^"]*)"', match.group(1))) == ["bedrock", "vllm"]
 
 
-def test_ttl_validation_matches_base():
-    ours = _block_body(_variable("ttl"), r"validation")
-    base = _block_body(_block_body(_source(BASE), r'variable\s+"ttl"'), r"validation")
+@EACH_ROOT
+def test_ttl_validation_matches_base(root):
+    ours = _block_body(_variable("ttl", root), r"validation")
+    base = _block_body(_variable("ttl", BASE), r"validation")
     assert _attr(ours, "condition") == _attr(base, "condition")
     assert "YYYY-MM-DD" in _attr(ours, "error_message")
 
@@ -159,20 +176,29 @@ def test_network_inputs_are_passed_in_not_read_from_remote_state():
     assert "terraform_remote_state" not in _source()
 
 
-def test_aws_region_is_declared():
-    assert _attr(_variable("aws_region"), "type") == "string"
+@EACH_ROOT
+def test_aws_region_is_declared(root):
+    assert _attr(_variable("aws_region", root), "type") == "string"
 
 
-def test_outputs_expose_jobs_queue_url_and_arn_and_dlq_arn():
-    outputs = _strip_comments((ROOT / "outputs.tf").read_text())
+def test_data_outputs_are_exactly_the_expected_names_and_values():
+    outputs = _strip_comments((DATA / "outputs.tf").read_text())
     # Pin names as well as values: later roots and scripts read these outputs by name.
+    endpoint = "aws_prometheus_workspace.serving.prometheus_endpoint"
     expected = {
+        "aws_region": "var.aws_region",
         "jobs_queue_url": "aws_sqs_queue.jobs.url",
         "jobs_queue_arn": "aws_sqs_queue.jobs.arn",
         "jobs_dlq_arn": "aws_sqs_queue.jobs_dlq.arn",
+        "results_bucket_name": "aws_s3_bucket.results.id",
+        "results_bucket_arn": "aws_s3_bucket.results.arn",
+        "prometheus_workspace_arn": "aws_prometheus_workspace.serving.arn",
+        "prometheus_endpoint": endpoint,
+        "amp_query_endpoint": f'trimsuffix({endpoint}, "/")',
     }
     for name, value in expected.items():
         assert _attr(_block_body(outputs, rf'output\s+"{name}"'), "value") == value, name
+    assert sorted(re.findall(r'output\s+"(\w+)"', _source(DATA))) == sorted(expected)
 
 
 def _files_with_open_cidr(root: Path) -> list[str]:
@@ -182,18 +208,23 @@ def _files_with_open_cidr(root: Path) -> list[str]:
 
 # The two allowed open CIDRs: HTTPS egress over the decided NAT path, from the admission
 # tasks (#111) and from the GPU instance (#170). test_serving_network.py checks both are
-# TCP 443 egress only. Nothing else may use it.
+# TCP 443 egress only. Nothing else in any layer of stage 01 may use it.
 ALLOWED_OPEN_CIDRS = {
-    "alb.tf": 'resource "aws_vpc_security_group_egress_rule" "admission_https"',
-    "gpu.tf": 'resource "aws_vpc_security_group_egress_rule" "gpu_https"',
+    "01-serving/alb.tf": 'resource "aws_vpc_security_group_egress_rule" "admission_https"',
+    "01-serving/gpu.tf": 'resource "aws_vpc_security_group_egress_rule" "gpu_https"',
 }
 
 
 def test_only_the_admission_and_gpu_https_egress_rules_contain_open_cidr():
-    assert _tf_files(ROOT)
-    assert _files_with_open_cidr(ROOT) == [str(ROOT / name) for name in ALLOWED_OPEN_CIDRS]
+    layers = sorted(p for p in TERRAFORM.glob("01-*") if p.is_dir())
+    assert {DATA, ROOT} <= set(layers)
+    found = []
+    for layer in layers:
+        assert _tf_files(layer), layer
+        found += _files_with_open_cidr(layer)
+    assert found == [str(TERRAFORM / name) for name in ALLOWED_OPEN_CIDRS]
     for file_name, header in ALLOWED_OPEN_CIDRS.items():
-        text = (ROOT / file_name).read_text()
+        text = (TERRAFORM / file_name).read_text()
         assert text.count("0.0.0.0/0") == 1, file_name
         start = text.index(header)
         end = text.index("\n}\n", start)
@@ -210,15 +241,21 @@ def test_open_cidr_scan_covers_new_and_nested_files_and_comments(tmp_path):
     assert _files_with_open_cidr(tmp_path) == [str(nested)]
 
 
-def test_backend_example_uses_fake_bucket_and_serving_state_key():
-    text = _strip_comments((ROOT / "backend.hcl.example").read_text())
+@EACH_ROOT
+def test_backend_example_uses_fake_bucket_and_its_own_state_key(root):
+    text = _strip_comments((root / "backend.hcl.example").read_text())
     assert _attr(text, "bucket").startswith('"example-')
-    assert _attr(text, "key") == '"01-serving/terraform.tfstate"'
+    assert _attr(text, "key") == f'"{root.name}/terraform.tfstate"'
+
+
+@EACH_ROOT
+def test_tfvars_example_holds_no_account_id(root):
+    text = (root / "terraform.tfvars.example").read_text()
+    assert not re.search(r"\b\d{12}\b", text), "looks like an AWS account id"
 
 
 def test_tfvars_example_holds_only_fake_values():
     text = (ROOT / "terraform.tfvars.example").read_text()
-    assert not re.search(r"\b\d{12}\b", text), "looks like an AWS account id"
     assert _attr(text, "vpc_id") == '"vpc-0123456789abcdef0"'
     subnets = re.findall(r'"([^"]*)"', _attr(text, "private_subnet_ids"))
     assert subnets == ["subnet-0123456789abcdef0", "subnet-0fedcba9876543210"]

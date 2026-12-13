@@ -1,9 +1,11 @@
-"""Offline guards on 01-serving's metrics and tracing: no terraform binary, AWS or network needed.
+"""Offline guards on stage 01's metrics and tracing: no terraform binary, AWS or network needed.
 
-A small interpreter for the HCL subset these files use evaluates ecs.tf and observability.tf
-with made-up inputs. The checks then run on the containers, collector configs and policies
-terraform would render, once with enable_tracing off and once with it on.
-serving_observability.tftest.hcl checks the same settings with terraform itself, in CI.
+A small interpreter for the HCL subset these files use evaluates 01-serving's ecs.tf and
+observability.tf with made-up inputs. The workspace is in 01-data, so its ARN and endpoint
+are read from 01-data's outputs, as the handoff between the layers does. The checks then run
+on the containers, collector configs and policies terraform would render, once with
+enable_tracing off and once with it on. serving_observability.tftest.hcl and data.tftest.hcl
+check the same settings with terraform itself, in CI.
 """
 
 import json
@@ -13,7 +15,9 @@ from pathlib import Path
 
 import pytest
 
-ROOT = Path(__file__).resolve().parent.parent / "01-serving"
+TERRAFORM = Path(__file__).resolve().parent.parent
+ROOT = TERRAFORM / "01-serving"
+DATA = TERRAFORM / "01-data"
 SERVICES = ("admission", "worker", "autoscaler")
 SCRAPE_TARGETS = {
     "admission": "localhost:8080",
@@ -231,8 +235,8 @@ class Locals:
         return self.exprs[name](self.scope)
 
 
-def _parse(name: str) -> Body:
-    path = ROOT / name
+def _parse(name: str, root: Path = ROOT) -> Body:
+    path = root / name
     assert path.is_file(), f"missing {path}"
     parser = Parser(path.read_text())
     body = parser.body()
@@ -249,6 +253,17 @@ def _variable(name: str) -> Body:
     return variable
 
 
+def _data_output(name: str) -> object:
+    """The value of one of 01-data's outputs about the workspace."""
+    (output,) = [
+        body
+        for kind, labels, body in _parse("outputs.tf", DATA).blocks
+        if (kind, labels) == ("output", (name,))
+    ]
+    workspace = {"arn": WORKSPACE_ARN, "prometheus_endpoint": WORKSPACE_ENDPOINT}
+    return output.attrs["value"]({"aws_prometheus_workspace": {"serving": workspace}})
+
+
 def _scope(tracing: bool | None) -> dict:
     """The names the files refer to. None leaves enable_tracing at its declared default."""
     variables = {
@@ -262,14 +277,13 @@ def _scope(tracing: bool | None) -> dict:
         "serving_image_digest": "sha256:" + "4e5f6a7b" * 8,
         "ecr_repository_url": f"000000000000.dkr.ecr.{REGION}.amazonaws.com/ai-systems-lab-01",
         "worker_env": {"LAB_LOG_LEVEL": "INFO"},
+        "prometheus_workspace_arn": _data_output("prometheus_workspace_arn"),
+        "prometheus_endpoint": _data_output("prometheus_endpoint"),
     }
     if tracing is not None:
         variables["enable_tracing"] = tracing
     scope = {
         "var": variables,
-        "aws_prometheus_workspace": {
-            "serving": {"arn": WORKSPACE_ARN, "prometheus_endpoint": WORKSPACE_ENDPOINT}
-        },
         "aws_cloudwatch_log_group": {"service": {s: {"name": f"/logs/{s}"} for s in SERVICES}},
         "aws_iam_role": {"task": {s: {"id": f"{s}-task-role"} for s in SERVICES}},
     }
@@ -562,7 +576,7 @@ def test_tracing_adds_one_xray_write_policy_per_task_role():
 
 
 def test_everything_is_destroyed_with_the_stack():
-    found = _parse("observability.tf").blocks
+    found = _parse("metrics.tf", DATA).blocks + _parse("observability.tf").blocks
     assert sorted(labels for kind, labels, _ in found if kind == "resource") == [
         ("aws_iam_role_policy", "write_metrics"),
         ("aws_iam_role_policy", "write_traces"),
@@ -573,8 +587,7 @@ def test_everything_is_destroyed_with_the_stack():
 
 
 def test_query_endpoint_output_is_the_workspace_base_url():
-    (output,) = [b for kind, _, b in _parse("observability.tf").blocks if kind == "output"]
-    assert output.attrs["value"](_scope(None)) == WORKSPACE_ENDPOINT.rstrip("/")
+    assert _data_output("amp_query_endpoint") == WORKSPACE_ENDPOINT.rstrip("/")
 
 
 def test_example_shows_both_inputs_after_the_serving_image():

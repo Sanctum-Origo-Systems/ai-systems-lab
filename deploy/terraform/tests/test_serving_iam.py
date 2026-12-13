@@ -1,11 +1,11 @@
-"""Offline guards on 01-serving's IAM: no terraform binary, AWS or network needed.
+"""Offline guards on stage 01's IAM: no terraform binary, AWS or network needed.
 
 The test reads every inline policy statement out of the .tf source, works out which
 role it lands on and which inference_backend, admission_exec_enabled or enable_tracing
 guard it depends on, and checks the resulting grants per role against the spec.
 
-Policies are read from every .tf file in the root, so a role, policy or wildcard added to
-any file is caught. The GPU role's own grants are checked in test_serving_gpu.py.
+Policies are read from every .tf file in every 01-* root, so a role, policy or wildcard
+added to any layer is caught. The GPU role's own grants are checked in test_serving_gpu.py.
 """
 
 import re
@@ -14,7 +14,9 @@ from pathlib import Path
 
 import pytest
 
-ROOT = Path(__file__).resolve().parent.parent / "01-serving"
+TERRAFORM = Path(__file__).resolve().parent.parent
+ROOT = TERRAFORM / "01-serving"
+DATA = TERRAFORM / "01-data"
 IAM = ROOT / "iam.tf"
 SERVICES = ("admission", "worker", "autoscaler")
 ROLES = ("execution", *SERVICES)
@@ -65,14 +67,15 @@ EXPECTED = {
         "worker": ALWAYS["worker"] | {BEDROCK},
     },
 }
-# Every task-role statement grants one service's actions on exactly these resources.
+# Every task-role statement grants one service's actions on exactly these resources. The
+# queue, bucket and workspace ARNs are 01-data's outputs, pinned in test_serving_core.py.
 TASK_RESOURCES = {
-    "sqs": ["aws_sqs_queue.jobs.arn"],
+    "sqs": ["var.jobs_queue_arn"],
     "s3": ["local.job_objects_arn"],
     "bedrock": ["var.bedrock_model_arn"],
     "autoscaling": ["aws_autoscaling_group.gpu.arn"],
     "ssmmessages": ['"*"'],
-    "aps": ["aws_prometheus_workspace.serving.arn"],
+    "aps": ["var.prometheus_workspace_arn"],
     "xray": ['"*"'],
 }
 
@@ -94,9 +97,9 @@ def _source() -> str:
 
 
 def _root_source() -> str:
-    """Every .tf file in the root."""
-    paths = sorted(ROOT.glob("*.tf"))
-    assert IAM in paths and ROOT / "gpu.tf" in paths, paths
+    """Every .tf file in every 01-* root."""
+    paths = sorted(TERRAFORM.glob("01-*/*.tf"))
+    assert {IAM, ROOT / "gpu.tf", DATA / "main.tf"} <= set(paths), paths
     return "\n".join(_strip_comments(path.read_text()) for path in paths)
 
 
@@ -255,7 +258,7 @@ def _policy_statements(source: str) -> list[Statement]:
 
 
 def _ecs_statements() -> list[Statement]:
-    """Every statement in the root on the execution role or a task role."""
+    """Every statement in any 01-* root on the execution role or a task role."""
     return [s for s in _policy_statements(_root_source()) if s.roles != ("gpu",)]
 
 
@@ -568,7 +571,7 @@ def test_task_statements_are_scoped_to_their_own_resources():
 
 def test_job_objects_are_the_jobs_prefix_of_the_results_bucket():
     local = _entries(_block(_source(), r"locals"))
-    assert local["job_objects_arn"] == '"${aws_s3_bucket.results.arn}/jobs/*"'
+    assert local["job_objects_arn"] == '"${var.results_bucket_arn}/jobs/*"'
 
 
 # ---------------------------------------------------------------------------
@@ -669,6 +672,7 @@ ARNS = {
 
 def test_iam_tf_declares_exactly_the_arns_this_stack_does_not_create():
     # The Auto Scaling group is created by the same apply, so its ARN is never an input.
+    # The ARNs from 01-data are declared in variables.tf and checked in test_serving_layers.py.
     assert sorted(re.findall(r'variable\s+"(\w+)"', _source())) == sorted(ARNS)
 
 

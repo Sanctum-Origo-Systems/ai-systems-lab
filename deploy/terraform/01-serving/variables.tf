@@ -1,5 +1,5 @@
 variable "aws_region" {
-  description = "AWS region for the 01-serving stack. Use the region the base stack runs in."
+  description = "AWS region for the 01-serving stack. Comes from 01-data's output of the same name, so both stacks use one region."
   type        = string
   default     = "us-east-1"
 }
@@ -34,10 +34,49 @@ variable "private_subnet_ids" {
   type        = list(string)
 }
 
-variable "max_receive_count" {
-  description = "Receives of one job before SQS moves it to the dead-letter queue."
-  type        = number
-  default     = 3
+# ---------------------------------------------------------------------------
+# From 01-data. No defaults, so a plan without the handoff stops instead of
+# using a wrong value.
+# ---------------------------------------------------------------------------
+
+variable "jobs_queue_arn" {
+  description = "ARN of the jobs queue. Comes from 01-data's output of the same name."
+  type        = string
+
+  validation {
+    condition     = can(regex("^arn:aws[a-z-]*:sqs:[a-z0-9-]+:[0-9]{12}:[A-Za-z0-9_.-]+$", var.jobs_queue_arn))
+    error_message = "jobs_queue_arn must be a single SQS queue ARN with no wildcards."
+  }
+}
+
+variable "results_bucket_arn" {
+  description = "ARN of the results bucket, with no object path. Comes from 01-data's output of the same name."
+  type        = string
+
+  validation {
+    condition     = can(regex("^arn:aws[a-z-]*:s3:::[a-z0-9.-]+$", var.results_bucket_arn))
+    error_message = "results_bucket_arn must be a single S3 bucket ARN with no object path or wildcards."
+  }
+}
+
+variable "prometheus_workspace_arn" {
+  description = "ARN of the Prometheus (AMP) workspace the sidecars write to. Comes from 01-data's output of the same name."
+  type        = string
+
+  validation {
+    condition     = can(regex("^arn:aws[a-z-]*:aps:[a-z0-9-]+:[0-9]{12}:workspace/[A-Za-z0-9_-]+$", var.prometheus_workspace_arn))
+    error_message = "prometheus_workspace_arn must be a single AMP workspace ARN with no wildcards."
+  }
+}
+
+variable "prometheus_endpoint" {
+  description = "Endpoint of the same workspace, ending in a slash: api/v1/remote_write is added to it. Comes from 01-data's output of the same name."
+  type        = string
+
+  validation {
+    condition     = can(regex("^https://[^/\\s]+/(\\S*/)?$", var.prometheus_endpoint))
+    error_message = "prometheus_endpoint must be an https:// URL ending in a slash."
+  }
 }
 
 # ---------------------------------------------------------------------------

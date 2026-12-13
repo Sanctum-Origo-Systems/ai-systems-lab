@@ -54,7 +54,7 @@ locals {
   })
 
   # Workers write each job's output under jobs/<job_id>/; nothing else in the bucket is reachable.
-  job_objects_arn = "${aws_s3_bucket.results.arn}/jobs/*"
+  job_objects_arn = "${var.results_bucket_arn}/jobs/*"
 }
 
 # ---------------------------------------------------------------------------
@@ -139,7 +139,7 @@ resource "aws_iam_role_policy" "admission" {
         Sid      = "SendJobs"
         Effect   = "Allow"
         Action   = ["sqs:SendMessage"]
-        Resource = [aws_sqs_queue.jobs.arn]
+        Resource = [var.jobs_queue_arn]
       },
       {
         Sid    = "JobObjects"
@@ -171,7 +171,7 @@ resource "aws_iam_role_policy" "worker" {
           "sqs:GetQueueAttributes",
           "sqs:ReceiveMessage",
         ]
-        Resource = [aws_sqs_queue.jobs.arn]
+        Resource = [var.jobs_queue_arn]
       },
       {
         Sid    = "JobObjects"
@@ -198,7 +198,7 @@ resource "aws_iam_role_policy" "autoscaler" {
         Sid      = "ReadQueueDepth"
         Effect   = "Allow"
         Action   = ["sqs:GetQueueAttributes"]
-        Resource = [aws_sqs_queue.jobs.arn]
+        Resource = [var.jobs_queue_arn]
       },
     ]
   })

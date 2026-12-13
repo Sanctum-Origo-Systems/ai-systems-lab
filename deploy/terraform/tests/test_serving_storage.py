@@ -1,11 +1,18 @@
-"""Offline guards on 01-serving/storage.tf: no terraform binary, AWS or network needed."""
+"""Offline guards on stage 01's storage: no terraform binary, AWS or network needed.
+
+The results bucket is in 01-data/storage.tf, the service log groups in 01-serving/storage.tf.
+"""
 
 import re
 from pathlib import Path
 
 import pytest
 
-STORAGE = Path(__file__).resolve().parent.parent / "01-serving" / "storage.tf"
+TERRAFORM = Path(__file__).resolve().parent.parent
+DATA = TERRAFORM / "01-data" / "storage.tf"
+DATA_OUTPUTS = TERRAFORM / "01-data" / "outputs.tf"
+LOGS = TERRAFORM / "01-serving" / "storage.tf"
+EACH_FILE = pytest.mark.parametrize("path", [DATA, LOGS], ids=lambda path: path.parent.name)
 SERVICES = ("admission", "worker", "autoscaler")
 BLOCK_PUBLIC_ACCESS = (
     "block_public_acls",
@@ -21,9 +28,9 @@ def _strip_comments(text: str) -> str:
     )
 
 
-def _source() -> str:
-    assert STORAGE.is_file(), f"missing {STORAGE}"
-    return _strip_comments(STORAGE.read_text())
+def _source(path: Path) -> str:
+    assert path.is_file(), f"missing {path}"
+    return _strip_comments(path.read_text())
 
 
 def _block_bodies(source: str, header: str) -> list[str]:
@@ -50,12 +57,17 @@ def _block_body(source: str, header: str) -> str:
     return bodies[0]
 
 
-def _resource(resource_type: str, name: str = "results") -> str:
-    return _block_body(_source(), rf'resource\s+"{resource_type}"\s+"{name}"')
+def _resource(resource_type: str) -> str:
+    """Body of one of the results bucket's resources, all named `results`."""
+    return _block_body(_source(DATA), rf'resource\s+"{resource_type}"\s+"results"')
 
 
-def _output(name: str) -> str:
-    return _block_body(_source(), rf'output\s+"{name}"')
+def _log_groups() -> str:
+    return _block_body(_source(LOGS), r'resource\s+"aws_cloudwatch_log_group"\s+"service"')
+
+
+def _output(path: Path, name: str) -> str:
+    return _block_body(_source(path), rf'output\s+"{name}"')
 
 
 def _attr(body: str, key: str) -> str:
@@ -125,26 +137,27 @@ def test_lifecycle_expires_only_jobs_prefix_after_seven_days():
 
 
 def test_log_groups_exist_for_each_service():
-    body = _resource("aws_cloudwatch_log_group", "service")
+    body = _log_groups()
     services = re.findall(r'"([^"]*)"', _attr(body, "for_each"))
     assert sorted(services) == sorted(SERVICES)
     assert "each.key" in _attr(body, "name")
 
 
 def test_log_groups_keep_seven_days():
-    headers = re.findall(r'resource\s+"aws_cloudwatch_log_group"', _source())
+    headers = re.findall(r'resource\s+"aws_cloudwatch_log_group"', _source(LOGS) + _source(DATA))
     assert len(headers) == 1, "all service log groups come from the one for_each resource"
-    body = _resource("aws_cloudwatch_log_group", "service")
-    assert _attr(body, "retention_in_days") == "7"
+    assert _attr(_log_groups(), "retention_in_days") == "7"
 
 
-def test_outputs_declared_in_storage_tf():
-    assert _attr(_output("results_bucket_name"), "value") == "aws_s3_bucket.results.id"
-    assert _attr(_output("results_bucket_arn"), "value") == "aws_s3_bucket.results.arn"
+def test_bucket_outputs_are_its_name_and_arn():
+    name = _output(DATA_OUTPUTS, "results_bucket_name")
+    assert _attr(name, "value") == "aws_s3_bucket.results.id"
+    arn = _output(DATA_OUTPUTS, "results_bucket_arn")
+    assert _attr(arn, "value") == "aws_s3_bucket.results.arn"
 
 
 def test_log_group_names_output_covers_every_service():
-    value = _attr(_output("log_group_names"), "value")
+    value = _attr(_output(LOGS, "log_group_names"), "value")
     # Keyed by service over the for_each resource, so every service in for_each is covered.
     assert re.fullmatch(
         r"\{\s*for\s+(\w+)\s*,\s*(\w+)\s+in\s+aws_cloudwatch_log_group\.service\s*:"
@@ -156,13 +169,15 @@ def test_log_group_names_output_covers_every_service():
 SKIP = re.compile(r"#\s*checkov:skip=(?P<id>[^:\s]*):?(?P<reason>.*)$")
 
 
-def test_every_checkov_skip_has_id_and_reason():
-    skips = [m for line in STORAGE.read_text().splitlines() if (m := SKIP.search(line))]
+@EACH_FILE
+def test_every_checkov_skip_has_id_and_reason(path):
+    skips = [m for line in path.read_text().splitlines() if (m := SKIP.search(line))]
     for skip in skips:
         assert re.fullmatch(r"CKV2?_AWS_\d+", skip["id"]), skip.group(0)
         assert skip["reason"].strip(), skip.group(0)
 
 
+@EACH_FILE
 @pytest.mark.parametrize(
     "check",
     [
@@ -176,10 +191,11 @@ def test_every_checkov_skip_has_id_and_reason():
         "CKV_AWS_300",  # lifecycle aborts incomplete uploads
     ],
 )
-def test_required_controls_are_never_skipped(check):
-    assert not re.search(rf"checkov:skip={check}:", STORAGE.read_text())
+def test_required_controls_are_never_skipped(check, path):
+    assert not re.search(rf"checkov:skip={check}:", path.read_text())
 
 
-def test_no_open_cidr():
+@EACH_FILE
+def test_no_open_cidr(path):
     # Raw text, comments included.
-    assert "0.0.0.0/0" not in STORAGE.read_text()
+    assert "0.0.0.0/0" not in path.read_text()
