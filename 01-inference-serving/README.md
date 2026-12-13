@@ -117,11 +117,24 @@ environment.
 | `LAB_DISPATCH_CONCURRENCY` | `16` | | |
 | `LAB_QUOTA_FILE` | unset, so no quotas | path of a TOML file, see [Caller quotas](#caller-quotas) | |
 | `LAB_LOG_PAYLOADS` | `false` | | |
+| `LAB_METRICS_BIND`, `LAB_METRICS_PORT` | `127.0.0.1`, `9100` | address of the worker's and the autoscaler's health server | |
+| `LAB_WORKER_IDLE_S` | `1` | above 0 | |
+| `LAB_AUTOSCALER_INTERVAL_S` | `15` | above 0 | |
+| `LAB_AUTOSCALER_TARGET_BACKLOG` | `4` | above 0 | |
+| `LAB_AUTOSCALER_KV_LOW`, `LAB_AUTOSCALER_KV_HIGH` | `0.3`, `0.8` | above 0, at most 1 | low not above high |
+| `LAB_AUTOSCALER_MIN_REPLICAS`, `LAB_AUTOSCALER_MAX_REPLICAS` | `0`, `1` | at least 0 | minimum not above maximum |
+| `LAB_AUTOSCALER_COOLDOWN_S` | `300` | at least 0 | |
 
-A missing required variable, a value outside the choices, a quota file that can't be used,
-or a URL or region that a client refuses raises `SettingsError` at startup naming the
-variable, so a bad combination fails before the service takes traffic. `build_backend` looks
-the backend up in `BACKEND_BUILDERS`, which registers `fake`, `vllm` and `bedrock`. The vllm
+`LAB_AUTOSCALER_KV_LOW` can't be 0. The policy scales down only while cache use is below it,
+so 0 would keep a paid server running for good.
+
+The `memory` queue belongs to one process. A worker or autoscaler started with the default
+`LAB_QUEUE_BACKEND` runs but never sees a job.
+
+A missing required variable, a value or combination outside the choices, a quota file that
+can't be used, or a URL or region that a client refuses raises `SettingsError` at startup
+naming the variable, so a bad combination fails before the service takes traffic.
+`build_backend` looks the backend up in `BACKEND_BUILDERS`, which registers `fake`, `vllm` and `bedrock`. The vllm
 builder serves local and EC2 deployments alike; only `LAB_VLLM_BASE_URL` differs.
 `LAB_VLLM_MODEL` is vLLM's `--served-model-name` and goes out as `model` in every
 request, and `LAB_VLLM_MAX_MODEL_LEN` becomes the backend's `max_context_tokens`. The
@@ -650,7 +663,7 @@ the `Worker` that runs them.
 `create_app` serves the routes only when it is given
 `Jobs(store, queue, id_factory=labkit.request_id.new_id)`, and answers 404 on both otherwise.
 `composition.build_app` decides what the running service gets. `Worker.run_once` handles one
-message, and no process calls it in a loop yet.
+message, and `python -m lab_serving.worker` calls it in a loop.
 
 ### Submitting
 
@@ -792,6 +805,27 @@ Trade-offs:
   duplicate, because no second result was generated.
 - The log doesn't say why an attempt failed. Only the code of the last one is stored.
 
+**The loop.** `python -m lab_serving.worker` runs `run` in `worker/service.py`, which handles
+one job at a time until the process gets SIGTERM or SIGINT. Each pass asks `backend.health()`
+first and calls `run_once()` only if the answer is true. With no job, no healthy backend or an
+error, which is logged by its type, it waits `LAB_WORKER_IDLE_S` and tries again.
+
+Asking before receiving matters when no GPU server is running. Starting one takes minutes, and
+a worker that received anyway would use up a job's attempts and mark it `failed` before the
+server was up. It would also hide the backlog that the [autoscaler](#autoscaler) scales on.
+
+**Stopping.** A signal ends a wait at once, but a job in progress always finishes first. ECS
+kills a task 30 seconds after SIGTERM by default. A job that needs longer is cut off there and
+delivered again once its lease runs out.
+
+**Health.** A health server on `LAB_METRICS_BIND` and `LAB_METRICS_PORT` answers `/healthz`,
+`/readyz` and `/metrics`. Readiness has one check, `backend`, which is `backend.health()` with
+a limit of 2 seconds.
+
+Trade-offs: every job costs one extra health request, and an idle worker sends the queue one
+request per `LAB_WORKER_IDLE_S`. A longer wait means fewer requests and a later start for the
+next job. A backend that is healthy but fails every request still uses up attempts.
+
 ## Autoscaler
 
 `autoscaler/policy.py` holds `ScalePolicy`, which turns `Signals` into a
@@ -843,6 +877,39 @@ read. After a restart the first call always goes out. If someone changes the gro
 the actuator doesn't notice until the policy asks for a different count. A failed call
 clears the remembered count, so the next one always goes out: AWS may have applied a call
 that timed out, and a skipped count would leave the group at the wrong size.
+
+`python -m lab_serving.autoscaler` runs `run` in `autoscaler/service.py` until SIGTERM or
+SIGINT. It ticks at once, and again `LAB_AUTOSCALER_INTERVAL_S` after each tick ends:
+
+1. Read the queue's `approximate_depth()`. If that fails, skip the tick.
+2. If the current count is above 0, read `backend.engine_metrics()`. At 0 there is no engine to
+   ask. A backend that can't report metrics at all, such as Bedrock, is never asked, and the
+   queue depth alone decides.
+3. Ask the policy. If it says 0 while the engine reports running requests, use 1 instead, with
+   the reason `requests still running`. The next scale-down then waits for another cooldown.
+4. Call `set_desired`. If that fails, the current count stays as it was, and the next tick tries
+   again. A failed scale-down doesn't wait for another cooldown: `ScalePolicy.scale_down_failed`
+   takes back the one it started.
+
+**Health.** The autoscaler has the same health server as the [worker](#running-a-job). Its one
+check, `signals`, is true if the last tick read every signal it needed. It has no metrics of its
+own, so `/metrics` is empty.
+
+**An engine that can't be read counts as idle**: no waiting or running requests and no cache
+use. The autoscaler isn't ready then, but it still scales down after the cooldown, so a server
+that never comes up doesn't cost money for good. If the metrics fail while the engine is busy,
+a scale-down can cut off running requests.
+
+**A restart starts from the minimum.** The current count is the last one set successfully, and
+it is kept in memory. The autoscaler has no permission to read the group's size, so after a
+restart it assumes `LAB_AUTOSCALER_MIN_REPLICAS` and sets that on the first tick. That can stop
+a server that is in use, but never leaves a paid one running unnoticed.
+
+**Only queued jobs scale up from 0.** An interactive request sent while no server runs fails,
+and nothing signals that demand to the autoscaler.
+
+With the fake backend each process simulates an engine of its own, so a local autoscaler sees
+only the queue.
 
 ### Trace replay
 

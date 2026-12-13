@@ -17,7 +17,8 @@ decide() applies these rules in order:
    mark for scale_down_cooldown_s on the injected clock. The KV low mark is
    kv_low. The backlog low mark is the backlog that one fewer replica could hold
    at the target, so a scale-down never triggers a scale-up on the next call.
-   Each scale-down restarts the cooldown.
+   Each scale-down restarts the cooldown, unless scale_down_failed() reports that it
+   couldn't be carried out.
 4. Otherwise hold the current count.
 
 The result is always clamped to [min_replicas, max_replicas].
@@ -78,6 +79,15 @@ class ScalePolicy:
         self._cooldown = scale_down_cooldown_s
         self._clock = clock
         self._low_since: float | None = None
+        self._low_since_before_scale_down: float | None = None
+
+    def scale_down_failed(self) -> None:
+        """Take back the cooldown that the last decision, a scale-down, started.
+
+        Call it if that scale-down couldn't be carried out. The next decide() then asks for
+        it again, unless a signal has risen meanwhile.
+        """
+        self._low_since = self._low_since_before_scale_down
 
     def decide(self, signals: Signals) -> ScaleDecision:
         current = signals.current_replicas
@@ -121,5 +131,6 @@ class ScalePolicy:
         low_for = f"signals low for {elapsed:g}s"
         if elapsed < self._cooldown:
             return current, f"hold: {low_for} < cooldown {self._cooldown:g}s"
+        self._low_since_before_scale_down = self._low_since
         self._low_since = now
         return current - 1, f"scale down: {low_for} >= cooldown {self._cooldown:g}s"
