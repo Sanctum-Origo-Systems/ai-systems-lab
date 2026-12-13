@@ -5,6 +5,7 @@
 #   make tf-plan WS=NN LAYER=x   the same for one layer of a stage split into several roots,
 #                           deploy/terraform/NN-x. deploy/terraform/layers.toml has the order:
 #                           plan and apply go first to last, tf-destroy last to first.
+#   make push WS=01         build the serving image and push it to ECR, tagged with the commit
 # Requires GNU make.
 
 SHELL := /usr/bin/env bash
@@ -59,6 +60,20 @@ TF_LAYERS := uv run --locked python scripts/tf_layers.py
 check_tf = $(if $(WS),,$(error WS is required, e.g. make tf-plan WS=base))$(if $(TF_DIR),,$(error $(TF_NO_DIR)))$(foreach f,$(TF_INPUTS),$(if $(wildcard $(TF_DIR)/$(f)),,$(error missing $(TF_DIR)/$(f): copy $(TF_DIR)/$(f).example to $(TF_DIR)/$(f) and fill it in)))
 check_tfplan = $(if $(wildcard $(TF_DIR)/tfplan),,$(error no saved plan $(TF_DIR)/tfplan: run make tf-plan WS=$(WS)$(if $(LAYER), LAYER=$(LAYER)) first))
 
+# The one image so far, tagged with the commit it is built from. The registry is empty unless
+# LAB_ECR_REGISTRY is exactly a registry host name, so nothing else can reach a command.
+# $(value ...) and the quoting keep make and the shell from expanding what it contains.
+PUSH_DOCKERFILE := 01-inference-serving/services/serving/Dockerfile
+squote = '$(subst ','\'',$(1))'
+PUSH_REGISTRY = $(shell LC_ALL=C; r=$(call squote,$(value LAB_ECR_REGISTRY)); re='^[0-9]{12}\.dkr\.ecr\.[a-z0-9-]+\.amazonaws\.com$$'; [[ $$r =~ $$re ]] && printf %s "$$r")
+PUSH_REGION = $(word 4,$(subst ., ,$(PUSH_REGISTRY)))
+PUSH_COMMIT = $(shell git rev-parse --verify --short=12 HEAD)
+PUSH_IMAGE = $(PUSH_REGISTRY)/ai-systems-lab/serving:$(PUSH_COMMIT)
+
+# Expanded inside a recipe, so the checks fire under `make -n` too, before any command runs.
+check_push_env = $(if $(filter-out 01,$(or $(WS),unset)),$(error WS must be 01, e.g. make push WS=01: no other workstream has an image yet))$(if $(value LAB_ECR_REGISTRY),,$(error LAB_ECR_REGISTRY is required: <12 digits>.dkr.ecr.<region>.amazonaws.com))$(if $(PUSH_REGISTRY),,$(error LAB_ECR_REGISTRY must be <12 digits>.dkr.ecr.<region>.amazonaws.com with nothing after it))$(if $(strip $(value AWS_PROFILE)),,$(error AWS_PROFILE is required: the profile that may push to LAB_ECR_REGISTRY))
+check_push_tree = $(if $(wildcard $(PUSH_DOCKERFILE)),,$(error missing $(PUSH_DOCKERFILE)))$(if $(PUSH_COMMIT),,$(error not a git repository with a commit: the image tag is the commit))$(if $(shell git status --porcelain --untracked-files=normal || echo failed),$(error the git tree is dirty: commit or remove every change and untracked file, so the image tag matches a commit))
+
 help: ## List targets
 	@grep -E '^[a-z][a-z0-9-]*:.*## ' $(firstword $(MAKEFILE_LIST)) \
 	  | awk -F':.*## ' '{ printf "  %-15s %s\n", $$1, $$2 }'
@@ -101,8 +116,19 @@ test-s3-live: ## Run the live S3 contract suite against a throwaway server
 bench: ## Run the workstream benchmark (stub)
 	@echo "$(STUB_MSG)" >&2; exit 1
 
-push: ## Push images to the registry (stub)
-	@echo "$(STUB_MSG)" >&2; exit 1
+# Needs LAB_ECR_REGISTRY and AWS_PROFILE. The repository ai-systems-lab/serving must already
+# exist: add it to ecr_repositories in the base stack's terraform.tfvars. ECR tags are
+# immutable, so pushing the same commit twice can fail. That is fine: the image is already there.
+# The last command prints the repository and digest; the digest goes into serving_image_digest.
+# linux/amd64 because the ECS tasks run on x86. pipefail is set through SHELL, not .SHELLFLAGS,
+# which the make 3.81 on macOS ignores: without it a failed `aws` goes unnoticed.
+push: SHELL := /usr/bin/env bash -o pipefail
+push: ## Build the image of workstream WS (01) and push it to ECR
+	$(check_push_env)$(check_push_tree)
+	docker build --platform linux/amd64 -f $(PUSH_DOCKERFILE) -t $(PUSH_IMAGE) .
+	aws ecr get-login-password --region $(PUSH_REGION) | docker login --username AWS --password-stdin $(PUSH_REGISTRY)
+	docker push $(PUSH_IMAGE)
+	docker inspect --format '{{index .RepoDigests 0}}' $(PUSH_IMAGE)
 
 tf-plan: ## Plan Terraform root WS (base or NN) into a saved tfplan
 	$(check_tf)
