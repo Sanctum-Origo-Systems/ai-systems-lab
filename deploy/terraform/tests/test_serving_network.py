@@ -893,18 +893,21 @@ def test_container_env_comes_from_the_service_variable(service):
     assert re.fullmatch(pattern, environment), environment
 
 
-def test_admission_fixed_env_is_merged_last_so_it_wins():
+@pytest.mark.parametrize("service", SERVICES)
+def test_fixed_env_is_merged_after_the_service_variable_so_it_wins(service):
+    # The rendered environments are checked in test_serving_observability.py.
     ecs = _strip_comments((SERVING / "ecs.tf").read_text())
     env = _object(_entries(_block(ecs, r"(?m)^locals"))["container_env"])
     assert sorted(env) == sorted(SERVICES)
-    assert env["worker"] == "var.worker_env"
-    assert env["autoscaler"] == "var.autoscaler_env"
-    merge = r"merge\(\s*var\.admission_env\s*,\s*(\{.*\})\s*\)"
-    merged = re.fullmatch(merge, env["admission"], re.DOTALL)
-    assert merged, env["admission"]
-    assert _object(merged[1]) == {
-        "LAB_HTTP_HOST": '"0.0.0.0"',
-        "LAB_HTTP_PORT": f'"{ADMISSION_PORT}"',
+    call = re.fullmatch(r"merge\((.*)\)", env[service], re.DOTALL)
+    assert call, env[service]
+    first, *shared, fixed = _split_top_level(call[1], ",")
+    assert first == f"var.{service}_env"
+    assert shared and all(re.fullmatch(r"local\.\w+_env", item) for item in shared), shared
+    listens_on = {"LAB_HTTP_HOST": '"0.0.0.0"', "LAB_HTTP_PORT": f'"{ADMISSION_PORT}"'}
+    assert _object(fixed) == {
+        "LAB_SERVICE_NAME": f'"{service}"',
+        **(listens_on if service == "admission" else {}),
     }
 
 

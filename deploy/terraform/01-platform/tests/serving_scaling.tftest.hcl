@@ -204,4 +204,9 @@ run "policy_and_outputs_name_the_group" {
     condition     = output.vllm_base_url == "http://internal-ai-systems-lab-01-admission.example.com:8000"
     error_message = "vllm_base_url must be plain HTTP to port 8000 on the load balancer's DNS name."
   }
+
+  assert {
+    condition     = output.gpu_max_size == aws_autoscaling_group.gpu.max_size
+    error_message = "With vllm, gpu_max_size must be the group's own maximum."
+  }
 }

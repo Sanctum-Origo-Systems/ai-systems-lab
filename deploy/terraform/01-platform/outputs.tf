@@ -45,3 +45,18 @@ output "vllm_base_url" {
   description = "Base URL of vLLM behind the internal load balancer, for LAB_VLLM_BASE_URL. Only the ECS services can reach it."
   value       = "http://${aws_lb.admission.dns_name}:8000"
 }
+
+output "served_model_name" {
+  description = "Model name vLLM answers to, for LAB_VLLM_MODEL."
+  value       = var.served_model_name
+}
+
+output "vllm_max_model_len" {
+  description = "Longest sequence vLLM accepts, in tokens, for LAB_VLLM_MAX_MODEL_LEN."
+  value       = var.vllm_max_model_len
+}
+
+output "gpu_max_size" {
+  description = "The most GPU instances the vllm backend may run, for LAB_AUTOSCALER_MAX_REPLICAS."
+  value       = var.gpu_max_size
+}

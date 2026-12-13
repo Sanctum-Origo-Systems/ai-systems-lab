@@ -762,7 +762,7 @@ before that leads to another delivery. Each attempt uses its own backend request
 `{job_id}-{attempt}`, since both streams can be open together.
 
 **Dead letters.** `max_attempts` must not be above the queue's own maximum receive count
-(`max_receive_count`, 3 in `deploy/terraform/01-serving`). If it is, the queue moves the job to
+(`max_receive_count`, 3 in `deploy/terraform/01-data`). If it is, the queue moves the job to
 the dead-letter queue before the worker marks it `failed`. The worker can't read that setting,
 so it doesn't check. A worker that crashes on the last attempt also leaves its job in the
 dead-letter queue. In both cases the job's status stays `queued`, because nothing reads that
@@ -1029,3 +1029,130 @@ Latencies and ok % keep 1 decimal place and tok/s is a whole number. `null`, or 
 when `count` is 0, prints `n/a`. Output goes to stdout and is byte-stable. A missing
 file, invalid JSON or a file without `levels` prints `error: <path>: <reason>` to stderr
 and exits with status 2.
+
+## Deploying to AWS
+
+The Terraform is split into layers. Each layer is a root with its own state, and they are
+applied in this order:
+
+| Layer | Root | Holds | Changes |
+|---|---|---|---|
+| `base` | `deploy/terraform/base` | VPC, NAT gateway, image repositories, budget alert. Every workstream shares it | rarely |
+| `data` | `deploy/terraform/01-data` | Jobs queue and its dead-letter queue, results bucket, Prometheus workspace | rarely |
+| `platform` | `deploy/terraform/01-platform` | ECS cluster, security groups, internal load balancer, GPU Auto Scaling group | with a new vLLM image, model or GPU size |
+| `serving` | `deploy/terraform/01-serving` | Task definitions, services, their roles and log groups, collector configuration | with every release |
+
+`deploy/terraform/layers.toml` holds the order of the stage's own layers. At plan time
+`scripts/tf_layers.py` passes each layer the outputs it needs from the layers before it. The
+services' environments are built from them, so the queue URL, the bucket name, vLLM's address
+and the Auto Scaling group's name are never copied by hand. Values in `admission_env`,
+`worker_env` and `autoscaler_env` can't override them.
+
+These steps haven't been run against AWS yet (#108).
+
+### Before the first apply
+
+`deploy/terraform/bootstrap-state.sh` creates the state bucket. In each of the four roots, copy
+`backend.hcl.example` to `backend.hcl` and `terraform.tfvars.example` to `terraform.tfvars`,
+and fill them in. Both copies are git-ignored. `base` needs two settings that are off or empty
+by default:
+
+```hcl
+enable_nat_gateway = true # the way out to AWS for the services and the GPU servers
+ecr_repositories   = ["ai-systems-lab/serving", "lab/vllm"]
+```
+
+`ai-systems-lab/serving` is the repository `make push WS=01` pushes to, and `lab/vllm` holds
+the vLLM image. The example files of `serving` and `platform` use the same two names.
+`private_subnet_ids` and `vpc_id` in `platform` come from `base`'s outputs and are copied by
+hand, because `base` isn't one of the stage's layers.
+
+With `inference_backend = "bedrock"` no GPU server ever starts, so the vLLM image and the
+weights aren't needed. `platform` still requires its vLLM variables. The example values pass
+its checks once `<account-id>` is replaced, but `gpu_ami_id` must name a real AMI, because AWS
+checks it when it creates the Auto Scaling group. `LAB_BEDROCK_MODEL_ID` must be in all three
+service maps.
+
+### Applying
+
+`make tf-plan` saves a plan and `make tf-apply` applies exactly that plan, so read it in
+between.
+
+```bash
+make tf-plan WS=base
+make tf-apply WS=base
+
+# LAB_ECR_REGISTRY and AWS_PROFILE must be set. Prints the digest for serving_image_digest.
+make push WS=01
+
+# Run in a directory that holds only the model's files.
+find * -type f ! -name SHA256SUMS -exec sha256sum {} + > SHA256SUMS
+aws s3 sync . "s3://<weights_bucket_name>/<weights_prefix>/<model_revision>/" --exclude '.*'
+
+make tf-plan WS=01 LAYER=data
+make tf-apply WS=01 LAYER=data
+make tf-plan WS=01 LAYER=platform
+make tf-apply WS=01 LAYER=platform
+make tf-plan WS=01 LAYER=serving
+make tf-apply WS=01 LAYER=serving
+```
+
+`make push` covers only the serving image. The vLLM image is pulled, tagged and pushed to
+`lab/vllm` by hand, and its digest goes into `vllm_image_digest`. No root creates the weights
+bucket: it must exist, be private and be in the stage's region. The GPU server copies the files
+that `SHA256SUMS` names and checks them against it before it starts vLLM.
+
+### Releasing the services
+
+Commit, push the image, put the digest it prints into `serving_image_digest`, and apply the
+last layer only:
+
+```bash
+make push WS=01
+make tf-plan WS=01 LAYER=serving
+make tf-apply WS=01 LAYER=serving
+```
+
+### Teardown
+
+Last layer first:
+
+```bash
+make tf-destroy WS=01 LAYER=serving
+make tf-destroy WS=01 LAYER=platform
+bucket="$(terraform -chdir=deploy/terraform/01-data output -raw results_bucket_name)" &&
+  aws s3 rm "s3://$bucket" --recursive
+make tf-destroy WS=01 LAYER=data
+make tf-destroy WS=base
+```
+
+Until a layer is destroyed, it keeps costing money:
+
+| Layer | What is billed |
+|---|---|
+| `serving` | The Fargate tasks |
+| `platform` | The GPU servers and the load balancer. Destroying `serving` stops the autoscaler, so GPU servers that are running then stay until this step |
+| `data` | Stored results and metrics, which is little |
+| `base` | The NAT gateway, about $33 a month plus traffic |
+
+The weights bucket and the state bucket belong to no layer, so they stay and are billed for
+storage until they are deleted by hand.
+
+Emptying the results bucket is a separate command on purpose. With `force_destroy` on the
+bucket, a mistyped destroy could delete every result.
+
+`make tf-destroy` refuses to destroy a layer while a later layer of the stage still has
+resources. It doesn't check `base`. AWS refuses to delete a VPC that is in use, so destroying
+`base` too early fails, but Terraform may already have deleted the NAT gateway and the image
+repositories by then.
+
+### Why it is split
+
+- A release can't change the data or the network, because neither is in its state.
+- A release's plan is small and fast, so it is easy to read.
+- Each layer can have its own deploy permissions. The one released most often needs none on
+  the VPC, the queue or the bucket.
+
+The cost is more commands, and a later layer has to be planned again when an earlier one
+changes. Until then its services keep the old values. After `served_model_name` changes in
+`platform`, for example, they ask vLLM for the old name until `serving` is applied.

@@ -15,15 +15,50 @@
 # ---------------------------------------------------------------------------
 
 locals {
+  # What every service gets. The addresses come from the earlier layers' outputs.
+  shared_env = merge(
+    {
+      LAB_AWS_REGION        = var.aws_region
+      LAB_INFERENCE_BACKEND = var.inference_backend
+      LAB_QUEUE_BACKEND     = "sqs"
+      LAB_JOB_QUEUE_URL     = var.jobs_queue_url
+    },
+    var.inference_backend == "vllm" ? {
+      LAB_VLLM_BASE_URL      = var.vllm_base_url
+      LAB_VLLM_MODEL         = var.served_model_name
+      LAB_VLLM_MAX_MODEL_LEN = tostring(var.vllm_max_model_len)
+    } : {},
+  )
+
+  # Only for admission and worker: the autoscaler's role can't reach the bucket.
+  results_env = {
+    LAB_OBJECT_STORE_BACKEND = "s3"
+    LAB_RESULTS_BUCKET       = var.results_bucket_name
+  }
+
+  # Only vllm has a GPU group to resize. gpu_max_size is also the group's own maximum.
+  actuator_env = var.inference_backend == "vllm" ? {
+    LAB_AUTOSCALER_ACTUATOR     = "asg"
+    LAB_ASG_NAME                = var.gpu_asg_name
+    LAB_AUTOSCALER_MAX_REPLICAS = tostring(var.gpu_max_size)
+    } : {
+    LAB_AUTOSCALER_ACTUATOR = "dry_run"
+  }
+
   # Each service's environment. The per-service map carries the deploy/env/aws-*.env
-  # values; for admission the fixed values are merged last, so they win.
+  # values. It is merged first, so every value set here wins over it.
   container_env = {
-    admission = merge(var.admission_env, {
-      LAB_HTTP_HOST = "0.0.0.0"
-      LAB_HTTP_PORT = "8080"
+    admission = merge(var.admission_env, local.shared_env, local.results_env, {
+      LAB_SERVICE_NAME = "admission"
+      LAB_HTTP_HOST    = "0.0.0.0"
+      LAB_HTTP_PORT    = "8080"
     })
-    worker     = var.worker_env
-    autoscaler = var.autoscaler_env
+    worker = merge(var.worker_env, local.shared_env, local.results_env, {
+      LAB_SERVICE_NAME = "worker"
+    })
+    autoscaler = merge(var.autoscaler_env, local.shared_env, local.actuator_env, {
+      LAB_SERVICE_NAME = "autoscaler"
+    })
   }
 }
 

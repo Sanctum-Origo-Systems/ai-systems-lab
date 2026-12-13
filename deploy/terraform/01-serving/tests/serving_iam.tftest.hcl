@@ -42,16 +42,23 @@ variables {
   # Required by observability.tf.
   adot_image_digest = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 
-  # Outputs of 01-platform. Each run sets inference_backend, the sixth one.
+  # Outputs of 01-platform. Each run sets inference_backend, the last one.
   private_subnet_ids         = ["subnet-0123456789abcdef0", "subnet-0fedcba9876543210"]
   ecs_cluster_arn            = "arn:aws:ecs:us-east-1:111111111111:cluster/ai-systems-lab-01"
   service_security_group_id  = "sg-0123456789abcdef0"
   admission_target_group_arn = "arn:aws:elasticloadbalancing:us-east-1:111111111111:targetgroup/ai-systems-lab-01-admission/0123456789abcdef"
   gpu_asg_arn                = "arn:aws:autoscaling:us-east-1:111111111111:autoScalingGroup:0a1b2c3d-0000-4000-8000-000000000000:autoScalingGroupName/ai-systems-lab-01-gpu"
+  gpu_asg_name               = "ai-systems-lab-01-gpu"
+  gpu_max_size               = 2
+  vllm_base_url              = "http://internal-ai-systems-lab-01-admission.example.com:8000"
+  served_model_name          = "lab-fictional-chat-7b"
+  vllm_max_model_len         = 4096
 
   # Outputs of 01-data.
   jobs_queue_arn           = "arn:aws:sqs:us-east-1:111111111111:ai-systems-lab-01-jobs"
+  jobs_queue_url           = "https://sqs.us-east-1.amazonaws.com/111111111111/ai-systems-lab-01-jobs"
   results_bucket_arn       = "arn:aws:s3:::ai-systems-lab-01-results-example"
+  results_bucket_name      = "ai-systems-lab-01-results-example"
   prometheus_workspace_arn = "arn:aws:aps:us-east-1:111111111111:workspace/ws-01234567-89ab-cdef-0123-456789abcdef"
   prometheus_endpoint      = "https://aps-workspaces.us-east-1.amazonaws.com/workspaces/ws-01234567-89ab-cdef-0123-456789abcdef/"
 }
@@ -340,6 +347,11 @@ run "rejects_bad_values_from_the_platform_layer" {
     service_security_group_id  = "sg-*"
     admission_target_group_arn = "arn:aws:elasticloadbalancing:us-east-1:111111111111:targetgroup/*"
     gpu_asg_arn                = "arn:aws:autoscaling:us-east-1:111111111111:autoScalingGroup:*:autoScalingGroupName/ai-systems-lab-01-gpu"
+    gpu_asg_name               = "ai-systems-lab-01-*"
+    gpu_max_size               = 0
+    vllm_base_url              = "http://internal-ai-systems-lab-01-admission.example.com:8000/"
+    served_model_name          = "lab fictional chat"
+    vllm_max_model_len         = 4096.5
   }
 
   expect_failures = [
@@ -347,6 +359,11 @@ run "rejects_bad_values_from_the_platform_layer" {
     var.service_security_group_id,
     var.admission_target_group_arn,
     var.gpu_asg_arn,
+    var.gpu_asg_name,
+    var.gpu_max_size,
+    var.vllm_base_url,
+    var.served_model_name,
+    var.vllm_max_model_len,
   ]
 }
 
@@ -356,14 +373,18 @@ run "rejects_bad_values_from_the_data_layer" {
   variables {
     inference_backend        = "vllm"
     jobs_queue_arn           = "arn:aws:sqs:us-east-1:111111111111:*"
+    jobs_queue_url           = "arn:aws:sqs:us-east-1:111111111111:ai-systems-lab-01-jobs"
     results_bucket_arn       = "arn:aws:s3:::ai-systems-lab-01-results-*"
+    results_bucket_name      = "arn:aws:s3:::ai-systems-lab-01-results-example"
     prometheus_workspace_arn = "arn:aws:aps:us-east-1:111111111111:workspace/*"
     prometheus_endpoint      = "https://aps-workspaces.us-east-1.amazonaws.com/workspaces/ws-example"
   }
 
   expect_failures = [
     var.jobs_queue_arn,
+    var.jobs_queue_url,
     var.results_bucket_arn,
+    var.results_bucket_name,
     var.prometheus_workspace_arn,
     var.prometheus_endpoint,
   ]

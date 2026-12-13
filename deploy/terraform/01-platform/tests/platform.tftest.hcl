@@ -111,18 +111,36 @@ run "hands_over_its_resources" {
     condition     = output.admission_target_group_arn == "arn:aws:elasticloadbalancing:us-east-1:111111111111:targetgroup/ai-systems-lab-01-admission/0123456789abcdef"
     error_message = "admission_target_group_arn must be the admission target group's ARN."
   }
+
+  assert {
+    condition     = output.served_model_name == "lab-fictional-chat-7b"
+    error_message = "served_model_name must be the variable."
+  }
+
+  assert {
+    condition     = output.vllm_max_model_len == 8192 && output.gpu_max_size == 1
+    error_message = "vllm_max_model_len and gpu_max_size must be the variables' defaults."
+  }
 }
 
 run "hands_over_the_other_backend" {
   command = plan
 
   variables {
-    inference_backend = "bedrock"
+    inference_backend  = "bedrock"
+    vllm_max_model_len = 4096
+    gpu_max_size       = 3
   }
 
   assert {
     condition     = output.inference_backend == "bedrock"
     error_message = "inference_backend must be the variable, not a fixed value."
+  }
+
+  # With bedrock the group's own maximum is 0, and the output is still the variable.
+  assert {
+    condition     = output.vllm_max_model_len == 4096 && output.gpu_max_size == 3
+    error_message = "vllm_max_model_len and gpu_max_size must be the variables, not fixed values."
   }
 }
 

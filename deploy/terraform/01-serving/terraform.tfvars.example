@@ -2,19 +2,22 @@
 ttl = "2026-12-31"
 
 # Single ARNs that the IAM policies are scoped to. Replace every <...> placeholder.
-ecr_repository_arn = "arn:aws:ecr:us-east-1:<account-id>:repository/ai-systems-lab-01"
+# base creates the repository when its ecr_repositories holds "ai-systems-lab/serving".
+ecr_repository_arn = "arn:aws:ecr:us-east-1:<account-id>:repository/ai-systems-lab/serving"
 # Required when 01-platform's inference_backend is "bedrock".
 # bedrock_model_arn = "arn:aws:bedrock:us-east-1::foundation-model/<model-id>"
 
 # The one serving image all three services run, pinned by digest (never a tag).
-ecr_repository_url   = "<account-id>.dkr.ecr.us-east-1.amazonaws.com/ai-systems-lab-01"
+# `make push WS=01` pushes it and prints the digest.
+ecr_repository_url   = "<account-id>.dkr.ecr.us-east-1.amazonaws.com/ai-systems-lab/serving"
 serving_image_digest = "sha256:<64-hex-digest-of-the-pushed-image>"
 
 # The ADOT collector sidecar in every task, pinned by digest (never a tag).
 adot_image_digest = "sha256:<64-hex-digest-of-the-collector-image>"
 # enable_tracing  = false # true sends traces to X-Ray, which bills per trace
 
-# Service environments: the deploy/env/aws-*.env values as maps.
+# Service environments: the deploy/env/aws-*.env values as maps. ecs.tf's own values win
+# over them. With bedrock, all three need LAB_BEDROCK_MODEL_ID = "<model-id>".
 # admission_env  = { LAB_LOG_LEVEL = "INFO" }
 # worker_env     = {}
 # autoscaler_env = {}
@@ -28,4 +31,5 @@ adot_image_digest = "sha256:<64-hex-digest-of-the-collector-image>"
 # upstream.auto.tfvars.json:
 #   - from 01-data: the region, the jobs queue, the results bucket and the Prometheus workspace
 #   - from 01-platform: the inference backend, the private subnets, the ECS cluster, the
-#     services' security group, the admission target group and the GPU Auto Scaling group
+#     services' security group, the admission target group, the GPU Auto Scaling group and its
+#     maximum, and vLLM's URL, model name and longest sequence
