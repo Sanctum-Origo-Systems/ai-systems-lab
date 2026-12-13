@@ -72,6 +72,16 @@ variables {
   serving_image_digest = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
   gpu_asg_arn          = "arn:aws:autoscaling:us-east-1:111111111111:autoScalingGroup:0a1b2c3d-0000-4000-8000-000000000000:autoScalingGroupName/ai-systems-lab-01-gpu"
   bedrock_model_arn    = "arn:aws:bedrock:us-east-1::foundation-model/example.text-model-v1:0"
+
+  # Required by gpu.tf, whichever backend is selected.
+  gpu_ami_id              = "ami-0123456789abcdef0"
+  vllm_ecr_repository_url = "111111111111.dkr.ecr.us-east-1.amazonaws.com/lab/vllm"
+  vllm_ecr_repository_arn = "arn:aws:ecr:us-east-1:111111111111:repository/lab/vllm"
+  vllm_image_digest       = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+  weights_bucket_name     = "example-lab-weights"
+  weights_prefix          = "models/lab-fictional-chat-7b"
+  model_revision          = "0123456789abcdef0123456789abcdef01234567"
+  served_model_name       = "lab-fictional-chat-7b"
 }
 
 run "exec_disabled_by_default" {
