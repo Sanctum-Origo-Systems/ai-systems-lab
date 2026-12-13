@@ -91,14 +91,26 @@ strict, so `"16"`, `true` and `16.0` are not integers. Unknown fields are ignore
 | `max_tokens` | integer | required, 1 to 4096 |
 | `priority` | string | `interactive` (default) or `batch` |
 
+The optional `X-Lab-Deadline` header is the time after which the caller no longer wants the
+answer, in absolute epoch seconds: 1 to 11 digits, then optionally a dot and 1 to 9 more.
+Eleven digits reach the year 5138, so a millisecond timestamp is refused instead of meaning
+"never". Without the header there is no deadline. A deadline has passed once the server's
+clock is at or after it. The checks run in this order: the header's format, the body, the
+deadline, the policy.
+
 | Status | Body | When |
 |---|---|---|
+| 400 | `{"error": "invalid_deadline"}` | `X-Lab-Deadline` is malformed or repeated. Sent before the body is read |
 | 422 | `{"error": "invalid_request", "fields": [...]}` | `fields` is the sorted names of the known fields that failed, or `[]` if the body isn't a JSON object in UTF-8 or the content type isn't JSON |
+| 504 | `{"error": "deadline_exceeded"}` | The deadline had passed by the time the body was read. No `Retry-After`, because the same deadline can't succeed later |
 | 503 | `{"error": "over_capacity"}` | The policy rejected the request. `Retry-After` is the decision's `retry_after_s`, or 1 |
 | 500 | `{"error": "internal"}` | The policy raised, or the request failed before its stream started |
 
-A 422 is sent before the policy is asked, so it changes no metrics and logs nothing. Every
-other request is counted once by final status and logged once. The app raises
+A 400 or 422 is sent before the policy is asked, so it changes no metrics and logs nothing.
+Every other request is counted once by final status and logged once. A 504 counts as
+`deadline_exceeded`. It reaches neither the policy nor the backend, so it isn't counted as
+an admission decision. A deadline that passes after admission ends the stream instead, as
+described in [Streaming an admitted request](#streaming-an-admitted-request). The app raises
 `lab_inflight_tokens` when a request is admitted. The stream's cleanup lowers it and
 releases the reservation. If the request fails or is cancelled before the stream takes
 over, the app does both itself.
@@ -109,7 +121,10 @@ the request id in the log. Invalid requests are invisible in the metrics, so a c
 keeps sending bad bodies doesn't show up there. A request cancelled while the policy is
 still deciding is neither counted nor logged. TTFT starts before the body is read, so a
 slow upload counts towards it. The app sets no limit on body size: the token budget rejects
-a huge prompt, but only after the whole body has been read into memory.
+a huge prompt, but only after the whole body has been read into memory. An absolute deadline
+includes the time a request spends on the network, but the client's and the server's clocks
+must roughly agree. If the client's clock is behind, live requests expire early. If it is
+ahead, the engine keeps working after the client has given up.
 
 ### Policies
 
@@ -179,20 +194,33 @@ server-sent events and returns its reservation exactly once, however the respons
   fixed code: `throttled` for `BackendThrottled`, which also calls `policy.on_throttled()`
   if the policy has it, and `backend_error` for anything else, including a stream that
   ends early. The backend's own message is never sent, because it may quote the prompt.
-- **Cleanup** closes the backend stream, calls `policy.release(request)`, then calls
-  `on_finish(StreamOutcome)`. The close gets at most 5 seconds, and its errors are
-  ignored.
+- **Expiry.** If `request.deadline` passes on the injected clock before `done` or `error`
+  was sent, the read or send in progress is cancelled and the backend stream is closed,
+  which aborts the request upstream. Then an `error` event with the text
+  `deadline_exceeded` ends the response, which is still a 200. No tokens follow. This also
+  covers a deadline that passes before the first byte, while the backend is silent, or
+  while the client isn't reading. Those last sends get at most 5 seconds in total.
+- **Disconnect.** When the client leaves, the backend stream is closed, which aborts the
+  request upstream, and nothing more is sent.
+- **Cleanup** closes the backend stream unless expiry already has, calls
+  `policy.release(request)`, then calls `on_finish(StreamOutcome)`. The close gets at most
+  5 seconds, and its errors are ignored.
 - **`StreamOutcome`** has `status`, the number of token events sent, the first and last
   token times on the injected clock, and `error_type`, the name of the exception type the
-  backend raised. `status` is `ok` once `done` was sent, `error` once an `error` event was
-  sent, and `cancelled` if the client left or the task was cancelled before either. The
-  module logs nothing and records no metrics. That is the caller's job.
+  backend raised. `status` is `ok` once `done` was sent, and `error` once the `error` event
+  of a backend failure was sent. Before either, whatever ended the stream first decides:
+  `deadline_exceeded` if the deadline passed, always without an `error_type`, or
+  `cancelled` if the client left or the task was cancelled. The module logs nothing and
+  records no metrics. That is the caller's job.
 
 Trade-offs: the 200 goes out before the backend answers, so a client has to read the
 stream to learn that the request failed. A fixed error code protects the prompt but gives
 the client nothing to debug with. A backend that hangs on close holds its reservation for
 up to 5 seconds, and after that the engine may still be working on a request the policy no
-longer counts.
+longer counts. An expired request can hold its reservation for up to 10 seconds past its
+deadline: 5 to close the stream and 5 to send the last event. The deadline doesn't interrupt
+the status line or the empty body after `done`, so a client that stops reading at either
+point holds its reservation until it disconnects.
 
 ### Fair scheduling
 
@@ -226,7 +254,7 @@ given:
 | Metric | Type | Labels | Meaning |
 |---|---|---|---|
 | `lab_admission_decisions_total` | counter | `decision`: `admitted`, `rejected` | Policy decisions |
-| `lab_requests_total` | counter | `status`: `ok`, `rejected_capacity`, `cancelled`, `error` | Each request once, by final status |
+| `lab_requests_total` | counter | `status`: `ok`, `rejected_capacity`, `deadline_exceeded`, `cancelled`, `error` | Each request once, by final status |
 | `lab_ttft_seconds` | histogram | `backend` | Handler start to first token, for any stream that produced one |
 | `lab_tpot_seconds` | histogram | `backend` | `(last - first) / (tokens - 1)`, for `ok` streams with at least 2 tokens |
 | `lab_inflight_tokens` | gauge | | Estimated tokens admitted and not yet released |

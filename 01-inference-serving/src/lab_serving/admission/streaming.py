@@ -2,8 +2,8 @@
 
 encode_event turns one StreamEvent into one SSE message. AdmittedStreamResponse
 streams a backend's events to the client and gives the policy's reservation back
-however the response ends: done, a backend failure, a client that leaves, a failed
-send, or a cancelled handler task. Cleanup always runs in this order:
+however the response ends: done, a backend failure, a passed deadline, a client that
+leaves, a failed send, or a cancelled handler task. Cleanup always runs in this order:
 
 1. close the backend stream, so the engine stops working on the request;
 2. ``policy.release(request)``;
@@ -12,11 +12,17 @@ send, or a cancelled handler task. Cleanup always runs in this order:
 The close is shielded from cancel scopes and limited to CLOSE_TIMEOUT_S, so a backend
 that hangs on close can't hold the reservation forever.
 
+A request with a deadline is also watched by a timer on the injected clock. If the
+deadline passes before ``done`` or ``error`` was sent, the read or send in progress is
+cancelled and the backend stream is closed at once. Only then does the client get an
+``error`` event, DEADLINE_EXCEEDED. Sending it is limited to CLOSE_TIMEOUT_S too, so a
+client that isn't reading can't hold the reservation either.
+
 The status line goes out before the backend's first event is read, so a failure is
-always an ``error`` event on a 200. Its text is a fixed code, THROTTLED or
-BACKEND_ERROR. What the backend said never reaches the client, because it may quote
-the prompt. This module logs nothing for the same reason: it reports the exception's
-type name in the outcome, and the app decides what to record.
+always an ``error`` event on a 200. Its text is a fixed code: THROTTLED, BACKEND_ERROR
+or DEADLINE_EXCEEDED. What the backend said never reaches the client, because it may
+quote the prompt. This module logs nothing for the same reason: it reports the
+exception's type name in the outcome, and the app decides what to record.
 """
 
 import asyncio
@@ -26,6 +32,7 @@ from dataclasses import dataclass
 from typing import Literal
 
 import anyio
+from anyio.abc import TaskGroup
 from starlette.responses import Response
 from starlette.types import Receive, Scope, Send
 
@@ -40,6 +47,7 @@ from lab_serving.clock import Clock
 
 THROTTLED = "throttled"
 BACKEND_ERROR = "backend_error"
+DEADLINE_EXCEEDED = "deadline_exceeded"
 CLOSE_TIMEOUT_S = 5
 
 _FIELDS = {
@@ -62,15 +70,18 @@ def encode_event(event: StreamEvent) -> bytes:
 
 @dataclass(frozen=True)
 class StreamOutcome:
-    status: Literal["ok", "cancelled", "error"]
-    """ok once ``done`` was sent, error once an ``error`` event was sent, else cancelled."""
+    status: Literal["ok", "cancelled", "error", "deadline_exceeded"]
+    """ok once ``done`` was sent, error once a backend failure's ``error`` event was sent.
+    Before either, whichever came first: deadline_exceeded if the deadline passed, or
+    cancelled if the client left or the task was cancelled."""
     output_tokens: int
     """Number of token events sent."""
     first_token_at: float | None
     last_token_at: float | None
     error_type: str | None
     """Type name of the exception the backend raised. None when it raised nothing:
-    it yielded ``error`` or ended early, or the stream didn't fail."""
+    it yielded ``error`` or ended early, or the stream didn't fail. Always None for
+    deadline_exceeded."""
 
 
 class AdmittedStreamResponse(Response):
@@ -100,7 +111,9 @@ class AdmittedStreamResponse(Response):
         self._request = request
         self._clock = clock
         self._on_finish = on_finish
-        self._status: Literal["ok", "cancelled", "error"] = "cancelled"
+        self._status: Literal["ok", "cancelled", "error", "deadline_exceeded"] = "cancelled"
+        self._disconnected = False
+        self._closed = False
         self._output_tokens = 0
         self._first_token_at: float | None = None
         self._last_token_at: float | None = None
@@ -112,26 +125,27 @@ class AdmittedStreamResponse(Response):
             async with anyio.create_task_group() as tasks:
                 # Watched for every spec_version: a client that leaves while the backend
                 # is silent is noticed without waiting for the next send to fail.
-                tasks.start_soon(_cancel_on_disconnect, receive, tasks.cancel_scope)
+                tasks.start_soon(self._cancel_on_disconnect, receive, tasks.cancel_scope)
                 try:
-                    await self._send_stream(stream, send)
+                    await self._send_stream(stream, send, tasks)
                 except OSError:
                     pass  # The client is gone. Backend errors never get here.
                 tasks.cancel_scope.cancel()
         finally:
             try:
-                await _close(stream)
+                await self._close(stream)
             finally:
                 try:
                     self._policy.release(self._request)
                 finally:
+                    expired = self._status == "deadline_exceeded"
                     self._on_finish(
                         StreamOutcome(
                             status=self._status,
                             output_tokens=self._output_tokens,
                             first_token_at=self._first_token_at,
                             last_token_at=self._last_token_at,
-                            error_type=self._error_type,
+                            error_type=None if expired else self._error_type,
                         )
                     )
 
@@ -143,7 +157,11 @@ class AdmittedStreamResponse(Response):
             # other failure before the first token.
             return _failed_stream(exc)
 
-    async def _send_stream(self, stream: AsyncIterator[StreamEvent], send: Send) -> None:
+    async def _send_stream(
+        self, stream: AsyncIterator[StreamEvent], send: Send, tasks: TaskGroup
+    ) -> None:
+        # Sent before the deadline can cancel anything, so the final event always has a
+        # status line in front of it.
         await send(
             {
                 "type": "http.response.start",
@@ -151,11 +169,34 @@ class AdmittedStreamResponse(Response):
                 "headers": self.raw_headers,
             }
         )
-        while self._status == "cancelled":
+        if self._request.deadline is None:
+            await self._send_events(stream, send)
+        else:
+            with anyio.CancelScope() as expiry:
+                tasks.start_soon(self._watch_deadline, self._request.deadline, expiry)
+                await self._send_events(stream, send)
+
+        if self._status == "deadline_exceeded":
+            await self._close(stream)
+            with anyio.move_on_after(CLOSE_TIMEOUT_S):
+                await _send_event(send, StreamEvent(kind="error", text=DEADLINE_EXCEEDED))
+                await _send_end(send)
+        elif self._status != "cancelled":
+            await _send_end(send)
+
+    async def _send_events(self, stream: AsyncIterator[StreamEvent], send: Send) -> None:
+        """Send events until a terminal one was sent or the deadline has passed.
+
+        The clock is checked here as well as in _watch_deadline, because the watcher
+        doesn't get to run while the backend has events ready and send doesn't block.
+        """
+        while self._status == "cancelled" and not self._expire_if_due():
             event = await self._next_event(stream)
-            await send(
-                {"type": "http.response.body", "body": encode_event(event), "more_body": True}
-            )
+            if self._expire_if_due():
+                return
+            await _send_event(send, event)
+            # A terminal event that was sent wins over a deadline that passed just as
+            # its send completed, so these assignments may replace deadline_exceeded.
             if event.kind == "token":
                 self._last_token_at = self._clock.now()
                 if self._first_token_at is None:
@@ -165,7 +206,6 @@ class AdmittedStreamResponse(Response):
                 self._status = "ok"
             elif event.kind == "error":
                 self._status = "error"
-        await send({"type": "http.response.body", "body": b"", "more_body": False})
 
     async def _next_event(self, stream: AsyncIterator[StreamEvent]) -> StreamEvent:
         """The backend's next event, with every kind of failure turned into a fixed code."""
@@ -193,24 +233,53 @@ class AdmittedStreamResponse(Response):
             on_throttled()
         return StreamEvent(kind="error", text=THROTTLED)
 
+    async def _watch_deadline(self, deadline: float, expiry: anyio.CancelScope) -> None:
+        # A loop, because a timer may wake just before the clock reaches the deadline.
+        while not self._expire_if_due():
+            await self._clock.sleep(deadline - self._clock.now())
+        expiry.cancel()
 
-async def _cancel_on_disconnect(receive: Receive, cancel_scope: anyio.CancelScope) -> None:
-    while (await receive())["type"] != "http.disconnect":
-        pass
-    cancel_scope.cancel()
+    def _expire_if_due(self) -> bool:
+        """Whether the deadline has passed. If it has, and nothing ended the stream
+        before it, the status becomes deadline_exceeded."""
+        deadline = self._request.deadline
+        if deadline is None or self._clock.now() < deadline:
+            return False
+        if self._status == "cancelled" and not self._disconnected:
+            self._status = "deadline_exceeded"
+        return True
+
+    async def _cancel_on_disconnect(
+        self, receive: Receive, cancel_scope: anyio.CancelScope
+    ) -> None:
+        while (await receive())["type"] != "http.disconnect":
+            pass
+        self._disconnected = True
+        cancel_scope.cancel()
+
+    async def _close(self, stream: AsyncIterator[StreamEvent]) -> None:
+        """Close the backend stream, only once: a close that hung isn't waited for again."""
+        if self._closed:
+            return
+        self._closed = True
+        with anyio.move_on_after(CLOSE_TIMEOUT_S, shield=True):
+            try:
+                await stream.aclose()
+            except Exception:
+                pass  # The response is over, and the reservation must still be released.
+
+
+async def _send_event(send: Send, event: StreamEvent) -> None:
+    await send({"type": "http.response.body", "body": encode_event(event), "more_body": True})
+
+
+async def _send_end(send: Send) -> None:
+    await send({"type": "http.response.body", "body": b"", "more_body": False})
 
 
 async def _failed_stream(error: Exception) -> AsyncIterator[StreamEvent]:
     raise error
     yield  # Makes this an async generator.
-
-
-async def _close(stream: AsyncIterator[StreamEvent]) -> None:
-    with anyio.move_on_after(CLOSE_TIMEOUT_S, shield=True):
-        try:
-            await stream.aclose()
-        except Exception:
-            pass  # The response is over, and the reservation must still be released.
 
 
 def _replaced_cancellation(error: Exception) -> asyncio.CancelledError | None:
