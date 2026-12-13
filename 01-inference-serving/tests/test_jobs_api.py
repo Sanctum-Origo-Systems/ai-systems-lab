@@ -124,7 +124,7 @@ class Reply:
 class Lab:
     """One app with jobs on a virtual clock, its ids counting up from JOB_ID."""
 
-    def __init__(self, *, max_request_bytes=4096, with_jobs=True, **callers):
+    def __init__(self, *, max_request_bytes=4096, with_jobs=True, with_quotas=True, **callers):
         self.clock = VirtualClock(start=START)
         self.objects = HookedStore()
         self.store = JobStore(self.objects)
@@ -132,7 +132,7 @@ class Lab:
         self.registry = CollectorRegistry()
         self.policy = TokenBudgetPolicy(10_000, 32, self.clock, retry_after_s=3)
         default = Quota(tokens_per_minute=10_000, max_concurrency=10, max_priority="interactive")
-        self.quotas = QuotaBook(default, callers, self.clock)
+        self.quotas = QuotaBook(default, callers, self.clock) if with_quotas else None
         ids = itertools.count(1)
         config = SimConfig(
             kv_bytes_per_token=1, kv_budget_bytes=16 * 1024, block_size=16, max_num_seqs=8
@@ -439,8 +439,9 @@ def test_a_refused_submission_is_answered_like_generate_and_leaves_nothing(
     assert all("job_id" not in record for record in job_records(logs))
 
 
-def test_a_queue_that_raises_is_a_503(logs):
-    lab = Lab()
+@pytest.mark.parametrize("with_quotas", [True, False])
+def test_a_queue_that_raises_is_a_503(logs, with_quotas):
+    lab = Lab(with_quotas=with_quotas)
     lab.queue.hook = fail
     assert lab.submit().answer == UNAVAILABLE
     assert lab.queue.approximate_depth() == 0
