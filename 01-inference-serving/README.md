@@ -91,7 +91,50 @@ curl -i http://127.0.0.1:8080/v1/generate \
 `/v1/jobs` accepts jobs here too, but they stay `queued`. The default queue and object store
 are in this process's memory, where no worker can reach them, and they are lost when the
 service stops. Jobs finish only when the admission service and the worker share a real queue
-and bucket, which is what the workstream's compose file sets up (#97, not built yet).
+and bucket, which is what the containers below set up.
+
+### In containers
+
+[compose.yaml](compose.yaml) runs `admission`, `worker` and `autoscaler` from one image, with
+a local SQS queue and S3 bucket between them. With the default fake backend it needs no GPU or
+AWS account. Run all of this from the repository root, and stop `make serve` first, because
+both use port 8080. Build the image and create `.env`, then set your own values in it:
+
+```bash
+docker build -f 01-inference-serving/services/serving/Dockerfile -t ai-systems-lab/serving:local .
+cp .env.example .env   # skip this if you already have one
+```
+
+Start the `serving` profile:
+
+```bash
+docker compose --env-file .env -f 01-inference-serving/compose.yaml --profile serving up -d --wait
+```
+
+The worker and the autoscaler need the entrypoints that #96 adds. Until then, add `admission`
+to the end of that command, which starts only that service and what it depends on.
+`make up WS=01` doesn't start these services yet, because it selects no profile (#98).
+
+The `curl` commands above work unchanged. To stop everything, run the same command with `down`
+in place of `up -d --wait`. That also stops the shared datastores. Their volumes stay, so
+stored results survive, but ElasticMQ keeps its messages in memory and loses them.
+
+- **One image.** `services/serving/Dockerfile` installs the locked dependencies in a build
+  stage and copies only the virtual environment into the final one, so the image has no uv and
+  no source tree. Each service picks its module with its command, as the ECS tasks do.
+- **Locked down.** The three services run as user 10001 with a read-only root file system, no
+  Linux capabilities and a writable `/tmp` in memory. Only `admission` publishes a port, on
+  `127.0.0.1`. The worker and the autoscaler answer `/healthz` on port 9100, inside the Docker
+  network only.
+- **Build context.** The image builds from the repository root, where `.env` also lives. The
+  root `.dockerignore` ignores everything and then allows only the files the build needs.
+- **Queue and bucket.** `deploy/compose/elasticmq/elasticmq.conf` declares `lab-jobs` and its
+  dead-letter queue. `results-init` creates the `lab-results` bucket and exits.
+
+Trade-offs: sharing one image means every service carries the dependencies of all three, but
+there is only one thing to build and pin. With the fake backend each service simulates an
+engine of its own. A job runs in the worker's, so admission's metrics don't show it, and jobs
+and streams never compete for capacity the way they would on one real server.
 
 ## Configuration
 

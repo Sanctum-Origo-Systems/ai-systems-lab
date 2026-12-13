@@ -1,0 +1,116 @@
+# 01 inference serving in containers: admission, worker and autoscaler from one image, on the
+# shared queue and object store in base.yaml. The fake backend is the default, so no GPU.
+# Opt-in with `--profile serving`. Only admission publishes a port, on loopback.
+name: ai-systems-lab
+
+include:
+  - ../deploy/compose/base.yaml
+
+# The logging block of base.yaml. YAML anchors don't cross files; a test keeps the two equal.
+x-logging: &logging
+  driver: gelf
+  options:
+    gelf-address: udp://127.0.0.1:12201
+    tag: "{{.Name}}"
+    mode: non-blocking
+    max-buffer-size: 4m
+
+x-environment: &environment
+  LAB_HTTP_HOST: 0.0.0.0
+  LAB_METRICS_BIND: 0.0.0.0
+  LAB_INFERENCE_BACKEND: ${LAB_INFERENCE_BACKEND:-fake}
+  LAB_QUEUE_BACKEND: sqs
+  # The queue is declared in deploy/compose/elasticmq/elasticmq.conf.
+  LAB_JOB_QUEUE_URL: http://elasticmq:9324/000000000000/lab-jobs
+  QUEUE_ENDPOINT: http://elasticmq:9324
+  LAB_OBJECT_STORE_BACKEND: s3
+  LAB_RESULTS_BUCKET: lab-results
+  S3_ENDPOINT: http://objectstore:7070
+  AWS_ACCESS_KEY_ID: ${OBJECTSTORE_ACCESS_KEY:?set in .env}
+  AWS_SECRET_ACCESS_KEY: ${OBJECTSTORE_SECRET_KEY:?set in .env}
+
+# What the three services share. User, read-only root and /tmp match the ECS tasks.
+x-serving: &serving
+  image: ai-systems-lab/serving:local
+  # Built locally. Never look for this name on a public registry.
+  pull_policy: never
+  profiles: ["serving"]
+  user: "10001:10001"
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  tmpfs:
+    - /tmp:uid=10001,gid=10001,mode=0700
+  networks:
+    - ai-systems-lab
+  depends_on:
+    elasticmq:
+      condition: service_healthy
+    results-init:
+      condition: service_completed_successfully
+  restart: unless-stopped
+  logging: *logging
+
+# The image has no curl or wget. urlopen raises on an error status, so python exits 1.
+# Port 9100 is labkit's HealthServer. Admission replaces the test, because it answers on 8080.
+x-healthcheck: &healthcheck
+  test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:9100/healthz', timeout=3)"]
+  interval: 10s
+  timeout: 5s
+  retries: 10
+
+services:
+  # The object store serves each directory under /data as a bucket. It must be healthy first:
+  # only then does the volume belong to this user.
+  results-init:
+    image: versity/versitygw:v1.11.0@sha256:8319a530d08d537426e2f855bae5280709795dc73a3f0c347973ef915d6343c5
+    profiles: ["serving"]
+    entrypoint: ["mkdir", "-p", "/data/lab-results"]
+    user: "65532:65532"
+    network_mode: none
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    volumes:
+      - s3data:/data
+    depends_on:
+      objectstore:
+        condition: service_healthy
+    cpus: 0.5
+    mem_limit: 64m
+    logging: *logging
+
+  admission:
+    <<: *serving
+    command: ["python", "-m", "lab_serving.admission"]
+    environment:
+      <<: *environment
+      LAB_SERVICE_NAME: admission
+    ports: ["127.0.0.1:8080:8080"]
+    labels:
+      lab.publish: "loopback"
+    healthcheck:
+      <<: *healthcheck
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/healthz', timeout=3)"]
+    cpus: 1
+    mem_limit: 512m
+
+  worker:
+    <<: *serving
+    command: ["python", "-m", "lab_serving.worker"]
+    environment:
+      <<: *environment
+      LAB_SERVICE_NAME: worker
+    healthcheck: *healthcheck
+    cpus: 1
+    mem_limit: 512m
+
+  autoscaler:
+    <<: *serving
+    command: ["python", "-m", "lab_serving.autoscaler"]
+    environment:
+      <<: *environment
+      LAB_SERVICE_NAME: autoscaler
+    healthcheck: *healthcheck
+    cpus: 0.5
+    mem_limit: 256m
