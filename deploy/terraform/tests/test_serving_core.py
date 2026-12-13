@@ -1,6 +1,7 @@
-"""Offline guards on the 01-data and 01-serving roots' .tf source: no terraform binary needed.
+"""Offline guards on the 01-data, 01-platform and 01-serving roots' .tf source: no terraform
+binary needed.
 
-test_serving_layers.py checks what the two roots share and what passes between them.
+test_serving_layers.py checks what the roots share and what passes between them.
 """
 
 import re
@@ -11,8 +12,9 @@ import pytest
 TERRAFORM = Path(__file__).resolve().parent.parent
 ROOT = TERRAFORM / "01-serving"
 DATA = TERRAFORM / "01-data"
+PLATFORM = TERRAFORM / "01-platform"
 BASE = TERRAFORM / "base"
-EACH_ROOT = pytest.mark.parametrize("root", [DATA, ROOT], ids=lambda root: root.name)
+EACH_ROOT = pytest.mark.parametrize("root", [DATA, PLATFORM, ROOT], ids=lambda root: root.name)
 EXPECTED_FILES = (
     "versions.tf",
     "providers.tf",
@@ -132,7 +134,7 @@ def test_max_receive_count_is_a_number_defaulting_to_3():
     body = _variable("max_receive_count", DATA)
     assert _attr(body, "type") == "number"
     assert _attr(body, "default") == "3"
-    assert "max_receive_count" not in _source(ROOT)
+    assert "max_receive_count" not in _source(PLATFORM) + _source(ROOT)
 
 
 def test_both_queues_use_sqs_managed_sse():
@@ -153,8 +155,9 @@ def test_queue_policy_denies_insecure_transport_and_allows_nothing(queue):
     assert _attr(secure, "aws:SecureTransport") == '"false"'
 
 
-def test_inference_backend_allows_exactly_vllm_and_bedrock():
-    validation = _block_body(_variable("inference_backend"), r"validation")
+@pytest.mark.parametrize("root", [PLATFORM, ROOT], ids=lambda root: root.name)
+def test_inference_backend_allows_exactly_vllm_and_bedrock(root):
+    validation = _block_body(_variable("inference_backend", root), r"validation")
     match = re.search(r"contains\(\s*\[([^\]]*)\]\s*,\s*var\.inference_backend\s*\)", validation)
     assert match, "inference_backend validation is not contains([...], var.inference_backend)"
     assert sorted(re.findall(r'"([^"]*)"', match.group(1))) == ["bedrock", "vllm"]
@@ -169,11 +172,19 @@ def test_ttl_validation_matches_base(root):
 
 
 def test_network_inputs_are_passed_in_not_read_from_remote_state():
-    assert _attr(_variable("vpc_id"), "type") == "string"
-    assert _attr(_variable("private_subnet_ids"), "type") == "list(string)"
-    for name in ("vpc_id", "private_subnet_ids"):
-        assert not re.search(r"^\s*default\s*=", _variable(name), re.MULTILINE), name
-    assert "terraform_remote_state" not in _source()
+    assert _attr(_variable("vpc_id", PLATFORM), "type") == "string"
+    for name, root in (
+        ("vpc_id", PLATFORM),
+        ("private_subnet_ids", PLATFORM),
+        ("private_subnet_ids", ROOT),
+    ):
+        variable = _variable(name, root)
+        assert not re.search(r"^\s*default\s*=", variable, re.MULTILINE), f"{root.name} {name}"
+    for root in (PLATFORM, ROOT):
+        assert _attr(_variable("private_subnet_ids", root), "type") == "list(string)"
+        assert "terraform_remote_state" not in _source(root)
+    # Everything that needs the VPC is in 01-platform.
+    assert "vpc_id" not in _source(ROOT)
 
 
 @EACH_ROOT
@@ -201,6 +212,33 @@ def test_data_outputs_are_exactly_the_expected_names_and_values():
     assert sorted(re.findall(r'output\s+"(\w+)"', _source(DATA))) == sorted(expected)
 
 
+def test_platform_outputs_are_exactly_the_expected_names_and_values():
+    outputs = _strip_comments((PLATFORM / "outputs.tf").read_text())
+    # 01-serving uses the first six in place of the resources themselves. What it does with
+    # them is checked in test_serving_network.py and test_serving_iam.py.
+    expected = {
+        "inference_backend": "var.inference_backend",
+        "private_subnet_ids": "var.private_subnet_ids",
+        "ecs_cluster_arn": "aws_ecs_cluster.serving.arn",
+        "service_security_group_id": "aws_security_group.admission.id",
+        "admission_target_group_arn": "aws_lb_target_group.admission.arn",
+        "gpu_asg_arn": "aws_autoscaling_group.gpu.arn",
+        "gpu_asg_name": "aws_autoscaling_group.gpu.name",
+        "vllm_base_url": '"http://${aws_lb.admission.dns_name}:8000"',
+    }
+    for name, value in expected.items():
+        assert _attr(_block_body(outputs, rf'output\s+"{name}"'), "value") == value, name
+    assert sorted(re.findall(r'output\s+"(\w+)"', _source(PLATFORM))) == sorted(expected)
+
+
+def test_target_group_arn_is_handed_over_only_once_the_listener_exists():
+    # ECS refuses a service whose target group has no listener, and the service is in a later
+    # layer, so it can't depend on the listener itself.
+    output = _block_body(_source(PLATFORM), r'output\s+"admission_target_group_arn"')
+    assert _attr(output, "depends_on") == "[aws_lb_listener.http]"
+    assert "aws_lb_listener" not in _source(ROOT)
+
+
 def _files_with_open_cidr(root: Path) -> list[str]:
     # Raw text, comments included: the string counts anywhere in a .tf file.
     return [str(p) for p in _tf_files(root) if "0.0.0.0/0" in p.read_text()]
@@ -210,14 +248,14 @@ def _files_with_open_cidr(root: Path) -> list[str]:
 # tasks (#111) and from the GPU instance (#170). test_serving_network.py checks both are
 # TCP 443 egress only. Nothing else in any layer of stage 01 may use it.
 ALLOWED_OPEN_CIDRS = {
-    "01-serving/alb.tf": 'resource "aws_vpc_security_group_egress_rule" "admission_https"',
-    "01-serving/gpu.tf": 'resource "aws_vpc_security_group_egress_rule" "gpu_https"',
+    "01-platform/alb.tf": 'resource "aws_vpc_security_group_egress_rule" "admission_https"',
+    "01-platform/gpu.tf": 'resource "aws_vpc_security_group_egress_rule" "gpu_https"',
 }
 
 
 def test_only_the_admission_and_gpu_https_egress_rules_contain_open_cidr():
     layers = sorted(p for p in TERRAFORM.glob("01-*") if p.is_dir())
-    assert {DATA, ROOT} <= set(layers)
+    assert {DATA, PLATFORM, ROOT} <= set(layers)
     found = []
     for layer in layers:
         assert _tf_files(layer), layer
@@ -255,7 +293,7 @@ def test_tfvars_example_holds_no_account_id(root):
 
 
 def test_tfvars_example_holds_only_fake_values():
-    text = (ROOT / "terraform.tfvars.example").read_text()
+    text = (PLATFORM / "terraform.tfvars.example").read_text()
     assert _attr(text, "vpc_id") == '"vpc-0123456789abcdef0"'
     subnets = re.findall(r'"([^"]*)"', _attr(text, "private_subnet_ids"))
     assert subnets == ["subnet-0123456789abcdef0", "subnet-0fedcba9876543210"]

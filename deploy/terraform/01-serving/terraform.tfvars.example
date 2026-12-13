@@ -1,12 +1,9 @@
 # Copy to terraform.tfvars (git-ignored) and fill in. Fictitious example values.
-ttl                = "2026-12-31"
-inference_backend  = "vllm"
-vpc_id             = "vpc-0123456789abcdef0"
-private_subnet_ids = ["subnet-0123456789abcdef0", "subnet-0fedcba9876543210"]
+ttl = "2026-12-31"
 
 # Single ARNs that the IAM policies are scoped to. Replace every <...> placeholder.
 ecr_repository_arn = "arn:aws:ecr:us-east-1:<account-id>:repository/ai-systems-lab-01"
-# Required when inference_backend = "bedrock".
+# Required when 01-platform's inference_backend is "bedrock".
 # bedrock_model_arn = "arn:aws:bedrock:us-east-1::foundation-model/<model-id>"
 
 # The one serving image all three services run, pinned by digest (never a tag).
@@ -16,23 +13,6 @@ serving_image_digest = "sha256:<64-hex-digest-of-the-pushed-image>"
 # The ADOT collector sidecar in every task, pinned by digest (never a tag).
 adot_image_digest = "sha256:<64-hex-digest-of-the-collector-image>"
 # enable_tracing  = false # true sends traces to X-Ray, which bills per trace
-
-# vLLM GPU host. The AMI must contain Docker, the NVIDIA driver and container toolkit, and
-# AWS CLI v2. The image is pinned by digest and the model by its full commit hash.
-gpu_ami_id              = "ami-0123456789abcdef0"
-vllm_ecr_repository_url = "<account-id>.dkr.ecr.us-east-1.amazonaws.com/lab/vllm"
-vllm_ecr_repository_arn = "arn:aws:ecr:us-east-1:<account-id>:repository/lab/vllm"
-vllm_image_digest       = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
-weights_bucket_name     = "example-lab-weights"
-weights_prefix          = "models/lab-fictional-chat-7b"
-model_revision          = "0123456789abcdef0123456789abcdef01234567"
-served_model_name       = "lab-fictional-chat-7b"
-
-# gpu_instance_type  = "g6.xlarge"
-# gpu_root_volume_gb = 100 # at least 75
-# vllm_max_model_len = 8192
-# gpu_max_size       = 1 # 1 to 4
-# gpu_desired        = 0 # above 0 costs money: creating the group starts paid GPU instances
 
 # Service environments: the deploy/env/aws-*.env values as maps.
 # admission_env  = { LAB_LOG_LEVEL = "INFO" }
@@ -44,5 +24,8 @@ served_model_name       = "lab-fictional-chat-7b"
 # worker_desired_count     = 1
 # autoscaler_desired_count = 1
 
-# The region, the jobs queue, the results bucket and the Prometheus workspace are not set
-# here: they come from 01-data's outputs, through upstream.auto.tfvars.json.
+# Not set here, because they come from the earlier layers' outputs, through
+# upstream.auto.tfvars.json:
+#   - from 01-data: the region, the jobs queue, the results bucket and the Prometheus workspace
+#   - from 01-platform: the inference backend, the private subnets, the ECS cluster, the
+#     services' security group, the admission target group and the GPU Auto Scaling group

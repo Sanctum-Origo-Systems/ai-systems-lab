@@ -1,5 +1,5 @@
 # Offline scaling test: the mocked AWS provider needs no credentials and makes no AWS calls.
-# Run with: terraform -chdir=deploy/terraform/01-serving init -backend=false && terraform -chdir=deploy/terraform/01-serving test
+# Run with: terraform -chdir=deploy/terraform/01-platform init -backend=false && terraform -chdir=deploy/terraform/01-platform test
 #
 # The Auto Scaling group ignores changes to desired_capacity, so a run that finds the group
 # in the state sees the old count. Every run that reads the count therefore uses plan, which
@@ -14,12 +14,6 @@ mock_provider "aws" {
 
   # The provider validates the ARNs and the launch template ID that one resource passes to
   # another, so these mocks return real-shaped ones.
-  mock_resource "aws_cloudwatch_log_group" {
-    defaults = {
-      arn = "arn:aws:logs:us-east-1:111111111111:log-group:/ai-systems-lab-01/service"
-    }
-  }
-
   mock_resource "aws_lb" {
     defaults = {
       arn      = "arn:aws:elasticloadbalancing:us-east-1:111111111111:loadbalancer/app/ai-systems-lab-01-admission/0123456789abcdef"
@@ -30,24 +24,6 @@ mock_provider "aws" {
   mock_resource "aws_lb_target_group" {
     defaults = {
       arn = "arn:aws:elasticloadbalancing:us-east-1:111111111111:targetgroup/ai-systems-lab-01/0123456789abcdef"
-    }
-  }
-
-  mock_resource "aws_iam_role" {
-    defaults = {
-      arn = "arn:aws:iam::111111111111:role/ai-systems-lab-01-role"
-    }
-  }
-
-  mock_resource "aws_ecs_cluster" {
-    defaults = {
-      arn = "arn:aws:ecs:us-east-1:111111111111:cluster/ai-systems-lab-01"
-    }
-  }
-
-  mock_resource "aws_ecs_task_definition" {
-    defaults = {
-      arn = "arn:aws:ecs:us-east-1:111111111111:task-definition/ai-systems-lab-01-service:1"
     }
   }
 
@@ -65,14 +41,10 @@ mock_provider "aws" {
 }
 
 variables {
-  ttl                  = "2026-12-31"
-  inference_backend    = "vllm"
-  vpc_id               = "vpc-0123456789abcdef0"
-  private_subnet_ids   = ["subnet-0123456789abcdef0", "subnet-0fedcba9876543210"]
-  ecr_repository_arn   = "arn:aws:ecr:us-east-1:111111111111:repository/ai-systems-lab-01"
-  ecr_repository_url   = "111111111111.dkr.ecr.us-east-1.amazonaws.com/ai-systems-lab-01"
-  serving_image_digest = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
-  bedrock_model_arn    = "arn:aws:bedrock:us-east-1::foundation-model/example.text-model-v1:0"
+  ttl                = "2026-12-31"
+  inference_backend  = "vllm"
+  vpc_id             = "vpc-0123456789abcdef0"
+  private_subnet_ids = ["subnet-0123456789abcdef0", "subnet-0fedcba9876543210"]
 
   gpu_ami_id              = "ami-0123456789abcdef0"
   vllm_ecr_repository_url = "111111111111.dkr.ecr.us-east-1.amazonaws.com/lab/vllm"
@@ -82,15 +54,6 @@ variables {
   weights_prefix          = "models/lab-fictional-chat-7b"
   model_revision          = "0123456789abcdef0123456789abcdef01234567"
   served_model_name       = "lab-fictional-chat-7b"
-
-  # Required by observability.tf.
-  adot_image_digest = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
-
-  # Outputs of 01-data.
-  jobs_queue_arn           = "arn:aws:sqs:us-east-1:111111111111:ai-systems-lab-01-jobs"
-  results_bucket_arn       = "arn:aws:s3:::ai-systems-lab-01-results-example"
-  prometheus_workspace_arn = "arn:aws:aps:us-east-1:111111111111:workspace/ws-01234567-89ab-cdef-0123-456789abcdef"
-  prometheus_endpoint      = "https://aps-workspaces.us-east-1.amazonaws.com/workspaces/ws-01234567-89ab-cdef-0123-456789abcdef/"
 }
 
 # ---------------------------------------------------------------------------
@@ -219,19 +182,17 @@ run "rejects_desired_above_max_size" {
 }
 
 # ---------------------------------------------------------------------------
-# Scaling policy and outputs. The ARN and the DNS name exist only after an apply.
+# Outputs. The ARN and the DNS name exist only after an apply.
 # ---------------------------------------------------------------------------
 
 run "policy_and_outputs_name_the_group" {
   command = apply
 
+  # The scaling policy is in 01-serving and takes its one resource from this output. The
+  # vllm_backend run in 01-serving's serving_iam.tftest.hcl checks the policy itself.
   assert {
-    condition = (
-      length(aws_iam_role_policy.autoscaler_scaling) == 1 &&
-      length(jsondecode(aws_iam_role_policy.autoscaler_scaling[0].policy).Statement) == 1 &&
-      jsondecode(aws_iam_role_policy.autoscaler_scaling[0].policy).Statement[0].Resource == [aws_autoscaling_group.gpu.arn]
-    )
-    error_message = "The scaling policy's only resource must be the GPU Auto Scaling group's ARN."
+    condition     = output.gpu_asg_arn == "arn:aws:autoscaling:us-east-1:111111111111:autoScalingGroup:0a1b2c3d-0000-4000-8000-000000000000:autoScalingGroupName/ai-systems-lab-01-gpu"
+    error_message = "gpu_asg_arn, the scaling policy's only resource, must be the GPU Auto Scaling group's ARN."
   }
 
   assert {

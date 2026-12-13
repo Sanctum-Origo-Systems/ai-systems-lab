@@ -1,5 +1,5 @@
 variable "aws_region" {
-  description = "AWS region for the 01-serving stack. Comes from 01-data's output of the same name, so both stacks use one region."
+  description = "AWS region for the 01-serving stack. Comes from 01-data's output of the same name, so every layer uses one region."
   type        = string
   default     = "us-east-1"
 }
@@ -14,8 +14,13 @@ variable "ttl" {
   }
 }
 
+# ---------------------------------------------------------------------------
+# From 01-platform. No defaults here or in the next section, so a plan without
+# the handoff stops instead of using a wrong value.
+# ---------------------------------------------------------------------------
+
 variable "inference_backend" {
-  description = "Which inference backend the workers call: vllm (self-hosted on GPU) or bedrock (managed)."
+  description = "Which inference backend the workers call: vllm (self-hosted on GPU) or bedrock (managed). Comes from 01-platform's output of the same name."
   type        = string
 
   validation {
@@ -24,19 +29,53 @@ variable "inference_backend" {
   }
 }
 
-variable "vpc_id" {
-  description = "VPC to deploy into, from the base stack's outputs. Passed in rather than read from remote state, so this root does not depend on base's state layout."
-  type        = string
-}
-
 variable "private_subnet_ids" {
-  description = "Private subnets for the ECS services and the internal ALB, from the base stack's outputs."
+  description = "Private subnets for the ECS services. Comes from 01-platform's output of the same name."
   type        = list(string)
 }
 
+variable "ecs_cluster_arn" {
+  description = "ARN of the ECS cluster the services run on. Comes from 01-platform's output of the same name."
+  type        = string
+
+  validation {
+    condition     = can(regex("^arn:aws[a-z-]*:ecs:[a-z0-9-]+:[0-9]{12}:cluster/[A-Za-z0-9_-]+$", var.ecs_cluster_arn))
+    error_message = "ecs_cluster_arn must be a single ECS cluster ARN with no wildcards."
+  }
+}
+
+variable "service_security_group_id" {
+  description = "ID of the security group every service uses. Comes from 01-platform's output of the same name."
+  type        = string
+
+  validation {
+    condition     = can(regex("^sg-[0-9a-f]{8,17}$", var.service_security_group_id))
+    error_message = "service_security_group_id must be sg- followed by 8 to 17 lowercase hex digits."
+  }
+}
+
+variable "admission_target_group_arn" {
+  description = "ARN of the target group the admission service registers its tasks in. Comes from 01-platform's output of the same name."
+  type        = string
+
+  validation {
+    condition     = can(regex("^arn:aws[a-z-]*:elasticloadbalancing:[a-z0-9-]+:[0-9]{12}:targetgroup/[A-Za-z0-9-]+/[0-9a-f]+$", var.admission_target_group_arn))
+    error_message = "admission_target_group_arn must be a single target group ARN with no wildcards."
+  }
+}
+
+variable "gpu_asg_arn" {
+  description = "ARN of the GPU Auto Scaling group, the only one the autoscaler may resize. Comes from 01-platform's output of the same name."
+  type        = string
+
+  validation {
+    condition     = can(regex("^arn:aws[a-z-]*:autoscaling:[a-z0-9-]+:[0-9]{12}:autoScalingGroup:[0-9a-f-]+:autoScalingGroupName/[A-Za-z0-9_-]+$", var.gpu_asg_arn))
+    error_message = "gpu_asg_arn must be a single Auto Scaling group ARN with no wildcards."
+  }
+}
+
 # ---------------------------------------------------------------------------
-# From 01-data. No defaults, so a plan without the handoff stops instead of
-# using a wrong value.
+# From 01-data
 # ---------------------------------------------------------------------------
 
 variable "jobs_queue_arn" {

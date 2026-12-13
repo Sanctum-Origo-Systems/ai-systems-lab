@@ -17,30 +17,11 @@ mock_provider "aws" {
     }
   }
 
-  # The listener validates both ARNs, so the mock must return real-shaped ones.
-  mock_resource "aws_lb" {
-    defaults = {
-      arn = "arn:aws:elasticloadbalancing:us-east-1:111111111111:loadbalancer/app/ai-systems-lab-01-admission/0123456789abcdef"
-    }
-  }
-
-  mock_resource "aws_lb_target_group" {
-    defaults = {
-      arn = "arn:aws:elasticloadbalancing:us-east-1:111111111111:targetgroup/ai-systems-lab-01-admission/0123456789abcdef"
-    }
-  }
-
-  # The task definitions validate their role ARNs, and the services take the cluster
-  # and task definition ARNs, so these mocks return real-shaped ones too.
+  # The task definitions validate their role ARNs, and the services take the task
+  # definition ARNs, so these mocks must return real-shaped ones.
   mock_resource "aws_iam_role" {
     defaults = {
       arn = "arn:aws:iam::111111111111:role/ai-systems-lab-01-role"
-    }
-  }
-
-  mock_resource "aws_ecs_cluster" {
-    defaults = {
-      arn = "arn:aws:ecs:us-east-1:111111111111:cluster/ai-systems-lab-01"
     }
   }
 
@@ -49,43 +30,24 @@ mock_provider "aws" {
       arn = "arn:aws:ecs:us-east-1:111111111111:task-definition/ai-systems-lab-01-service:1"
     }
   }
-
-  # The Auto Scaling group validates the launch template's ID, and the autoscaler's policy
-  # is scoped to the group's ARN.
-  mock_resource "aws_launch_template" {
-    defaults = {
-      id = "lt-0123456789abcdef0"
-    }
-  }
-
-  mock_resource "aws_autoscaling_group" {
-    defaults = {
-      arn = "arn:aws:autoscaling:us-east-1:111111111111:autoScalingGroup:0a1b2c3d-0000-4000-8000-000000000000:autoScalingGroupName/ai-systems-lab-01-gpu"
-    }
-  }
 }
 
 variables {
   ttl                  = "2026-12-31"
-  vpc_id               = "vpc-0123456789abcdef0"
-  private_subnet_ids   = ["subnet-0123456789abcdef0", "subnet-0fedcba9876543210"]
   ecr_repository_arn   = "arn:aws:ecr:us-east-1:111111111111:repository/ai-systems-lab-01"
   ecr_repository_url   = "111111111111.dkr.ecr.us-east-1.amazonaws.com/ai-systems-lab-01"
   serving_image_digest = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
   bedrock_model_arn    = "arn:aws:bedrock:us-east-1::foundation-model/example.text-model-v1:0"
 
-  # Required by gpu.tf, whichever backend is selected.
-  gpu_ami_id              = "ami-0123456789abcdef0"
-  vllm_ecr_repository_url = "111111111111.dkr.ecr.us-east-1.amazonaws.com/lab/vllm"
-  vllm_ecr_repository_arn = "arn:aws:ecr:us-east-1:111111111111:repository/lab/vllm"
-  vllm_image_digest       = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
-  weights_bucket_name     = "example-lab-weights"
-  weights_prefix          = "models/lab-fictional-chat-7b"
-  model_revision          = "0123456789abcdef0123456789abcdef01234567"
-  served_model_name       = "lab-fictional-chat-7b"
-
   # Required by observability.tf.
   adot_image_digest = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+
+  # Outputs of 01-platform. Each run sets inference_backend, the sixth one.
+  private_subnet_ids         = ["subnet-0123456789abcdef0", "subnet-0fedcba9876543210"]
+  ecs_cluster_arn            = "arn:aws:ecs:us-east-1:111111111111:cluster/ai-systems-lab-01"
+  service_security_group_id  = "sg-0123456789abcdef0"
+  admission_target_group_arn = "arn:aws:elasticloadbalancing:us-east-1:111111111111:targetgroup/ai-systems-lab-01-admission/0123456789abcdef"
+  gpu_asg_arn                = "arn:aws:autoscaling:us-east-1:111111111111:autoScalingGroup:0a1b2c3d-0000-4000-8000-000000000000:autoScalingGroupName/ai-systems-lab-01-gpu"
 
   # Outputs of 01-data.
   jobs_queue_arn           = "arn:aws:sqs:us-east-1:111111111111:ai-systems-lab-01-jobs"
@@ -212,7 +174,7 @@ run "vllm_backend" {
   assert {
     condition = (
       jsondecode(aws_iam_role_policy.autoscaler_scaling[0].policy).Statement[0].Action == ["autoscaling:SetDesiredCapacity"] &&
-      jsondecode(aws_iam_role_policy.autoscaler_scaling[0].policy).Statement[0].Resource == [aws_autoscaling_group.gpu.arn] &&
+      jsondecode(aws_iam_role_policy.autoscaler_scaling[0].policy).Statement[0].Resource == ["arn:aws:autoscaling:us-east-1:111111111111:autoScalingGroup:0a1b2c3d-0000-4000-8000-000000000000:autoScalingGroupName/ai-systems-lab-01-gpu"] &&
       length(jsondecode(aws_iam_role_policy.autoscaler_scaling[0].policy).Statement) == 1
     )
     error_message = "The Auto Scaling grant must be SetDesiredCapacity on the GPU ASG ARN only."
@@ -330,6 +292,62 @@ run "bedrock_rejects_wildcard_model_arn" {
   }
 
   expect_failures = [var.bedrock_model_arn]
+}
+
+# The other side of platform.tftest.hcl in 01-platform, which checks that these values are the
+# cluster's, the admission security group's and the admission target group's.
+run "services_run_on_the_platform_layer" {
+  command = apply
+
+  variables {
+    inference_backend = "vllm"
+  }
+
+  assert {
+    condition = alltrue([
+      for service in [aws_ecs_service.admission, aws_ecs_service.worker, aws_ecs_service.autoscaler] :
+      service.cluster == "arn:aws:ecs:us-east-1:111111111111:cluster/ai-systems-lab-01"
+    ])
+    error_message = "Every service must run on the platform layer's cluster."
+  }
+
+  assert {
+    condition = alltrue([
+      for service in [aws_ecs_service.admission, aws_ecs_service.worker, aws_ecs_service.autoscaler] :
+      toset(one(service.network_configuration).security_groups) == toset(["sg-0123456789abcdef0"]) &&
+      toset(one(service.network_configuration).subnets) == toset(["subnet-0123456789abcdef0", "subnet-0fedcba9876543210"]) &&
+      !one(service.network_configuration).assign_public_ip
+    ])
+    error_message = "Every service must use only the platform layer's security group and private subnets, with no public IP."
+  }
+
+  assert {
+    condition = (
+      one(aws_ecs_service.admission.load_balancer).target_group_arn == "arn:aws:elasticloadbalancing:us-east-1:111111111111:targetgroup/ai-systems-lab-01-admission/0123456789abcdef" &&
+      length(aws_ecs_service.worker.load_balancer) == 0 &&
+      length(aws_ecs_service.autoscaler.load_balancer) == 0
+    )
+    error_message = "Only the admission service may register in the platform layer's target group."
+  }
+}
+
+run "rejects_bad_values_from_the_platform_layer" {
+  command = plan
+
+  variables {
+    inference_backend          = "vllm"
+    ecs_cluster_arn            = "arn:aws:ecs:us-east-1:111111111111:cluster/*"
+    service_security_group_id  = "sg-*"
+    admission_target_group_arn = "arn:aws:elasticloadbalancing:us-east-1:111111111111:targetgroup/*"
+    gpu_asg_arn                = "arn:aws:autoscaling:us-east-1:111111111111:autoScalingGroup:*:autoScalingGroupName/ai-systems-lab-01-gpu"
+  }
+
+  expect_failures = [
+    var.ecs_cluster_arn,
+    var.service_security_group_id,
+    var.admission_target_group_arn,
+    var.gpu_asg_arn,
+  ]
 }
 
 run "rejects_bad_values_from_the_data_layer" {

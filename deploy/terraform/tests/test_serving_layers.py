@@ -15,14 +15,32 @@ TERRAFORM = Path(__file__).resolve().parent.parent
 REPO = TERRAFORM.parent.parent
 ROOTS = sorted({path.parent for path in TERRAFORM.glob("01-*/*.tf")})
 DATA = TERRAFORM / "01-data"
+PLATFORM = TERRAFORM / "01-platform"
 SERVING = TERRAFORM / "01-serving"
+# (from, to) -> every name that passes between the two layers.
 HANDED_OVER = {
-    "aws_region",
-    "jobs_queue_arn",
-    "results_bucket_arn",
-    "prometheus_workspace_arn",
-    "prometheus_endpoint",
+    (DATA, PLATFORM): {"aws_region"},
+    (DATA, SERVING): {
+        "aws_region",
+        "jobs_queue_arn",
+        "results_bucket_arn",
+        "prometheus_workspace_arn",
+        "prometheus_endpoint",
+    },
+    (PLATFORM, SERVING): {
+        "inference_backend",
+        "private_subnet_ids",
+        "ecs_cluster_arn",
+        "service_security_group_id",
+        "admission_target_group_arn",
+        "gpu_asg_arn",
+    },
 }
+HANDOFFS = [
+    pytest.param(source, target, name, id=f"{source.name}-{target.name}-{name}")
+    for (source, target), names in HANDED_OVER.items()
+    for name in sorted(names)
+]
 
 
 def _strip_comments(text: str) -> str:
@@ -59,8 +77,8 @@ def _resource_addresses(root: Path) -> list[tuple[str, str]]:
 def test_layers_toml_lists_exactly_the_roots_that_exist():
     layers = tomllib.loads((TERRAFORM / "layers.toml").read_text())
     assert list(layers) == ["workstreams"]
-    # Apply order: 01-serving takes its variables from 01-data's outputs.
-    assert layers["workstreams"] == {"01": ["data", "serving"]}
+    # Apply order: each layer takes variables from the outputs of the layers before it.
+    assert layers["workstreams"] == {"01": ["data", "platform", "serving"]}
     assert sorted(f"01-{layer}" for layer in layers["workstreams"]["01"]) == [
         root.name for root in ROOTS
     ]
@@ -101,6 +119,31 @@ def test_no_resource_is_declared_in_two_roots():
     assert [address for address, count in counts.items() if count > 1] == []
 
 
+def test_every_root_refers_only_to_what_it_declares():
+    # A name that is now in another layer must be a variable here. Only terraform validate
+    # would catch it otherwise, and that needs the provider.
+    for root in ROOTS:
+        source = _source(root)
+        resources = set(_resource_addresses(root))
+        used = set(re.findall(r'(?<![\w."])(aws_\w+)\.(\w+)', source))
+        assert used <= resources, (root.name, used - resources)
+        data = set(re.findall(r'(?m)^data\s+"(\w+)"\s+"(\w+)"', source))
+        used = set(re.findall(r"\bdata\.(aws_\w+)\.(\w+)", source))
+        assert used == data, (root.name, used ^ data)
+        variables = set(_names(root, "variable"))
+        used = set(re.findall(r"\bvar\.(\w+)", source))
+        assert used == variables, (root.name, used ^ variables)
+
+
+def test_the_cluster_and_network_are_in_platform_and_the_services_in_serving():
+    types = {root.name: {kind for kind, _ in _resource_addresses(root)} for root in ROOTS}
+    moved = r"aws_(lb|security_group|vpc_security_group|launch_template|autoscaling|ecs_cluster)"
+    for kind in types["01-data"] | types["01-serving"]:
+        assert not re.match(moved, kind), kind
+    for kind in types["01-data"] | types["01-platform"]:
+        assert kind not in ("aws_ecs_service", "aws_ecs_task_definition"), kind
+
+
 # ---------------------------------------------------------------------------
 # The handoff
 # ---------------------------------------------------------------------------
@@ -108,31 +151,44 @@ def test_no_resource_is_declared_in_two_roots():
 
 def test_no_root_reads_remote_state():
     files = [p for p in TERRAFORM.rglob("*.tf") if ".terraform" not in p.parts]
-    assert {DATA / "main.tf", SERVING / "main.tf", TERRAFORM / "base" / "main.tf"} <= set(files)
+    assert {root / "main.tf" for root in (*ROOTS, TERRAFORM / "base")} <= set(files)
     readers = [p for p in files if "terraform_remote_state" in _strip_comments(p.read_text())]
     assert readers == []
 
 
-def test_exactly_the_expected_names_pass_from_data_to_serving():
-    assert set(_names(DATA, "output")) & set(_names(SERVING, "variable")) == HANDED_OVER
-    # An output in both roots would make the name ambiguous for a later layer.
-    assert set(_names(DATA, "output")) & set(_names(SERVING, "output")) == set()
+@pytest.mark.parametrize(
+    ("source", "target"),
+    HANDED_OVER,
+    ids=lambda root: root.name,
+)
+def test_exactly_the_expected_names_pass_between_two_layers(source, target):
+    passed = set(_names(source, "output")) & set(_names(target, "variable"))
+    assert passed == HANDED_OVER[source, target]
 
 
-@pytest.mark.parametrize("name", sorted(HANDED_OVER))
-def test_handed_over_names_are_not_in_the_serving_example(name):
+def test_no_output_is_in_two_layers():
+    # tf_layers.py refuses a name that two earlier layers both output.
+    counts = Counter(name for root in ROOTS for name in _names(root, "output"))
+    assert [name for name, count in counts.items() if count > 1] == []
+
+
+@pytest.mark.parametrize(("source", "target", "name"), HANDOFFS)
+def test_handed_over_names_are_not_in_the_example(source, target, name):
     # Commented-out settings count too: the example must not suggest setting them.
-    example = (SERVING / "terraform.tfvars.example").read_text()
+    example = (target / "terraform.tfvars.example").read_text()
     assert not re.search(rf"(?m)^\s*#?\s*{name}\s*=", example)
 
 
-@pytest.mark.parametrize("name", sorted(HANDED_OVER - {"aws_region"}))
-def test_handed_over_variables_are_required_and_name_their_source(name):
-    variable = _top_level_block(SERVING, rf'variable\s+"{name}"')
-    assert re.search(r"(?m)^  type\s*=\s*string$", variable)
-    assert not re.search(r"(?m)^\s*default\s*=", variable)
+@pytest.mark.parametrize(("source", "target", "name"), HANDOFFS)
+def test_handed_over_variables_are_required_and_name_their_source(source, target, name):
+    variable = _top_level_block(target, rf'variable\s+"{name}"')
+    kind = r"list\(string\)" if name == "private_subnet_ids" else "string"
+    assert re.search(rf"(?m)^  type\s*=\s*{kind}$", variable)
+    # aws_region alone keeps a default: terraform test and validate run without the handoff.
+    has_default = re.search(r"(?m)^\s*default\s*=", variable) is not None
+    assert has_default == (name == "aws_region")
     (description,) = re.findall(r'(?m)^  description\s*=\s*"(.*)"$', variable)
-    assert "01-data" in description
+    assert source.name in description
 
 
 # Fictitious values: what each variable must accept, then what it must refuse.
@@ -140,7 +196,56 @@ QUEUE = "arn:aws:sqs:us-east-1:111111111111:ai-systems-lab-01-jobs"
 BUCKET = "arn:aws:s3:::ai-systems-lab-01-results-example"
 WORKSPACE = "arn:aws:aps:us-east-1:111111111111:workspace/ws-01234567-89ab-cdef"
 ENDPOINT = "https://aps-workspaces.us-east-1.amazonaws.com/workspaces/ws-example/"
+CLUSTER = "arn:aws:ecs:us-east-1:111111111111:cluster/ai-systems-lab-01"
+GROUP = "sg-0123456789abcdef0"
+BALANCING = "arn:aws:elasticloadbalancing:us-east-1:111111111111"
+TARGETS = f"{BALANCING}:targetgroup/ai-systems-lab-01-admission/0123456789abcdef"
+SCALING = "arn:aws:autoscaling:us-east-1:111111111111:autoScalingGroup"
+ASG_ID = "0a1b2c3d-0000-4000-8000-000000000000"
+ASG = f"{SCALING}:{ASG_ID}:autoScalingGroupName/ai-systems-lab-01-gpu"
 VALUES = {
+    "ecs_cluster_arn": (
+        [CLUSTER, CLUSTER.replace("arn:aws:", "arn:aws-us-gov:")],
+        [
+            "",
+            "*",
+            TARGETS,
+            f"{CLUSTER}*",
+            f"{CLUSTER}?",
+            "arn:aws:ecs:us-east-1:111111111111:cluster/*",
+            CLUSTER.replace("us-east-1", "*"),
+            CLUSTER.replace("cluster/", "service/"),
+        ],
+    ),
+    "service_security_group_id": (
+        [GROUP, "sg-01234567"],
+        ["", "*", "sg-", "sg-*", f"{GROUP}*", GROUP.upper(), "subnet-0123456789abcdef0"],
+    ),
+    "admission_target_group_arn": (
+        [TARGETS, TARGETS.replace("arn:aws:", "arn:aws-us-gov:")],
+        [
+            "",
+            "*",
+            CLUSTER,
+            f"{TARGETS}*",
+            f"{BALANCING}:targetgroup/*",
+            f"{BALANCING}:targetgroup/*/0123456789abcdef",
+            f"{BALANCING}:loadbalancer/app/ai-systems-lab-01-admission/0123456789abcdef",
+        ],
+    ),
+    "gpu_asg_arn": (
+        [ASG, ASG.replace("arn:aws:", "arn:aws-us-gov:")],
+        [
+            "",
+            "*",
+            CLUSTER,
+            f"{ASG}*",
+            f"{ASG}?",
+            ASG.replace(ASG_ID, "*"),
+            ASG.replace("ai-systems-lab-01-gpu", "*"),
+            ASG.replace("111111111111", "*"),
+        ],
+    ),
     "jobs_queue_arn": (
         [QUEUE, QUEUE.replace("arn:aws:", "arn:aws-us-gov:")],
         ["", "*", BUCKET, f"{QUEUE}*", f"{QUEUE}?", QUEUE.replace("111111111111", "*")],

@@ -1,5 +1,5 @@
 # Offline GPU test: the mocked AWS provider needs no credentials and makes no AWS calls.
-# Run with: terraform -chdir=deploy/terraform/01-serving init -backend=false && terraform -chdir=deploy/terraform/01-serving test
+# Run with: terraform -chdir=deploy/terraform/01-platform init -backend=false && terraform -chdir=deploy/terraform/01-platform test
 #
 # Each apply run renders gpu.tf against the mock and inspects the launch template, the
 # decoded user data and the decoded role policies. Expected values are written out rather
@@ -24,24 +24,6 @@ mock_provider "aws" {
   mock_resource "aws_lb_target_group" {
     defaults = {
       arn = "arn:aws:elasticloadbalancing:us-east-1:111111111111:targetgroup/ai-systems-lab-01-admission/0123456789abcdef"
-    }
-  }
-
-  mock_resource "aws_iam_role" {
-    defaults = {
-      arn = "arn:aws:iam::111111111111:role/ai-systems-lab-01-ecs-role"
-    }
-  }
-
-  mock_resource "aws_ecs_cluster" {
-    defaults = {
-      arn = "arn:aws:ecs:us-east-1:111111111111:cluster/ai-systems-lab-01"
-    }
-  }
-
-  mock_resource "aws_ecs_task_definition" {
-    defaults = {
-      arn = "arn:aws:ecs:us-east-1:111111111111:task-definition/ai-systems-lab-01-service:1"
     }
   }
 
@@ -78,18 +60,13 @@ override_resource {
 }
 
 variables {
-  ttl                  = "2026-12-31"
-  vpc_id               = "vpc-0123456789abcdef0"
-  private_subnet_ids   = ["subnet-0123456789abcdef0", "subnet-0fedcba9876543210"]
-  ecr_repository_arn   = "arn:aws:ecr:us-east-1:111111111111:repository/ai-systems-lab-01"
-  ecr_repository_url   = "111111111111.dkr.ecr.us-east-1.amazonaws.com/ai-systems-lab-01"
-  serving_image_digest = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
-  gpu_asg_arn          = "arn:aws:autoscaling:us-east-1:111111111111:autoScalingGroup:0a1b2c3d-0000-4000-8000-000000000000:autoScalingGroupName/ai-systems-lab-01-gpu"
-  bedrock_model_arn    = "arn:aws:bedrock:us-east-1::foundation-model/example.text-model-v1:0"
+  ttl                = "2026-12-31"
+  vpc_id             = "vpc-0123456789abcdef0"
+  private_subnet_ids = ["subnet-0123456789abcdef0", "subnet-0fedcba9876543210"]
 
   # gpu_instance_type, gpu_root_volume_gb and vllm_max_model_len are left out on purpose:
-  # the vllm runs check their defaults. The vLLM digest differs from the serving one, and
-  # the served name from the weights prefix, so neither can stand in for the other.
+  # the vllm runs check their defaults. The served name differs from the weights prefix, so
+  # neither can stand in for the other.
   gpu_ami_id              = "ami-0123456789abcdef0"
   vllm_ecr_repository_url = "111111111111.dkr.ecr.us-east-1.amazonaws.com/lab/vllm"
   vllm_ecr_repository_arn = "arn:aws:ecr:us-east-1:111111111111:repository/lab/vllm"
@@ -98,15 +75,6 @@ variables {
   weights_prefix          = "models/lab-fictional-chat-7b"
   model_revision          = "0123456789abcdef0123456789abcdef01234567"
   served_model_name       = "lab-fictional-chat"
-
-  # Required by observability.tf.
-  adot_image_digest = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
-
-  # Outputs of 01-data.
-  jobs_queue_arn           = "arn:aws:sqs:us-east-1:111111111111:ai-systems-lab-01-jobs"
-  results_bucket_arn       = "arn:aws:s3:::ai-systems-lab-01-results-example"
-  prometheus_workspace_arn = "arn:aws:aps:us-east-1:111111111111:workspace/ws-01234567-89ab-cdef-0123-456789abcdef"
-  prometheus_endpoint      = "https://aps-workspaces.us-east-1.amazonaws.com/workspaces/ws-01234567-89ab-cdef-0123-456789abcdef/"
 }
 
 run "vllm_launch_template" {

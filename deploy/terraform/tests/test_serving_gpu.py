@@ -1,4 +1,4 @@
-"""Offline guards on 01-serving/gpu.tf: no terraform binary, AWS or network needed.
+"""Offline guards on 01-platform/gpu.tf: no terraform binary, AWS or network needed.
 
 The test reads the IAM role, the launch template, the Auto Scaling group, the security group
 and the variables out of the .tf source, and the outputs built on them. Each variable's
@@ -13,7 +13,8 @@ from pathlib import Path
 
 import pytest
 
-ROOT = Path(__file__).resolve().parent.parent / "01-serving"
+TERRAFORM = Path(__file__).resolve().parent.parent
+ROOT = TERRAFORM / "01-platform"
 GPU = ROOT / "gpu.tf"
 USER_DATA = "templates/vllm-user-data.sh.tftpl"
 OPEN_TO_CLOSE = {"{": "}", "[": "]", "(": ")"}
@@ -137,9 +138,12 @@ def _statements(policy: str) -> list[dict[str, str]]:
     return [_entries(_enclosed(statement, 0)) for statement in _items(document["Statement"])]
 
 
-def _root_source() -> str:
-    """Every .tf file in the root."""
-    return "\n".join(_source(path) for path in sorted(ROOT.glob("*.tf")))
+def _stage_source() -> str:
+    """Every .tf file in every 01-* root."""
+    paths = sorted(TERRAFORM.glob("01-*/*.tf"))
+    roots = {path.parent.name for path in paths}
+    assert {"01-data", "01-platform", "01-serving"} <= roots, roots
+    return "\n".join(_source(path) for path in paths)
 
 
 def _launch_template() -> str:
@@ -405,11 +409,11 @@ def test_gpu_role_cannot_list_buckets_or_read_parameters():
     assert [action for action in granted if action.startswith("ssm:GetParameter")] == []
 
 
-def test_root_has_no_managed_policy_or_attachment():
+def test_no_layer_has_a_managed_policy_or_attachment():
     # AmazonSSMManagedInstanceCore would let the instance read every SSM parameter.
-    root = _root_source()
-    assert "aws_iam_role_policy_attachment" not in root
-    assert "managed_policy_arns" not in root
+    stage = _stage_source()
+    assert "aws_iam_role_policy_attachment" not in stage
+    assert "managed_policy_arns" not in stage
 
 
 def test_launch_template_uses_the_profile_that_wraps_the_gpu_role():
@@ -528,11 +532,11 @@ def _auto_scaling_group() -> str:
     return _block(_source(), r'resource\s+"aws_autoscaling_group"\s+"gpu"')
 
 
-def test_root_has_one_auto_scaling_group_and_no_other_way_to_start_instances():
-    root = _root_source()
-    assert re.findall(r'resource\s+"aws_autoscaling_group"\s+"(\w+)"', root) == ["gpu"]
+def test_stage_has_one_auto_scaling_group_and_no_other_way_to_start_instances():
+    stage = _stage_source()
+    assert re.findall(r'resource\s+"aws_autoscaling_group"\s+"(\w+)"', stage) == ["gpu"]
     others = r'"(aws_instance|aws_spot_\w+|aws_ec2_fleet|aws_autoscaling_(?!group")\w+)"'
-    assert re.findall(rf"resource\s+{others}", root) == []
+    assert re.findall(rf"resource\s+{others}", stage) == []
 
 
 def test_auto_scaling_group_holds_exactly_the_expected_settings():
@@ -593,16 +597,16 @@ def test_outputs_give_the_group_name_and_the_vllm_base_url():
 
 
 def test_gpu_group_has_only_the_alb_ingress_and_the_https_egress_rule():
-    # The whole root, so a rule on this group in another file is seen too.
-    root = _root_source()
-    group = _block(root, r'resource\s+"aws_security_group"\s+"gpu"')
+    # Every layer, so a rule on this group in another file is seen too.
+    stage = _stage_source()
+    group = _block(stage, r'resource\s+"aws_security_group"\s+"gpu"')
     assert not re.search(r"\b(ingress|egress)\b\s*[={]", group), "inline rules on the group"
 
-    headers = re.finditer(r'(?m)^resource\s+"(aws_\w*security_group\w*_rule)"\s+"(\w+)"\s*', root)
+    headers = re.finditer(r'(?m)^resource\s+"(aws_\w*security_group\w*_rule)"\s+"(\w+)"\s*', stage)
     on_gpu = {
         (m[1], m[2]): entries
         for m in headers
-        if (entries := _entries(_enclosed(root, m.end())))["security_group_id"]
+        if (entries := _entries(_enclosed(stage, m.end())))["security_group_id"]
         == "aws_security_group.gpu.id"
     }
     for rule in on_gpu.values():

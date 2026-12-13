@@ -1,0 +1,26 @@
+# Copy to terraform.tfvars (git-ignored) and fill in. Fictitious example values.
+# The later layers take inference_backend and private_subnet_ids from this root's outputs.
+ttl                = "2026-12-31"
+inference_backend  = "vllm"
+vpc_id             = "vpc-0123456789abcdef0"
+private_subnet_ids = ["subnet-0123456789abcdef0", "subnet-0fedcba9876543210"]
+
+# vLLM GPU host. The AMI must contain Docker, the NVIDIA driver and container toolkit, and
+# AWS CLI v2. The image is pinned by digest and the model by its full commit hash.
+# Replace every <...> placeholder.
+gpu_ami_id              = "ami-0123456789abcdef0"
+vllm_ecr_repository_url = "<account-id>.dkr.ecr.us-east-1.amazonaws.com/lab/vllm"
+vllm_ecr_repository_arn = "arn:aws:ecr:us-east-1:<account-id>:repository/lab/vllm"
+vllm_image_digest       = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+weights_bucket_name     = "example-lab-weights"
+weights_prefix          = "models/lab-fictional-chat-7b"
+model_revision          = "0123456789abcdef0123456789abcdef01234567"
+served_model_name       = "lab-fictional-chat-7b"
+
+# gpu_instance_type  = "g6.xlarge"
+# gpu_root_volume_gb = 100 # at least 75
+# vllm_max_model_len = 8192
+# gpu_max_size       = 1 # 1 to 4
+# gpu_desired        = 0 # above 0 costs money: creating the group starts paid GPU instances
+
+# The region is not set here: it comes from 01-data's output, through upstream.auto.tfvars.json.
