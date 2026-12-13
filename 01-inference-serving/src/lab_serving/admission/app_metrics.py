@@ -28,9 +28,9 @@ _logger = logging.getLogger("lab_serving.admission")
 class AdmissionMetrics:
     """Counts decisions and outcomes, tracks in-flight tokens, and times streams.
 
-    Each request ends in exactly one of rejected(), expired(), failed() or finished(), so
-    it is counted once in lab_requests_total. An admitted request also calls admitted()
-    and released() with the same token estimate.
+    Each request ends in exactly one of rejected(), over_quota(), expired(), failed() or
+    finished(), so it is counted once in lab_requests_total. An admitted request also calls
+    admitted() and released() with the same token estimate.
     """
 
     def __init__(self, registry: CollectorRegistry, backend_name: str) -> None:
@@ -74,6 +74,10 @@ class AdmissionMetrics:
         """Count a capacity rejection, which is also the request's final status."""
         self._decisions.labels(decision="rejected").inc()
         self._requests.labels(status="rejected_capacity").inc()
+
+    def over_quota(self) -> None:
+        """Count a quota rejection, 403 or 429. The policy was never asked."""
+        self._requests.labels(status="rejected_quota").inc()
 
     def released(self, tokens: int) -> None:
         self._inflight.dec(tokens)

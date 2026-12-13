@@ -68,6 +68,20 @@ mock_provider "aws" {
       arn = "arn:aws:ecs:us-east-1:111111111111:task-definition/ai-systems-lab-01-service:1"
     }
   }
+
+  # The Auto Scaling group validates the launch template's ID, and the autoscaler's policy
+  # is scoped to the group's ARN.
+  mock_resource "aws_launch_template" {
+    defaults = {
+      id = "lt-0123456789abcdef0"
+    }
+  }
+
+  mock_resource "aws_autoscaling_group" {
+    defaults = {
+      arn = "arn:aws:autoscaling:us-east-1:111111111111:autoScalingGroup:0a1b2c3d-0000-4000-8000-000000000000:autoScalingGroupName/ai-systems-lab-01-gpu"
+    }
+  }
 }
 
 variables {
@@ -77,7 +91,6 @@ variables {
   ecr_repository_arn   = "arn:aws:ecr:us-east-1:111111111111:repository/ai-systems-lab-01"
   ecr_repository_url   = "111111111111.dkr.ecr.us-east-1.amazonaws.com/ai-systems-lab-01"
   serving_image_digest = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
-  gpu_asg_arn          = "arn:aws:autoscaling:us-east-1:111111111111:autoScalingGroup:0a1b2c3d-0000-4000-8000-000000000000:autoScalingGroupName/ai-systems-lab-01-gpu"
   bedrock_model_arn    = "arn:aws:bedrock:us-east-1::foundation-model/example.text-model-v1:0"
 
   # Required by gpu.tf, whichever backend is selected.
@@ -212,7 +225,7 @@ run "vllm_backend" {
   assert {
     condition = (
       jsondecode(aws_iam_role_policy.autoscaler_scaling[0].policy).Statement[0].Action == ["autoscaling:SetDesiredCapacity"] &&
-      jsondecode(aws_iam_role_policy.autoscaler_scaling[0].policy).Statement[0].Resource == [var.gpu_asg_arn] &&
+      jsondecode(aws_iam_role_policy.autoscaler_scaling[0].policy).Statement[0].Resource == [aws_autoscaling_group.gpu.arn] &&
       length(jsondecode(aws_iam_role_policy.autoscaler_scaling[0].policy).Statement) == 1
     )
     error_message = "The Auto Scaling grant must be SetDesiredCapacity on the GPU ASG ARN only."
@@ -319,17 +332,6 @@ run "bedrock_backend" {
     ])) == 0
     error_message = "No task role may hold an ecr: or logs: action."
   }
-}
-
-run "vllm_requires_gpu_asg_arn" {
-  command = plan
-
-  variables {
-    inference_backend = "vllm"
-    gpu_asg_arn       = null
-  }
-
-  expect_failures = [var.gpu_asg_arn]
 }
 
 run "bedrock_rejects_wildcard_model_arn" {
