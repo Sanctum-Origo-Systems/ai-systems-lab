@@ -1,59 +1,61 @@
 # EVAL Report
 
-Report date 2026-12-09: data as of 2026-12-09T05:39:55.414690+00:00, 172 history rows.
+Report date 2026-12-13: data as of 2026-12-13T18:34:28.648073+00:00, 266 history rows.
 
 ## Overall
 
 | Metric | Value | Pending |
 |--------|-------|---------|
-| Total PRs | 40 | — |
-| First-attempt success | 86% (n=43 implement runs) | pending: 0 |
-| Avg cost/run | $0.67 (n=43 implement runs) | included |
-| Avg review cost/run | $0.22 (n=43 implement runs) | included |
-| Human edit rate | 15% (n=40 merged PRs; edited by a human PR within 7 days) | pending: 0 |
+| Total PRs | 69 | — |
+| First-attempt success | 90% (n=71 implement runs) | pending: 1 |
+| Avg cost/run | $1.05 (n=72 implement runs) | included |
+| Avg review cost/run | $0.28 (n=72 implement runs) | included |
+| Human edit rate | 10% (n=68 merged PRs; edited by a human PR within 7 days) | pending: 1 |
 
 ## Charts
 
 ```mermaid
 xychart-beta horizontal
     title "Weekly First-Attempt Success Rate (2026)"
-    x-axis ["12/9 (n=43)"]
+    x-axis ["12/13 (n=72)"]
     y-axis "Success %" 0 --> 100
-    bar [86]
+    bar [90]
 ```
 
 ```mermaid
 xychart-beta horizontal
     title "Weekly Avg Cost/PR (2026)"
-    x-axis ["12/9 (n=43)"]
-    y-axis "Cost ($)" 0 --> 1
-    bar [0.67]
+    x-axis ["12/13 (n=72)"]
+    y-axis "Cost ($)" 0 --> 2
+    bar [1.05]
 ```
 
 ```mermaid
 %%{init: {'theme': 'base', 'themeVariables': {'pie1': '#4CAF50', 'pie2': '#2196F3', 'pie3': '#FF9800', 'pie4': '#E91E63', 'pie5': '#9C27B0', 'pie6': '#00BCD4', 'pieTitleTextColor': '#aaa', 'pieLegendTextColor': '#aaa', 'pieSectionTextColor': '#fff'}}}%%
 pie title Attempt Distribution by Module
-    "01-inference-serving/ (100%, 9 impl)" : 9
-    "deploy/ (82%, 11 impl)" : 11
-    "lib/ (95%, 20 impl)" : 20
+    "01-inference-serving/ (96%, 28 impl)" : 28
+    "deploy/ (90%, 21 impl)" : 21
+    "lib/ (95%, 19 impl)" : 19
+    "other (100%, 1 impl)" : 1
 ```
 
 ## Auto-Merge Gate (repo-level)
 
 | Metric | Value | Threshold |
 |--------|-------|-----------|
-| Success rate | 86% | >90% |
-| Edit rate | 15% | <5% |
-| Clean merges | 34 | ≥10 |
+| Success rate | 90% | >90% |
+| Edit rate | 10% | <5% |
+| Clean merges | 61 | ≥10 |
 | **Ready?** | **No** | |
 
 ## Per-Module Breakdown
 
 | Module | Success | Avg Cost | Impl | Auto-merge ready? |
 |--------|---------|----------|------|--------------------|
-| 01-inference-serving/ | insufficient data (n=9 runs) | insufficient data (n=9 runs) | 9 | No |
-| deploy/ | insufficient data (n=11 runs) | insufficient data (n=11 runs) | 11 | No |
-| lib/ | 95% (n=20 runs) | $0.48 (n=20 runs) | 20 | No |
+| 01-inference-serving/ | 96% (n=27 runs) | $1.27 (n=28 runs) | 28 | Yes |
+| deploy/ | 90% (n=21 runs) | $1.25 (n=21 runs) | 21 | No |
+| lib/ | insufficient data (n=19 runs) | insufficient data (n=19 runs) | 19 | No |
+| other | insufficient data (n=1 runs) | insufficient data (n=1 runs) | 1 | No |
 
 ## Trend
 
@@ -62,6 +64,7 @@ pie title Attempt Distribution by Module
 | 2026-12-07 | 28 | 80% | $0.66 | 22% |
 | 2026-12-08 | 0 | — | — | — |
 | 2026-12-09 | 12 | 100% | $0.70 | 0% |
+| 2026-12-13 | 29 | 96% | $1.61 | 4% |
 
 ## Definitions
 
