@@ -4,7 +4,8 @@ create_app wires parts the caller has already built. It reads no environment var
 and puts its metrics only on the registry it is given, so one process can hold several
 independent apps.
 
-A valid request ends in one of three ways. An admitted one streams through
+A valid request ends in one of four ways. One whose X-Lab-Deadline has already passed
+gets a 504 without reaching the policy or the backend. An admitted one streams through
 AdmittedStreamResponse, which owns the reservation from then on. A rejected one gets a
 503 with Retry-After. One that fails before the stream takes over gets a 500, and its
 reservation is returned here. Error bodies hold fixed codes and field names only: the
@@ -13,6 +14,7 @@ prompt, a rejection's reason and an exception's message never reach the client.
 
 import asyncio
 import json
+import re
 from typing import Literal, NoReturn
 
 from fastapi import FastAPI, Request, Response
@@ -27,13 +29,22 @@ from starlette.requests import ClientDisconnect
 from lab_serving.admission.app_metrics import AdmissionMetrics, log_request
 from lab_serving.admission.estimate import estimate_prompt_tokens, estimate_tokens
 from lab_serving.admission.policy import CAPACITY_STATUS, AdmissionPolicy, Decision
-from lab_serving.admission.streaming import AdmittedStreamResponse, StreamOutcome
+from lab_serving.admission.streaming import (
+    DEADLINE_EXCEEDED,
+    AdmittedStreamResponse,
+    StreamOutcome,
+)
 from lab_serving.backends.base import GenerateRequest, InferenceBackend
 from lab_serving.clock import Clock
 from lab_serving.settings import ServingSettings
 
 MAX_OUTPUT_TOKENS = 4096
 DEFAULT_RETRY_AFTER_S = 1
+
+DEADLINE_HEADER = "X-Lab-Deadline"
+# Epoch seconds. Eleven digits reach the year 5138, so a millisecond timestamp is refused
+# instead of meaning "never". float() alone would accept nan, inf, signs and exponents.
+_DEADLINE = re.compile(r"[0-9]{1,11}(\.[0-9]{1,9})?")
 
 
 class _GenerateBody(BaseModel):
@@ -120,6 +131,10 @@ def create_app(
     @app.post("/v1/generate")
     async def generate(http_request: Request) -> Response:
         started_at = clock.now()
+        try:
+            deadline = _read_deadline(http_request)
+        except ValueError:
+            return JSONResponse({"error": "invalid_deadline"}, 400)
         body = await _read_body(http_request)
         if not isinstance(body, _GenerateBody):
             return JSONResponse({"error": "invalid_request", "fields": body}, 422)
@@ -129,7 +144,13 @@ def create_app(
             max_tokens=body.max_tokens,
             prompt_tokens=estimate_prompt_tokens(body.prompt),
             priority=body.priority,
+            deadline=deadline,
         )
+        # Checked once the body has arrived, to cover a deadline that passed meanwhile.
+        if deadline is not None and clock.now() >= deadline:
+            metrics.expired()
+            log(request, "deadline_exceeded")
+            return JSONResponse({"error": DEADLINE_EXCEEDED}, 504)
         try:
             decision = await policy.decide(request)
         except Exception as exc:
@@ -163,6 +184,16 @@ def create_app(
         return Response(render(registry), media_type=CONTENT_TYPE_LATEST)
 
     return app
+
+
+def _read_deadline(request: Request) -> float | None:
+    """The X-Lab-Deadline value, or None without one. Raises ValueError if it is malformed."""
+    values = request.headers.getlist(DEADLINE_HEADER)
+    if not values:
+        return None
+    if len(values) > 1 or _DEADLINE.fullmatch(values[0]) is None:
+        raise ValueError(f"{DEADLINE_HEADER} must be one epoch time in seconds")
+    return float(values[0])
 
 
 async def _read_body(request: Request) -> _GenerateBody | list[str]:
