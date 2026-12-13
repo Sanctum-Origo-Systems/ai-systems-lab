@@ -292,11 +292,8 @@ def test_ami_description_says_what_the_ami_must_contain():
 STAR_RESOURCE_ALLOWED = [
     # GetAuthorizationToken has no resource-level permissions, so AWS accepts only "*".
     ["ecr:GetAuthorizationToken"],
-    # The minimum AWS documents for Session Manager. The ssmmessages actions have no
-    # resource-level permissions, and AWS's own policy uses "*" for
-    # ssm:UpdateInstanceInformation, which only reports the instance's status.
+    # Session Manager's channel actions have none either.
     [
-        "ssm:UpdateInstanceInformation",
         "ssmmessages:CreateControlChannel",
         "ssmmessages:CreateDataChannel",
         "ssmmessages:OpenControlChannel",
@@ -337,9 +334,9 @@ def test_gpu_role_trusts_only_ec2():
     assert _entries(_enclosed(statement["Principal"], 0)) == {"Service": '"ec2.amazonaws.com"'}
 
 
-def test_gpu_role_has_four_statements_and_two_allowed_star_resources():
+def test_gpu_role_has_five_statements_and_two_allowed_star_resources():
     grants = _grants()
-    assert len(grants) == 4
+    assert len(grants) == 5
     assert [action for actions, _ in grants for action in actions if "*" in action] == []
     starred = [(actions, resources) for actions, resources in grants if '"*"' in resources]
     assert sorted(starred) == [(actions, ['"*"']) for actions in STAR_RESOURCE_ALLOWED]
@@ -358,6 +355,12 @@ def test_gpu_role_reads_only_the_pinned_revision_of_the_weights():
     assert _grant_of("s3:GetObject") == (["s3:GetObject"], [arn])
     partition = _entries(_block(_source(), "locals"))["gpu_partition"]
     assert partition == 'split(":", var.vllm_ecr_repository_arn)[1]'
+
+
+def test_gpu_role_reports_status_only_for_instances_in_this_account_and_region():
+    account = "${data.aws_caller_identity.current.account_id}"
+    arn = f'"arn:${{local.gpu_partition}}:ec2:${{var.aws_region}}:{account}:instance/*"'
+    assert _grant_of("ssm:UpdateInstanceInformation") == (["ssm:UpdateInstanceInformation"], [arn])
 
 
 def test_gpu_role_cannot_list_buckets_or_read_parameters():

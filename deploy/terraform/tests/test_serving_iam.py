@@ -33,17 +33,14 @@ EXECUTION_ACTIONS = {
 JOB_OBJECTS = {"s3:GetObject", "s3:PutObject"}
 BEDROCK = "bedrock:InvokeModelWithResponseStream"
 SCALE = "autoscaling:SetDesiredCapacity"
-# ECS Exec channel actions. They have no resource-level permissions, so AWS accepts only "*".
+# Session channel actions, for ECS Exec and for Session Manager on the GPU instance. They
+# have no resource-level permissions, so AWS accepts only "*".
 EXEC_CHANNELS = {
     "ssmmessages:CreateControlChannel",
     "ssmmessages:CreateDataChannel",
     "ssmmessages:OpenControlChannel",
     "ssmmessages:OpenDataChannel",
 }
-# The minimum AWS documents for Session Manager on the GPU instance. The ssmmessages actions
-# have no resource-level permissions, and AWS's own policy uses "*" for
-# ssm:UpdateInstanceInformation, which only reports the instance's status.
-GPU_SESSION = {"ssm:UpdateInstanceInformation"} | EXEC_CHANNELS
 ALWAYS = {
     "execution": EXECUTION_ACTIONS,
     "admission": {"sqs:SendMessage"} | JOB_OBJECTS,
@@ -269,8 +266,8 @@ def _is_gpu_ecr_token(s: Statement) -> bool:
 
 
 def _is_gpu_session(s: Statement) -> bool:
-    """The GPU role's Session Manager grant: exactly the five actions."""
-    return s.roles == ("gpu",) and sorted(s.actions) == sorted(GPU_SESSION)
+    """The GPU role's Session Manager grant: exactly the four channel actions."""
+    return s.roles == ("gpu",) and sorted(s.actions) == sorted(EXEC_CHANNELS)
 
 
 STAR_ALLOWED = (_is_ecr_token, _is_exec_channels, _is_gpu_ecr_token, _is_gpu_session)
@@ -280,8 +277,8 @@ def _wildcards(source: str) -> list[str]:
     """Every wildcard action, and every bare "*" resource outside the four allowed statements.
 
     Only the ECR token statements on the execution and gpu roles, the ECS Exec channel
-    statement on the admission task role and the Session Manager statement on the gpu role
-    may use a bare "*" resource.
+    statement on the admission task role and the Session Manager channel statement on the
+    gpu role may use a bare "*" resource: none has resource-level permissions.
     """
     found = []
     for s in _policy_statements(source):
@@ -332,7 +329,7 @@ def test_only_bare_star_resources_are_the_four_named_statements():
         ("admission_exec", ("admission",), None, True, sorted(EXEC_CHANNELS)),
         ("execution", ("execution",), None, False, ["ecr:GetAuthorizationToken"]),
         ("gpu", ("gpu",), None, False, ["ecr:GetAuthorizationToken"]),
-        ("gpu", ("gpu",), None, False, sorted(GPU_SESSION)),
+        ("gpu", ("gpu",), None, False, sorted(EXEC_CHANNELS)),
     ]
 
 
@@ -382,12 +379,12 @@ def test_wildcard_scan_allows_the_gpu_grants_only_as_specified():
     gpu, execution = "aws_iam_role.gpu.id", "aws_iam_role.execution.id"
     token = {"ecr:GetAuthorizationToken"}
     assert _wildcards(_star_grant(gpu, token)) == []
-    assert _wildcards(_star_grant(gpu, GPU_SESSION)) == []
+    assert _wildcards(_star_grant(gpu, EXEC_CHANNELS)) == []
     flagged = ['star: resource "*"']
-    assert _wildcards(_star_grant(execution, GPU_SESSION)) == flagged
-    assert _wildcards(_star_grant(gpu, GPU_SESSION | {"ssm:GetParameter"})) == flagged
-    assert _wildcards(_star_grant(gpu, EXEC_CHANNELS)) == flagged
-    assert _wildcards(_star_grant(gpu, GPU_SESSION | token)) == flagged
+    assert _wildcards(_star_grant(execution, EXEC_CHANNELS)) == flagged
+    for extra in ("ssm:GetParameter", "ssm:UpdateInstanceInformation", *token):
+        assert _wildcards(_star_grant(gpu, EXEC_CHANNELS | {extra})) == flagged
+    assert _wildcards(_star_grant(gpu, EXEC_CHANNELS - {"ssmmessages:OpenDataChannel"})) == flagged
     assert _wildcards(_star_grant(gpu, token | {"ecr:BatchGetImage"})) == flagged
 
 

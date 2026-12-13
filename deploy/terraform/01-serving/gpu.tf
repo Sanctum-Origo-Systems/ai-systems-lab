@@ -171,8 +171,6 @@ resource "aws_iam_role" "gpu" {
 }
 
 resource "aws_iam_role_policy" "gpu" {
-  #checkov:skip=CKV_AWS_355:Decided: ssm:UpdateInstanceInformation keeps Resource "*", as in AWS's own Session Manager policy. It only reports the instance's status, and test_serving_gpu.py pins the two statements that may use "*".
-  #checkov:skip=CKV_AWS_290:Decided: the write action it flags is the same ssm:UpdateInstanceInformation, for the same reason; see CKV_AWS_355 above.
   name = "pull-image-read-weights-and-session-manager"
   role = aws_iam_role.gpu.id
 
@@ -204,21 +202,26 @@ resource "aws_iam_role_policy" "gpu" {
         Resource = ["arn:${local.gpu_partition}:s3:::${var.weights_bucket_name}/${var.weights_prefix}/${var.model_revision}/*"]
       },
       {
-        # The minimum AWS documents for Session Manager. The managed policy
-        # AmazonSSMManagedInstanceCore would also let the instance read every parameter in
-        # the account's Parameter Store. The ssmmessages actions have no resource-level
-        # permissions, and AWS's own policy uses "*" for ssm:UpdateInstanceInformation,
-        # which only reports the instance's status.
-        Sid    = "SessionManager"
+        # This statement and the next are the minimum AWS documents for Session Manager. The
+        # managed policy AmazonSSMManagedInstanceCore would also let the instance read every
+        # parameter in the account's Parameter Store. The channel actions have no
+        # resource-level permissions; AWS accepts only "*".
+        Sid    = "SessionManagerChannels"
         Effect = "Allow"
         Action = [
-          "ssm:UpdateInstanceInformation",
           "ssmmessages:CreateControlChannel",
           "ssmmessages:CreateDataChannel",
           "ssmmessages:OpenControlChannel",
           "ssmmessages:OpenDataChannel",
         ]
         Resource = ["*"]
+      },
+      {
+        # The agent registers its own instance and reports its status.
+        Sid      = "SessionManagerStatus"
+        Effect   = "Allow"
+        Action   = ["ssm:UpdateInstanceInformation"]
+        Resource = ["arn:${local.gpu_partition}:ec2:${var.aws_region}:${data.aws_caller_identity.current.account_id}:instance/*"]
       },
     ]
   })
@@ -234,7 +237,7 @@ resource "aws_iam_instance_profile" "gpu" {
 }
 
 # ---------------------------------------------------------------------------
-# Launch template.No key pair: access to the instance is through SSM only.
+# Launch template. No key pair: access to the instance is through SSM only.
 # ---------------------------------------------------------------------------
 
 resource "aws_launch_template" "gpu" {
