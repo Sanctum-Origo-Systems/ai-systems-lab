@@ -1,5 +1,5 @@
 # Offline IAM test: the mocked AWS provider needs no credentials and makes no AWS calls.
-# Run with: terraform -chdir=deploy/terraform/01-serving init -backend=false && terraform -chdir=deploy/terraform/01-serving test
+# Run with: terraform -chdir=deploy/terraform/01-app init -backend=false && terraform -chdir=deploy/terraform/01-app test
 #
 # Each run applies the root against the mock with one inference_backend and inspects
 # the rendered inline policies.

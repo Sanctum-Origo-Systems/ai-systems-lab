@@ -6,7 +6,7 @@ groups, and turns every security group rule, in whichever form it is written, in
 one normalised Rule so the rule set can be compared against the spec.
 
 The ALB, the security groups and the cluster are in 01-platform and the ECS services in
-01-serving. A check on how a service uses one of them has two sides: the variable the
+01-app. A check on how a service uses one of them has two sides: the variable the
 service uses, and the 01-platform output that gives that variable its value.
 """
 
@@ -19,7 +19,7 @@ import pytest
 TERRAFORM = Path(__file__).resolve().parent.parent
 DATA = TERRAFORM / "01-data"
 PLATFORM = TERRAFORM / "01-platform"
-SERVING = TERRAFORM / "01-serving"
+APP = TERRAFORM / "01-app"
 OPEN_TO_CLOSE = {"{": "}", "[": "]", "(": ")"}
 OPEN_CIDRS = {"0.0.0.0/0", "::/0"}
 LISTENER_PORT = 80
@@ -83,7 +83,7 @@ def _strip_comments(text: str) -> str:
 def _raw() -> str:
     """Every .tf file in every 01-* root."""
     files = sorted(TERRAFORM.glob("01-*/*.tf"))
-    needed = {DATA / "main.tf", PLATFORM / "alb.tf", SERVING / "ecs.tf"}
+    needed = {DATA / "main.tf", PLATFORM / "alb.tf", APP / "ecs.tf"}
     assert needed <= set(files), f"missing {needed - set(files)}"
     return "\n".join(p.read_text() for p in files)
 
@@ -310,10 +310,10 @@ def _open_ingress(source: str) -> list[str]:
 
 
 def _handed_over(value: str) -> str:
-    """What a `var.<name>` in 01-serving stands for: 01-platform's output of the same name."""
+    """What a `var.<name>` in 01-app stands for: 01-platform's output of the same name."""
     match = re.fullmatch(r"var\.(\w+)", value)
     assert match, f"{value} is not a variable"
-    assert _blocks(_root_source(SERVING), rf'variable\s+"{match[1]}"'), f"{value} is undeclared"
+    assert _blocks(_root_source(APP), rf'variable\s+"{match[1]}"'), f"{value} is undeclared"
     return _entries(_block(_root_source(PLATFORM), rf'output\s+"{match[1]}"'))["value"]
 
 
@@ -544,7 +544,7 @@ def test_groups_live_in_the_input_vpc():
 
 @pytest.mark.parametrize(
     ("root", "name"),
-    [(PLATFORM, "vpc_id"), (PLATFORM, "private_subnet_ids"), (SERVING, "private_subnet_ids")],
+    [(PLATFORM, "vpc_id"), (PLATFORM, "private_subnet_ids"), (APP, "private_subnet_ids")],
     ids=lambda value: value.name if isinstance(value, Path) else value,
 )
 def test_network_variables_have_no_default(root, name):
@@ -573,13 +573,13 @@ def _object(value: str) -> dict[str, str]:
 
 
 def _variables_tf() -> str:
-    path = SERVING / "variables.tf"
+    path = APP / "variables.tf"
     assert path.is_file(), f"missing {path}"
     return _strip_comments(path.read_text())
 
 
 def _variable(name: str) -> str:
-    """Body of a variable declared in 01-serving's variables.tf."""
+    """Body of a variable declared in 01-app's variables.tf."""
     return _block(_variables_tf(), rf'variable\s+"{name}"')
 
 
@@ -617,7 +617,7 @@ def _containers(task_definition: str) -> list[dict[str, str]]:
 def _sidecar(service: str) -> dict[str, str]:
     """The container that local.adot_container holds for every service in SERVICES."""
     assert service in SERVICES, service
-    source = _strip_comments((SERVING / "observability.tf").read_text())
+    source = _strip_comments((APP / "observability.tf").read_text())
     containers = _entries(_block(source, r"(?m)^locals"))["adot_container"]
     each = r"\{\s*for service, config in local\.adot_config : service => (\{.*\})\s*\}"
     match = re.fullmatch(each, containers, re.DOTALL)
@@ -896,7 +896,7 @@ def test_container_env_comes_from_the_service_variable(service):
 @pytest.mark.parametrize("service", SERVICES)
 def test_fixed_env_is_merged_after_the_service_variable_so_it_wins(service):
     # The rendered environments are checked in test_serving_observability.py.
-    ecs = _strip_comments((SERVING / "ecs.tf").read_text())
+    ecs = _strip_comments((APP / "ecs.tf").read_text())
     env = _object(_entries(_block(ecs, r"(?m)^locals"))["container_env"])
     assert sorted(env) == sorted(SERVICES)
     call = re.fullmatch(r"merge\((.*)\)", env[service], re.DOTALL)

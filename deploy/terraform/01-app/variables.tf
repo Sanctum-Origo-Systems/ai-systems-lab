@@ -1,5 +1,5 @@
 variable "aws_region" {
-  description = "AWS region for the 01-serving stack. Comes from 01-data's output of the same name, so every layer uses one region."
+  description = "AWS region for the 01-app stack. Comes from 01-data's output of the same name, so every layer uses one region."
   type        = string
   default     = "us-east-1"
 }

@@ -1,7 +1,7 @@
 # Offline handoff test: the mocked AWS provider needs no credentials and makes no AWS calls.
 # Run with: terraform -chdir=deploy/terraform/01-platform init -backend=false && terraform -chdir=deploy/terraform/01-platform test
 #
-# Checks the values 01-serving receives. The overrides give both target groups and all three
+# Checks the values 01-app receives. The overrides give both target groups and all three
 # security groups their own IDs, so an output that names the wrong one cannot pass. The Auto
 # Scaling group's outputs are checked in serving_scaling.tftest.hcl.
 

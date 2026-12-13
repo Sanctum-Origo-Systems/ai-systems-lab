@@ -1,5 +1,5 @@
 # Offline metrics and tracing test: the mocked AWS provider needs no credentials and makes no AWS calls.
-# Run with: terraform -chdir=deploy/terraform/01-serving init -backend=false && terraform -chdir=deploy/terraform/01-serving test
+# Run with: terraform -chdir=deploy/terraform/01-app init -backend=false && terraform -chdir=deploy/terraform/01-app test
 #
 # The first two runs apply the root against the mock, with tracing off and on, and check the
 # rendered sidecar containers, their decoded collector configs and the task role policies.

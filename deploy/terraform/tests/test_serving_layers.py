@@ -16,11 +16,11 @@ REPO = TERRAFORM.parent.parent
 ROOTS = sorted({path.parent for path in TERRAFORM.glob("01-*/*.tf")})
 DATA = TERRAFORM / "01-data"
 PLATFORM = TERRAFORM / "01-platform"
-SERVING = TERRAFORM / "01-serving"
+APP = TERRAFORM / "01-app"
 # (from, to) -> every name that passes between the two layers.
 HANDED_OVER = {
     (DATA, PLATFORM): {"aws_region"},
-    (DATA, SERVING): {
+    (DATA, APP): {
         "aws_region",
         "jobs_queue_arn",
         "jobs_queue_url",
@@ -29,7 +29,7 @@ HANDED_OVER = {
         "prometheus_workspace_arn",
         "prometheus_endpoint",
     },
-    (PLATFORM, SERVING): {
+    (PLATFORM, APP): {
         "inference_backend",
         "private_subnet_ids",
         "ecs_cluster_arn",
@@ -91,7 +91,7 @@ def test_layers_toml_lists_exactly_the_roots_that_exist():
     layers = tomllib.loads((TERRAFORM / "layers.toml").read_text())
     assert list(layers) == ["workstreams"]
     # Apply order: each layer takes variables from the outputs of the layers before it.
-    assert layers["workstreams"] == {"01": ["data", "platform", "serving"]}
+    assert layers["workstreams"] == {"01": ["data", "platform", "app"]}
     assert sorted(f"01-{layer}" for layer in layers["workstreams"]["01"]) == [
         root.name for root in ROOTS
     ]
@@ -102,7 +102,7 @@ def test_every_root_has_the_same_pins_backend_provider_and_default_tags(header):
     # The terraform block holds the version pins and the backend block, the provider block
     # the region and the default tags.
     blocks = {root.name: _top_level_block(root, header) for root in ROOTS}
-    assert set(blocks.values()) == {blocks[SERVING.name]}
+    assert set(blocks.values()) == {blocks[APP.name]}
 
 
 def test_every_root_names_its_resources_the_same_way():
@@ -151,7 +151,7 @@ def test_every_root_refers_only_to_what_it_declares():
 def test_the_cluster_and_network_are_in_platform_and_the_services_in_serving():
     types = {root.name: {kind for kind, _ in _resource_addresses(root)} for root in ROOTS}
     moved = r"aws_(lb|security_group|vpc_security_group|launch_template|autoscaling|ecs_cluster)"
-    for kind in types["01-data"] | types["01-serving"]:
+    for kind in types["01-data"] | types["01-app"]:
         assert not re.match(moved, kind), kind
     for kind in types["01-data"] | types["01-platform"]:
         assert kind not in ("aws_ecs_service", "aws_ecs_task_definition"), kind
@@ -301,7 +301,7 @@ VALUES = {
 
 @pytest.mark.parametrize("name", VALUES)
 def test_handed_over_variables_accept_only_one_value_of_the_right_kind(name):
-    variable = _top_level_block(SERVING, rf'variable\s+"{name}"')
+    variable = _top_level_block(APP, rf'variable\s+"{name}"')
     (pattern,) = re.findall(rf'condition\s*= can\(regex\("\^(.*)\$", var\.{name}\)\)', variable)
     # Undo HCL's escaping. Terraform's ^ and $ match only at the ends of the value.
     pattern = re.compile(pattern.replace("\\\\", "\\"))
@@ -316,7 +316,7 @@ def test_handed_over_variables_accept_only_one_value_of_the_right_kind(name):
 
 @pytest.mark.parametrize("name", ["gpu_max_size", "vllm_max_model_len"])
 def test_handed_over_numbers_must_be_whole_and_at_least_1(name):
-    variable = _top_level_block(SERVING, rf'variable\s+"{name}"')
+    variable = _top_level_block(APP, rf'variable\s+"{name}"')
     (condition,) = re.findall(r"(?m)^\s*condition\s*= (.*)$", variable)
     assert condition == f"var.{name} >= 1 && floor(var.{name}) == var.{name}"
 
@@ -393,7 +393,7 @@ def test_readme_and_the_examples_name_the_same_image_repositories():
     (value,) = re.findall(r"(?m)^ecr_repositories\s*= \[(.*)\]$", _deploy_section())
     serving, vllm = re.findall(r'"([^"]+)"', value)
     assert f"$(PUSH_REGISTRY)/{serving}:" in (REPO / "Makefile").read_text()
-    for root, prefix, name in ((SERVING, "", serving), (PLATFORM, "vllm_", vllm)):
+    for root, prefix, name in ((APP, "", serving), (PLATFORM, "vllm_", vllm)):
         example = (root / "terraform.tfvars.example").read_text()
         for setting, before in (("url", "[^/]+/"), ("arn", "[^/]+:repository/")):
             line = rf'(?m)^{prefix}ecr_repository_{setting}\s*= "{before}{name}"$'

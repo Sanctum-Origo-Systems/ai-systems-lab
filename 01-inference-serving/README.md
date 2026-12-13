@@ -723,7 +723,7 @@ stalled store under many polls can delay those streams, and a pool full of strea
 jobs.
 
 **Needed before this runs on S3.** S3 answers 403 instead of 404 for a missing object unless
-the role has `s3:ListBucket`, and the task roles in `deploy/terraform/01-serving` don't have
+the role has `s3:ListBucket`, and the task roles in `deploy/terraform/01-app` don't have
 it. The store treats only a 404 as missing, so polling a queued job there would answer 503.
 The worker looks for a terminal record before it runs a job, so there it would run none.
 
@@ -1040,7 +1040,7 @@ applied in this order:
 | `base` | `deploy/terraform/base` | VPC, NAT gateway, image repositories, budget alert. Every workstream shares it | rarely |
 | `data` | `deploy/terraform/01-data` | Jobs queue and its dead-letter queue, results bucket, Prometheus workspace | rarely |
 | `platform` | `deploy/terraform/01-platform` | ECS cluster, security groups, internal load balancer, GPU Auto Scaling group | with a new vLLM image, model or GPU size |
-| `serving` | `deploy/terraform/01-serving` | Task definitions, services, their roles and log groups, collector configuration | with every release |
+| `app` | `deploy/terraform/01-app` | Task definitions, services, their roles and log groups, collector configuration | with every release |
 
 `deploy/terraform/layers.toml` holds the order of the stage's own layers. At plan time
 `scripts/tf_layers.py` passes each layer the outputs it needs from the layers before it. The
@@ -1063,7 +1063,7 @@ ecr_repositories   = ["ai-systems-lab/serving", "lab/vllm"]
 ```
 
 `ai-systems-lab/serving` is the repository `make push WS=01` pushes to, and `lab/vllm` holds
-the vLLM image. The example files of `serving` and `platform` use the same two names.
+the vLLM image. The example files of `app` and `platform` use the same two names.
 `private_subnet_ids` and `vpc_id` in `platform` come from `base`'s outputs and are copied by
 hand, because `base` isn't one of the stage's layers.
 
@@ -1093,8 +1093,8 @@ make tf-plan WS=01 LAYER=data
 make tf-apply WS=01 LAYER=data
 make tf-plan WS=01 LAYER=platform
 make tf-apply WS=01 LAYER=platform
-make tf-plan WS=01 LAYER=serving
-make tf-apply WS=01 LAYER=serving
+make tf-plan WS=01 LAYER=app
+make tf-apply WS=01 LAYER=app
 ```
 
 `make push` covers only the serving image. The vLLM image is pulled, tagged and pushed to
@@ -1109,8 +1109,8 @@ last layer only:
 
 ```bash
 make push WS=01
-make tf-plan WS=01 LAYER=serving
-make tf-apply WS=01 LAYER=serving
+make tf-plan WS=01 LAYER=app
+make tf-apply WS=01 LAYER=app
 ```
 
 ### Teardown
@@ -1118,7 +1118,7 @@ make tf-apply WS=01 LAYER=serving
 Last layer first:
 
 ```bash
-make tf-destroy WS=01 LAYER=serving
+make tf-destroy WS=01 LAYER=app
 make tf-destroy WS=01 LAYER=platform
 bucket="$(terraform -chdir=deploy/terraform/01-data output -raw results_bucket_name)" &&
   aws s3 rm "s3://$bucket" --recursive
@@ -1130,8 +1130,8 @@ Until a layer is destroyed, it keeps costing money:
 
 | Layer | What is billed |
 |---|---|
-| `serving` | The Fargate tasks |
-| `platform` | The GPU servers and the load balancer. Destroying `serving` stops the autoscaler, so GPU servers that are running then stay until this step |
+| `app` | The Fargate tasks |
+| `platform` | The GPU servers and the load balancer. Destroying `app` stops the autoscaler, so GPU servers that are running then stay until this step |
 | `data` | Stored results and metrics, which is little |
 | `base` | The NAT gateway, about $33 a month plus traffic |
 
@@ -1155,4 +1155,4 @@ repositories by then.
 
 The cost is more commands, and a later layer has to be planned again when an earlier one
 changes. Until then its services keep the old values. After `served_model_name` changes in
-`platform`, for example, they ask vLLM for the old name until `serving` is applied.
+`platform`, for example, they ask vLLM for the old name until `app` is applied.

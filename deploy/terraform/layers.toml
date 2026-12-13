@@ -3,4 +3,4 @@
 # A layer receives, from the layers before it, each output it declares as a variable.
 # They are written at plan time to its upstream.auto.tfvars.json (git-ignored).
 [workstreams]
-"01" = ["data", "platform", "serving"]
+"01" = ["data", "platform", "app"]

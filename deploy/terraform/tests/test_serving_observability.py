@@ -1,7 +1,7 @@
 """Offline guards on stage 01's service environments, metrics and tracing: no terraform binary,
 AWS or network needed.
 
-A small interpreter for the HCL subset these files use evaluates 01-serving's ecs.tf and
+A small interpreter for the HCL subset these files use evaluates 01-app's ecs.tf and
 observability.tf with made-up inputs. The workspace is in 01-data, so its ARN and endpoint
 are read from 01-data's outputs, as the handoff between the layers does. The checks then run
 on the containers, collector configs and policies terraform would render, once with
@@ -23,7 +23,7 @@ from lab_serving.settings import ServingSettings
 from labkit.settings import load_settings
 
 TERRAFORM = Path(__file__).resolve().parent.parent
-ROOT = TERRAFORM / "01-serving"
+ROOT = TERRAFORM / "01-app"
 DATA = TERRAFORM / "01-data"
 SERVICES = ("admission", "worker", "autoscaler")
 SCRAPE_TARGETS = {

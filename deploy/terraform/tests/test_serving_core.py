@@ -1,4 +1,4 @@
-"""Offline guards on the 01-data, 01-platform and 01-serving roots' .tf source: no terraform
+"""Offline guards on the 01-data, 01-platform and 01-app roots' .tf source: no terraform
 binary needed.
 
 test_serving_layers.py checks what the roots share and what passes between them.
@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 
 TERRAFORM = Path(__file__).resolve().parent.parent
-ROOT = TERRAFORM / "01-serving"
+ROOT = TERRAFORM / "01-app"
 DATA = TERRAFORM / "01-data"
 PLATFORM = TERRAFORM / "01-platform"
 BASE = TERRAFORM / "base"
@@ -214,7 +214,7 @@ def test_data_outputs_are_exactly_the_expected_names_and_values():
 
 def test_platform_outputs_are_exactly_the_expected_names_and_values():
     outputs = _strip_comments((PLATFORM / "outputs.tf").read_text())
-    # 01-serving uses the first six in place of the resources themselves and the rest in the
+    # 01-app uses the first six in place of the resources themselves and the rest in the
     # services' environments. What it does with them is checked in test_serving_network.py,
     # test_serving_iam.py and test_serving_observability.py.
     expected = {
