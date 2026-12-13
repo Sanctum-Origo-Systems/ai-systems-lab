@@ -315,6 +315,128 @@ def test_tf_destroy_keeps_confirmation(repo: Path):
     assert tf_lines(result.stdout)[-1] == "terraform -chdir=deploy/terraform/base destroy"
 
 
+SCRIPT_CMD = "uv run --locked python scripts/tf_layers.py"
+APP_DIR = "deploy/terraform/07-app"
+
+
+@pytest.fixture
+def layered(repo: Path) -> Path:
+    """Stage 07 in two layers, each with its inputs and a saved plan."""
+    for name in ("07-data", "07-app"):
+        (tf_root(repo, name) / "tfplan").write_text("fake plan\n")
+    return repo
+
+
+def test_tf_plan_layer_hands_off_first(layered: Path):
+    result = make(layered, "-n", "tf-plan", "WS=07", "LAYER=app")
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.splitlines() == [
+        f"{SCRIPT_CMD} handoff 07 app",
+        f"terraform -chdir={APP_DIR} init -backend-config=backend.hcl -input=false",
+        f"terraform -chdir={APP_DIR} plan -out=tfplan",
+    ]
+
+
+def test_tf_destroy_layer_checks_then_hands_off_first(layered: Path):
+    result = make(layered, "-n", "tf-destroy", "WS=07", "LAYER=app")
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.splitlines() == [
+        f"{SCRIPT_CMD} check-destroy 07 app",
+        f"{SCRIPT_CMD} handoff 07 app",
+        f"terraform -chdir={APP_DIR} init -backend-config=backend.hcl -input=false",
+        f"terraform -chdir={APP_DIR} destroy",
+    ]
+
+
+def test_tf_apply_layer_runs_only_the_saved_plan(layered: Path):
+    result = make(layered, "-n", "tf-apply", "WS=07", "LAYER=app")
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.splitlines() == [
+        f"terraform -chdir={APP_DIR} apply tfplan; status=$?; rm -f {APP_DIR}/tfplan; exit $status"
+    ]
+
+
+@pytest.mark.parametrize("ws", ["base", "07"])
+@pytest.mark.parametrize("target", TF_TARGETS)
+def test_tf_without_layer_never_runs_the_layer_script(repo: Path, target: str, ws: str):
+    root = tf_root(repo, "base" if ws == "base" else "07-example")
+    (root / "tfplan").write_text("fake plan\n")
+    result = make(repo, "-n", target, f"WS={ws}")
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.splitlines() == tf_lines(result.stdout)
+
+
+@pytest.mark.parametrize("target", TF_TARGETS)
+@pytest.mark.parametrize(
+    ("args", "message"),
+    [
+        (
+            ("WS=07",),
+            "no single Terraform root deploy/terraform/07-* for workstream 07: "
+            "set LAYER to one of: app data",
+        ),
+        (("WS=07", "LAYER=web"), "no Terraform root deploy/terraform/07-web"),
+        (("WS=07", "LAYER=*"), "no Terraform root deploy/terraform/07-*"),
+        (("WS=base", "LAYER=app"), "LAYER can't be used with WS=base"),
+        (("LAYER=app",), "WS is required"),
+    ],
+)
+def test_tf_layer_errors_run_no_terraform(
+    layered: Path, target: str, args: tuple[str, ...], message: str
+):
+    tf_root(layered, "base")
+    result = make(layered, "-n", target, *args)
+    assert result.returncode != 0
+    assert message in result.stderr
+    assert result.stdout == ""
+
+
+def test_tf_stage_without_roots_does_not_suggest_layers(repo: Path):
+    result = make(repo, "-n", "tf-plan", "WS=07")
+    assert result.returncode != 0
+    assert "set LAYER" not in result.stderr
+
+
+def test_tf_apply_layer_without_saved_plan_names_the_layer(layered: Path):
+    (layered / APP_DIR / "tfplan").unlink()
+    result = make(layered, "-n", "tf-apply", "WS=07", "LAYER=app")
+    assert result.returncode != 0
+    assert (
+        f"no saved plan {APP_DIR}/tfplan: run make tf-plan WS=07 LAYER=app first" in result.stderr
+    )
+
+
+@pytest.mark.parametrize(
+    ("target", "failing", "expected"),
+    [
+        ("tf-plan", "handoff", ["handoff"]),
+        ("tf-destroy", "check-destroy", ["check-destroy"]),
+        ("tf-destroy", "handoff", ["check-destroy", "handoff"]),
+    ],
+)
+def test_tf_layer_script_failure_stops_before_terraform(
+    layered: Path,
+    tmp_path_factory: pytest.TempPathFactory,
+    target: str,
+    failing: str,
+    expected: list[str],
+):
+    # Fake uv and terraform on PATH: both log their args; uv fails for the `failing` command.
+    bin_dir = tmp_path_factory.mktemp("bin")
+    log = bin_dir / "calls"
+    for name in ("uv", "terraform"):
+        fake = bin_dir / name
+        fake.write_text(
+            f'#!/bin/sh\necho "{name} $*" >> "{log}"\n'
+            f'case " $* " in *" {failing} "*) exit 1;; esac\n'
+        )
+        fake.chmod(0o755)
+    env = {**os.environ, "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}"}
+    result = make(layered, target, "WS=07", "LAYER=app", env=env)
+    assert result.returncode != 0
+    assert log.read_text().splitlines() == [f"{SCRIPT_CMD} {cmd} 07 app" for cmd in expected]
+
+
 def test_no_auto_approve():
     assert "auto-approve" not in MAKEFILE.read_text()
 
