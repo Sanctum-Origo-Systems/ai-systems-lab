@@ -111,8 +111,6 @@ Start the `serving` profile:
 docker compose --env-file .env -f 01-inference-serving/compose.yaml --profile serving up -d --wait
 ```
 
-The worker and the autoscaler need the entrypoints that #96 adds. Until then, add `admission`
-to the end of that command, which starts only that service and what it depends on.
 `make up WS=01` doesn't start these services yet, because it selects no profile (#98).
 
 The `curl` commands above work unchanged. To stop everything, run the same command with `down`
