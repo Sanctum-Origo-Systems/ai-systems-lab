@@ -250,7 +250,7 @@ class AdmittedStreamResponse(Response):
         # the backend's exception, and its message, as __context__ into a traceback.
         if failure is None:
             return StreamEvent(kind="error", text=BACKEND_ERROR)
-        if (cancellation := _replaced_cancellation(failure)) is not None:
+        if (cancellation := replaced_cancellation(failure)) is not None:
             raise cancellation
         self._error_type = type(failure).__name__
         if not isinstance(failure, BackendThrottled):
@@ -310,7 +310,7 @@ async def _failed_stream(error: Exception) -> AsyncIterator[StreamEvent]:
     yield  # Makes this an async generator.
 
 
-def _replaced_cancellation(error: Exception) -> asyncio.CancelledError | None:
+def replaced_cancellation(error: Exception) -> asyncio.CancelledError | None:
     """The cancellation of this task that error took the place of, if any.
 
     A backend whose cleanup fails while it is being cancelled raises that failure
