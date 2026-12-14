@@ -3,8 +3,9 @@
 An open-weights LLM behind an admission layer. The question this workstream answers:
 what does admission control buy when the model server is overloaded, and what does it cost?
 
-Status: in progress. The admission service runs locally with the fake backend. Each
-section marked TODO is filled in by the task that builds that part.
+Status: in progress. The code is merged: admission, worker and autoscaler run locally, with
+a simulated engine or with vLLM on a GPU. The experiments are under way, and nothing has
+been deployed to AWS. The sections marked TODO are written with the experiments.
 Measured numbers go in [RESULTS.md](RESULTS.md).
 
 ## Layout
