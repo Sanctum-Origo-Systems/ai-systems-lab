@@ -361,7 +361,7 @@ An early version of this table had an arm called "default" that was meant to use
 | seqs-32 | direct | 48 | 288 | 100.0 | 0.23 | 6.27 | 23.3 | 0.06 | 1341 (1341 to 1343) | 894 (894 to 895) | 16 | 82 | 0 |
 | seqs-8 | direct | 48 | 288 | 100.0 | 25.11 | 25.15 | 19.4 | 0.04 | 408 (408 to 408) | 34 (34 to 34) | 40 | 20 | 0 |
 
-With requests this short, 32 at once is better in every way. They use about 300 tokens each. The cache is what decides for longer ones:
+With requests this short, 32 at once is the better choice: 1.7 times the output for 14% more time per token. They use about 300 tokens each. The cache is what decides for longer ones:
 
 | arm | load | clients | requests | ok % | first token p50 (s) | first token p99 (s) | TPOT p50 (ms) | longest gap p50 (s) | output tok/s | goodput tok/s | waiting in engine, max | cache used, max % | preemptions |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|

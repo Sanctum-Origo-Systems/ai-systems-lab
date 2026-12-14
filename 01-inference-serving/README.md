@@ -203,8 +203,9 @@ changed in `.env` or the shell:
   answer and use up `max_tokens`.
 - **Keep the limits in step.** `LAB_VLLM_MODEL` and `LAB_VLLM_MAX_MODEL_LEN` set both what vLLM
   serves and what the services ask for. `LAB_TOKEN_BUDGET_CONCURRENCY` is
-  `LAB_ENGINE_MAX_NUM_SEQS` plus a few that wait. With `LAB_ADMISSION_POLICY=engine_metrics` or
-  `off`, `LAB_DISPATCH_CONCURRENCY` must be at least `LAB_ENGINE_MAX_NUM_SEQS` plus
+  `LAB_ENGINE_MAX_NUM_SEQS` plus a few that wait. `LAB_DISPATCH_CONCURRENCY` must be at least
+  `LAB_ENGINE_MAX_NUM_SEQS`, or the engine never gets that many. With
+  `LAB_ADMISSION_POLICY=engine_metrics` or `off` it must be that plus
   `LAB_ADMISSION_MAX_WAITING`, or vLLM's own queue never fills.
 - **Another model** needs its own folder, name and limits, and the two fixed arguments above may
   not suit it. Any format that plain vLLM reads will do, which leaves GGUF out.
@@ -215,8 +216,7 @@ changed in `.env` or the shell:
 Trade-offs: at 16-bit the weights fill three quarters of the card, so about 16 requests fit at
 once. A 4-bit model would leave more room or allow a larger one. But this is the same model,
 format and engine as on the EC2 GPU server, so the two can be compared. An earlier version served
-a 4-bit GGUF file through a vLLM plugin. It read prompts 35 times slower, and
-[RESULTS.md](RESULTS.md) has its numbers.
+a 4-bit GGUF file of a 27B model through a vLLM plugin. [RESULTS.md](RESULTS.md) has its numbers.
 
 ## Configuration
 
@@ -1184,14 +1184,17 @@ What they mean for running Qwen3.5-9B on a 4090, and what the preset is based on
 
 - **Run 16 requests at once, and admit 20.** The first word then comes in 0.1 s even with more
   clients than that. The price is that the rest are refused.
-- **Raise both for short requests.** 32 at once give 1,340 tokens/s instead of 770, and each
-  answer takes only 14% longer. They fit while a request stays under about 500 tokens.
+- **Raise the limits together for short requests:** `LAB_ENGINE_MAX_NUM_SEQS=32`, and 36 for
+  both `LAB_TOKEN_BUDGET_CONCURRENCY` and `LAB_DISPATCH_CONCURRENCY`. 32 at once wrote 1,340
+  tokens/s instead of 770, and each answer took only 14% longer. They fit while a request stays
+  under about 500 tokens.
 - **Keep the token budget at 32,768.** 16 requests of 2,048 tokens fit in the cache. 16 of 3,100
   don't quite.
 - **Plan cache in blocks, not tokens.** It comes in blocks of 528 tokens, plus a fixed share of at
   least 3 blocks per request.
 - **Another model needs its own numbers.** The 27B model measured first was best at a cap of 12
-  and 512 batched tokens. It also read prompts 35 times slower, because of its file format.
+  and 512 batched tokens. It also read prompts far more slowly, mostly because of the plugin
+  that its file format needed.
 
 ### Benchmark harness
 
