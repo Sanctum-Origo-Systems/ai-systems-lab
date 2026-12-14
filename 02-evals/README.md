@@ -37,6 +37,24 @@ be decided.
 
 ## Langfuse
 
+[Langfuse](https://langfuse.com) stores runs and shows them side by side. It does no scoring
+here, and nothing else needs it. [compose.yaml](compose.yaml) runs it locally. Run this from the
+repository root:
+
+```bash
+cp .env.example .env   # skip this if you already have one
+make up WS=02          # http://127.0.0.1:3001
+make down WS=02        # stops it; the volumes stay
+```
+
+Set your own `LANGFUSE_*` values in `.env` before the first start. If `.env` is older than this
+stack, copy those lines from `.env.example`. The first start creates one account and one project
+from them, and sign-up is off.
+
+The stack has its own project name, network and volumes, so stopping or cleaning it never touches
+stage 01. Only the web service publishes a port, on `127.0.0.1`, and usage reports are off. The
+price is a second Postgres and memory limits that add up to about 10 GB.
+
 TODO: what it adds for browsing runs, and how everything works without it.
 
 ## Experiments
