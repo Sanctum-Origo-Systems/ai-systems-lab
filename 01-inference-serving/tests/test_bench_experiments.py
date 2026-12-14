@@ -103,6 +103,7 @@ def test_the_capped_arms_are_named_after_their_cap():
     for arm in caps["overload"] + caps["overload-mixed-lengths"]:
         cap = arm.admission["LAB_TOKEN_BUDGET_CONCURRENCY"]
         assert arm.name == f"token-budget-{cap}"
+        assert arm.admission["LAB_ADMISSION_POLICY"] == "token_budget"
         assert int(arm.admission["LAB_DISPATCH_CONCURRENCY"]) >= int(cap)
 
 
