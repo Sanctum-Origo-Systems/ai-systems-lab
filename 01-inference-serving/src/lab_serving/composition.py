@@ -193,7 +193,12 @@ def build_worker(
     )
 
 
-def build_app(settings: ServingSettings, clock: Clock | None = None) -> FastAPI:
+def build_app(
+    settings: ServingSettings,
+    clock: Clock | None = None,
+    *,
+    tracer: trace.Tracer | None = None,
+) -> FastAPI:
     """The admission service's app, with its own parts and its own metrics registry.
 
     The quota file is read here, once, before anything else is built. A configuration that
@@ -209,5 +214,12 @@ def build_app(settings: ServingSettings, clock: Clock | None = None) -> FastAPI:
     policy = policy_from_settings(settings, backend, clock)
     jobs = Jobs(JobStore(build_object_store(settings)), build_queue(settings, clock))
     return create_app(
-        settings, backend, policy, clock, CollectorRegistry(), quotas=quotas, jobs=jobs
+        settings,
+        backend,
+        policy,
+        clock,
+        CollectorRegistry(),
+        quotas=quotas,
+        jobs=jobs,
+        tracer=tracer,
     )
