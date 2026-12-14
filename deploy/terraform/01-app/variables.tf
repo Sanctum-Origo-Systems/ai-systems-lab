@@ -235,19 +235,19 @@ variable "admission_exec_enabled" {
 }
 
 variable "admission_env" {
-  description = "Environment for admission containers: the deploy/env/aws-admission.env values. ecs.tf sets the service's name, address, region, backend, queue and results bucket itself, and its values override any given here. With bedrock it must hold LAB_BEDROCK_MODEL_ID."
+  description = "Environment for admission containers: the values of deploy/env/aws-ec2.env or deploy/env/aws-bedrock.env. ecs.tf sets the service's name, address, region, backend, queue and results bucket itself, and its values override any given here. With bedrock it must hold LAB_BEDROCK_MODEL_ID."
   type        = map(string)
   default     = {}
 }
 
 variable "worker_env" {
-  description = "Environment for worker containers: the deploy/env/aws-worker.env values. ecs.tf sets the service's name, region, backend, queue and results bucket itself, and its values override any given here. With bedrock it must hold LAB_BEDROCK_MODEL_ID."
+  description = "Environment for worker containers: the values of deploy/env/aws-ec2.env or deploy/env/aws-bedrock.env. ecs.tf sets the service's name, region, backend, queue and results bucket itself, and its values override any given here. With bedrock it must hold LAB_BEDROCK_MODEL_ID."
   type        = map(string)
   default     = {}
 }
 
 variable "autoscaler_env" {
-  description = "Environment for autoscaler containers: the deploy/env/aws-autoscaler.env values. ecs.tf sets the service's name, region, backend, queue and actuator itself, and its values override any given here. With bedrock it must hold LAB_BEDROCK_MODEL_ID, which the settings check for every service."
+  description = "Environment for autoscaler containers: the values of deploy/env/aws-ec2.env or deploy/env/aws-bedrock.env. ecs.tf sets the service's name, region, backend, queue and actuator itself, and its values override any given here. With bedrock it must hold LAB_BEDROCK_MODEL_ID, which the settings check for every service."
   type        = map(string)
   default     = {}
 }

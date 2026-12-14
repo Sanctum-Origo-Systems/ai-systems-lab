@@ -1,5 +1,7 @@
 # One way to start, stop and test every workstream.
 #   make up WS=00 [OBS=1]   start a workstream's stack
+#   make up WS=01 BACKEND=x start 01 with the settings in deploy/env/local-x.env (default: fake)
+#   make bench WS=01        run the benchmark against the running 01 service
 #   make test-deps          start the test Postgres used by the pg_url fixture
 #   make tf-plan WS=base    plan a Terraform root; make tf-apply WS=base applies that plan
 #   make tf-plan WS=NN LAYER=x   the same for one layer of a stage split into several roots,
@@ -14,8 +16,8 @@ SHELL := /usr/bin/env bash
 WS ?=
 OBS ?=
 LAYER ?=
+BACKEND ?= fake
 
-STUB_MSG := not yet: arrives with workstream 01 / 00 Task 11
 TEST_COMPOSE := docker compose -f deploy/compose/test.yaml
 TEST_S3_COMPOSE := docker compose -f deploy/compose/test-s3.yaml
 # macOS ships bash 3.2; check-bash32 runs the scripts under it. Pinned by digest (bash:3.2).
@@ -35,7 +37,27 @@ endif
 # Expanded inside a recipe, so the checks fire under `make -n` too.
 check_ws = $(if $(WS),,$(error WS is required, e.g. make up WS=00))$(if $(COMPOSE_FILES),,$(error no compose.yaml for workstream $(WS) yet))
 check_env = test -f .env || { echo "missing .env: run 'cp .env.example .env' first" >&2; exit 1; }
-COMPOSE = docker compose --env-file .env $(COMPOSE_FILES)
+COMPOSE = $(strip docker compose $(addprefix --env-file ,$(ENV_FILES)) $(COMPOSE_FILES) $(addprefix --profile ,$(PROFILES)))
+ENV_FILES := .env
+PROFILES :=
+check_backend :=
+
+# BACKEND picks the preset that `make up WS=01` reads before .env, so .env wins. Only a name in
+# BACKENDS is accepted, and $(value ...) keeps make from expanding what BACKEND contains.
+# The vllm profile follows the preset's contents, not its name: it is added only if the preset
+# points at the compose service, so a vLLM on another machine never starts one here.
+ifeq ($(WS),01)
+  BACKENDS := $(patsubst deploy/env/local-%.env,%,$(sort $(wildcard deploy/env/local-*.env)))
+  PRESET = $(if $(filter 1,$(words $(value BACKEND))),$(patsubst %,deploy/env/local-%.env,$(filter $(BACKENDS),$(value BACKEND))))
+  preset_value = $(firstword $(shell sed -n 's/^$(1)=//p' $(PRESET) | tail -n 1))
+  PRESET_VLLM = $(and $(filter vllm,$(call preset_value,LAB_INFERENCE_BACKEND)),$(filter http://vllm:8000,$(call preset_value,LAB_VLLM_BASE_URL)))
+  check_backend = $(if $(PRESET),,$(error unknown BACKEND '$(value BACKEND)': use one of: $(BACKENDS)))
+
+up: ENV_FILES = $(PRESET) .env
+up: PROFILES = serving $(if $(PRESET_VLLM),vllm)
+# Every profile, whatever BACKEND is: without its profile a running container is left behind.
+down clean: PROFILES = serving vllm
+endif
 
 # Terraform root for WS: base is deploy/terraform/base; NN is the single
 # deploy/terraform/NN-* directory, or deploy/terraform/NN-x with LAYER=x.
@@ -87,8 +109,8 @@ check-bash32: ## Check the shell scripts under bash 3.2 (the macOS bash)
 serve: ## Run the admission service locally (fake backend by default)
 	uv run --locked python -m lab_serving.admission
 
-up: ## Start workstream WS (OBS=1 adds observability for WS=00)
-	$(check_ws)@$(check_env)
+up: ## Start workstream WS (OBS=1 adds observability for WS=00, BACKEND picks a preset for WS=01)
+	$(check_ws)$(check_backend)@$(check_env)
 	$(COMPOSE) up -d --wait
 
 down: ## Stop workstream WS
@@ -113,8 +135,8 @@ test-s3-live: ## Run the live S3 contract suite against a throwaway server
 	uv run --locked pytest lib/live/tests -q; status=$$?; \
 	$(TEST_S3_COMPOSE) down -v; exit $$status
 
-bench: ## Run the workstream benchmark (stub)
-	@echo "$(STUB_MSG)" >&2; exit 1
+bench: ## Run the benchmark of workstream WS (01) against its running service
+	$(if $(filter-out 01,$(or $(WS),unset)),$(error WS must be 01, e.g. make bench WS=01: no other workstream has a benchmark yet))uv run --locked python -m lab_serving.bench --url http://127.0.0.1:8080 --out 01-inference-serving/results/
 
 # Needs LAB_ECR_REGISTRY and AWS_PROFILE. The repository ai-systems-lab/serving must already
 # exist: add it to ecr_repositories in the base stack's terraform.tfvars. ECR tags are

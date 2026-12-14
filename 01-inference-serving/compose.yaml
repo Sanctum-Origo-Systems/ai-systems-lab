@@ -28,6 +28,20 @@ x-environment: &environment
   S3_ENDPOINT: http://objectstore:7070
   AWS_ACCESS_KEY_ID: ${OBJECTSTORE_ACCESS_KEY:?set in .env}
   AWS_SECRET_ACCESS_KEY: ${OBJECTSTORE_SECRET_KEY:?set in .env}
+  # Passed on from the preset in deploy/env and from .env. A key without a value stays out of
+  # the container when the variable isn't set, so the default in settings.py applies.
+  LAB_VLLM_BASE_URL:
+  LAB_VLLM_MODEL:
+  LAB_VLLM_MAX_MODEL_LEN:
+  LAB_BEDROCK_MODEL_ID:
+  LAB_BEDROCK_MAX_CONTEXT_TOKENS:
+  LAB_AWS_REGION:
+  LAB_ADMISSION_POLICY:
+  LAB_ADMISSION_MAX_WAITING:
+  LAB_ADMISSION_MAX_KV_USAGE:
+  LAB_TOKEN_BUDGET_TOKENS:
+  LAB_TOKEN_BUDGET_CONCURRENCY:
+  LAB_DISPATCH_CONCURRENCY:
 
 # What the three services share. User, read-only root and /tmp match the ECS tasks.
 x-serving: &serving
