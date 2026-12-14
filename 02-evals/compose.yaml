@@ -1,0 +1,269 @@
+# Langfuse for browsing eval runs: optional, nothing else in this repo needs it.
+# `make up WS=02` starts it at http://127.0.0.1:3001.
+# It has its own project name, network and volumes and includes nothing from deploy/compose, so
+# stopping or cleaning it can't touch stage 01. Only langfuse-web publishes a port, on loopback.
+name: ai-systems-lab-evals
+
+# The logging block of base.yaml. YAML anchors don't cross files; a test keeps the two equal.
+x-logging: &logging
+  driver: gelf
+  options:
+    gelf-address: udp://127.0.0.1:12201
+    tag: "{{.Name}}"
+    mode: non-blocking
+    max-buffer-size: 4m
+
+# What the web service and the worker share.
+x-environment: &environment
+  DATABASE_URL: postgresql://postgres:${LANGFUSE_DB_PASSWORD:?set in .env}@postgres:5432/langfuse
+  SALT: ${LANGFUSE_SALT:?set in .env}
+  ENCRYPTION_KEY: ${LANGFUSE_ENCRYPTION_KEY:?set in .env}
+  NEXTAUTH_URL: http://127.0.0.1:3001
+  # On by default in Langfuse: it would send usage reports.
+  TELEMETRY_ENABLED: "false"
+  CLICKHOUSE_URL: http://clickhouse:8123
+  CLICKHOUSE_MIGRATION_URL: clickhouse://clickhouse:9000
+  CLICKHOUSE_USER: clickhouse
+  CLICKHOUSE_PASSWORD: ${LANGFUSE_CLICKHOUSE_PASSWORD:?set in .env}
+  CLICKHOUSE_CLUSTER_ENABLED: "false"
+  REDIS_HOST: redis
+  REDIS_PORT: "6379"
+  REDIS_AUTH: ${LANGFUSE_REDIS_PASSWORD:?set in .env}
+  LANGFUSE_S3_EVENT_UPLOAD_BUCKET: langfuse
+  LANGFUSE_S3_EVENT_UPLOAD_REGION: us-east-1
+  LANGFUSE_S3_EVENT_UPLOAD_ENDPOINT: http://filestore:7070
+  LANGFUSE_S3_EVENT_UPLOAD_ACCESS_KEY_ID: ${LANGFUSE_S3_ACCESS_KEY:?set in .env}
+  LANGFUSE_S3_EVENT_UPLOAD_SECRET_ACCESS_KEY: ${LANGFUSE_S3_SECRET_KEY:?set in .env}
+  LANGFUSE_S3_EVENT_UPLOAD_FORCE_PATH_STYLE: "true"
+  LANGFUSE_S3_EVENT_UPLOAD_PREFIX: events/
+  LANGFUSE_S3_MEDIA_UPLOAD_BUCKET: langfuse
+  LANGFUSE_S3_MEDIA_UPLOAD_REGION: us-east-1
+  LANGFUSE_S3_MEDIA_UPLOAD_ENDPOINT: http://filestore:7070
+  LANGFUSE_S3_MEDIA_UPLOAD_ACCESS_KEY_ID: ${LANGFUSE_S3_ACCESS_KEY:?set in .env}
+  LANGFUSE_S3_MEDIA_UPLOAD_SECRET_ACCESS_KEY: ${LANGFUSE_S3_SECRET_KEY:?set in .env}
+  LANGFUSE_S3_MEDIA_UPLOAD_FORCE_PATH_STYLE: "true"
+  LANGFUSE_S3_MEDIA_UPLOAD_PREFIX: media/
+
+x-langfuse: &langfuse
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  networks:
+    - evals
+  depends_on:
+    postgres:
+      condition: service_healthy
+    clickhouse:
+      condition: service_healthy
+    redis:
+      condition: service_healthy
+    filestore:
+      condition: service_healthy
+    bucket-init:
+      condition: service_completed_successfully
+  cpus: 2
+  mem_limit: 2g
+  restart: unless-stopped
+  logging: *logging
+
+# The first start runs the database migrations, which takes a while.
+x-healthcheck: &healthcheck
+  interval: 10s
+  timeout: 5s
+  retries: 10
+  start_period: 2m
+
+services:
+  langfuse-web:
+    <<: *langfuse
+    image: langfuse/langfuse:4.97.0@sha256:ed03010e8828b168dea6d14bad61550053f6ed7f60cf5e8e6bed87346bb20e9e
+    environment:
+      <<: *environment
+      NEXTAUTH_SECRET: ${LANGFUSE_NEXTAUTH_SECRET:?set in .env}
+      # Inside the container, so that its port can be published.
+      HOSTNAME: 0.0.0.0
+      # The first start creates the account, the project and its keys. Nobody else can sign up.
+      AUTH_DISABLE_SIGNUP: "true"
+      LANGFUSE_INIT_ORG_ID: lab-evals
+      LANGFUSE_INIT_ORG_NAME: lab-evals
+      LANGFUSE_INIT_PROJECT_ID: lab-evals
+      LANGFUSE_INIT_PROJECT_NAME: lab-evals
+      LANGFUSE_INIT_PROJECT_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY:?set in .env}
+      LANGFUSE_INIT_PROJECT_SECRET_KEY: ${LANGFUSE_SECRET_KEY:?set in .env}
+      LANGFUSE_INIT_USER_EMAIL: ${LANGFUSE_USER_EMAIL:?set in .env}
+      LANGFUSE_INIT_USER_NAME: lab
+      LANGFUSE_INIT_USER_PASSWORD: ${LANGFUSE_USER_PASSWORD:?set in .env}
+    ports: ["127.0.0.1:3001:3000"]
+    labels:
+      lab.publish: "loopback"
+    healthcheck:
+      <<: *healthcheck
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:3000/api/public/ready"]
+
+  langfuse-worker:
+    <<: *langfuse
+    image: langfuse/langfuse-worker:4.97.0@sha256:4082c3b1e6af8b90c26cadf6315bab8d175fec28eb02b2240f86627a1eab968c
+    environment: *environment
+    healthcheck:
+      <<: *healthcheck
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:3030/api/health"]
+
+  # Accounts, projects and settings. It starts as root to prepare its volume, like the one in
+  # base.yaml, so it keeps the default capabilities.
+  postgres:
+    image: pgvector/pgvector:0.8.7-pg17@sha256:b513c48566e4777cd3370451400000c78eda6a08131d68f4c31d4a76f27bd8fd
+    environment:
+      POSTGRES_DB: langfuse
+      POSTGRES_PASSWORD: ${LANGFUSE_DB_PASSWORD:?set in .env}
+      TZ: UTC
+      PGTZ: UTC
+    volumes:
+      - postgres:/var/lib/postgresql/data
+    networks:
+      - evals
+    # Over TCP: while the image creates the database, its temporary server answers only on the
+    # Unix socket, and the migrations must not start yet.
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d langfuse"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    cpus: 1
+    mem_limit: 1g
+    restart: unless-stopped
+    logging: *logging
+
+  # The traces and scores.
+  clickhouse:
+    image: clickhouse/clickhouse-server:26.3.62.3@sha256:de3e47c64078aa196dae2349e048fc98ba81947f651f5c20e06e46baea8ae40a
+    user: "101:101"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      CLICKHOUSE_USER: clickhouse
+      CLICKHOUSE_PASSWORD: ${LANGFUSE_CLICKHOUSE_PASSWORD:?set in .env}
+      TZ: UTC
+    volumes:
+      - clickhouse:/var/lib/clickhouse
+    networks:
+      - evals
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8123/ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    cpus: 2
+    mem_limit: 4g
+    restart: unless-stopped
+    logging: *logging
+
+  # The queue between the web service and the worker. noeviction, so a full queue refuses new
+  # entries instead of dropping old ones.
+  redis:
+    image: redis:7-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
+    # The image would start as root and switch to this user, which takes capabilities it
+    # doesn't have here.
+    user: redis
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    command:
+      - redis-server
+      - --requirepass
+      - ${LANGFUSE_REDIS_PASSWORD:?set in .env}
+      - --maxmemory-policy
+      - noeviction
+    environment:
+      # redis-cli in the health check reads the password from here.
+      REDISCLI_AUTH: ${LANGFUSE_REDIS_PASSWORD:?set in .env}
+    volumes:
+      - redis:/data
+    networks:
+      - evals
+    # -e: without it redis-cli exits 0 even when the reply is an error.
+    healthcheck:
+      test: ["CMD", "redis-cli", "-e", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    cpus: 0.5
+    mem_limit: 512m
+    restart: unless-stopped
+    logging: *logging
+
+  # The next three are set up like objectstore-init, objectstore and results-init in stage 01.
+  # A fresh named volume belongs to root; hand it to the gateway's user once, then exit.
+  filestore-init:
+    image: versity/versitygw:v1.11.0@sha256:8319a530d08d537426e2f855bae5280709795dc73a3f0c347973ef915d6343c5
+    entrypoint: ["chown", "65532:65532", "/data"]
+    network_mode: none
+    read_only: true
+    cap_drop: [ALL]
+    cap_add: [CHOWN]
+    security_opt: ["no-new-privileges:true"]
+    volumes:
+      - filestore:/data
+    cpus: 0.5
+    mem_limit: 64m
+    logging: *logging
+
+  # Uploaded events and media.
+  filestore:
+    image: versity/versitygw:v1.11.0@sha256:8319a530d08d537426e2f855bae5280709795dc73a3f0c347973ef915d6343c5
+    depends_on:
+      filestore-init:
+        condition: service_completed_successfully
+    user: "65532:65532"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      ROOT_ACCESS_KEY: ${LANGFUSE_S3_ACCESS_KEY:?set in .env}
+      ROOT_SECRET_KEY: ${LANGFUSE_S3_SECRET_KEY:?set in .env}
+      VGW_BACKEND: posix
+      VGW_BACKEND_ARG: /data
+      VGW_PORT: ":7070"
+      # Without this the admin API shares the S3 port. Loopback inside the container
+      # keeps it off the network.
+      VGW_ADMIN_PORT: "127.0.0.1:7071"
+      VGW_HEALTH: /health
+      VGW_QUIET: "true"
+    volumes:
+      - filestore:/data
+    networks:
+      - evals
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:7070/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    cpus: 2
+    mem_limit: 512m
+    restart: unless-stopped
+    logging: *logging
+
+  # The gateway serves each directory under /data as a bucket. It must be healthy first: only
+  # then does the volume belong to this user.
+  bucket-init:
+    image: versity/versitygw:v1.11.0@sha256:8319a530d08d537426e2f855bae5280709795dc73a3f0c347973ef915d6343c5
+    entrypoint: ["mkdir", "-p", "/data/langfuse"]
+    user: "65532:65532"
+    network_mode: none
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    volumes:
+      - filestore:/data
+    depends_on:
+      filestore:
+        condition: service_healthy
+    cpus: 0.5
+    mem_limit: 64m
+    logging: *logging
+
+networks:
+  evals:
+
+volumes:
+  postgres:
+  clickhouse:
+  redis:
+  filestore:
