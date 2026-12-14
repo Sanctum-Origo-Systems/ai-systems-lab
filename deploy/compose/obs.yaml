@@ -1,4 +1,6 @@
 # Observability stack, opt-in with `--profile obs`: Prometheus, Grafana, Loki and Alloy.
+# `--profile obs-gpu` adds the GPU exporter. It is separate because it can't start on a
+# machine without an NVIDIA GPU, and would take the rest of the stack down with it.
 # Declares the `ai-systems-lab` network itself so this file parses on its own.
 # Only Grafana (TCP 3000) and Alloy's gelf intake (UDP 12201) publish, both on loopback.
 # Logs reach Loki over the network: no service mounts the Docker socket or anything
@@ -48,6 +50,8 @@ services:
       lab.publish: "loopback"
     volumes:
       - grafanadata:/var/lib/grafana
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/etc/grafana/dashboards:ro
     networks:
       - ai-systems-lab
     healthcheck:
@@ -119,6 +123,34 @@ services:
       retries: 10
     cpus: 0.5
     mem_limit: 256m
+    restart: unless-stopped
+    logging: *logging
+
+  # NVIDIA's exporter: power, temperature, clocks, memory and load of this machine's GPU, read
+  # by Prometheus over the network. It reserves the GPU to read it and runs nothing on it.
+  dcgm-exporter:
+    image: nvcr.io/nvidia/k8s/dcgm-exporter:4.8.0-4.10.0@sha256:6cb85cec88759cd5c71565db2dc9b77588ab3a43981bdc87ac5258589bdee1ed
+    profiles: ["obs-gpu"]
+    environment:
+      # The image asks to watch every MIG slice, which needs a privileged container.
+      NVIDIA_MIG_MONITOR_DEVICES: ""
+    user: "10001:10001"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs:
+      - /tmp:uid=10001,gid=10001,mode=0700
+    networks:
+      - ai-systems-lab
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+    cpus: 0.5
+    mem_limit: 512m
     restart: unless-stopped
     logging: *logging
 

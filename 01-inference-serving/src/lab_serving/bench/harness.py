@@ -14,11 +14,16 @@ injected clock. The jitter spreads retries so throttled clients don't come back 
 step. After max_retries a request keeps its last status.
 
 Per request it records TTFT (first token time minus the start of the final attempt),
-TPOT (mean gap between tokens after the first; None with fewer than 2 tokens),
-status and retry count. Per level it reports counts by status, p50 and p99 of TTFT
-and TPOT, and output tokens per second. Percentiles use the nearest-rank method over
-successful requests with a value: the p-th percentile of n sorted values is the one
-at rank ceil(p / 100 * n). It is always a measured value, never an interpolation.
+TPOT (mean time per token after the first; None with fewer than 2 tokens), the longest
+gap between two tokens, status and retry count. It also records first_token_s and end_s,
+both counted from the first attempt, so they include rejected attempts and backoff: what
+the client really waited. Token counts are the backend's own, from its ``usage`` event,
+because one event can carry more than one token.
+
+Per level it reports counts by status, p50 and p99 of TTFT and TPOT, and output tokens
+per second. Percentiles use the nearest-rank method over successful requests with a
+value: the p-th percentile of n sorted values is the one at rank ceil(p / 100 * n). It
+is always a measured value, never an interpolation.
 
 The result is a JSON-serializable dict with ``meta`` (backend name, the settings in
 use, Python and package versions, prompt-file hash, start time) and ``levels``.
@@ -37,6 +42,7 @@ import random
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from importlib import metadata
+from itertools import pairwise
 from pathlib import Path
 from typing import Literal, Protocol
 
@@ -72,6 +78,9 @@ class TargetResult:
     events: list[TimedEvent]
     status: Status
     retry_after_s: float | None = None
+    prompt_tokens: int | None = None
+    """What the backend counted, or None if the stream ended without a ``usage`` event."""
+    output_tokens: int | None = None
 
 
 class Target(Protocol):
@@ -97,16 +106,19 @@ class BackendTarget:
 
     async def run(self, request: GenerateRequest) -> TargetResult:
         events: list[TimedEvent] = []
+        tokens: tuple[int | None, int | None] = (None, None)
         try:
             async for event in self.backend.stream(request):
                 events.append(TimedEvent(event.kind, self._clock.now()))
+                if event.kind == "usage":
+                    tokens = (event.prompt_tokens, event.output_tokens)
         except BackendThrottled as exc:
             return TargetResult(events, "503", exc.retry_after_s)
         except BackendError:
             return TargetResult(events, "error")
         if not events or events[-1].kind != "done":
             return TargetResult(events, "error")
-        return TargetResult(events, "ok")
+        return TargetResult(events, "ok", None, *tokens)
 
 
 @dataclass(frozen=True)
@@ -122,6 +134,15 @@ class Prompt:
         """Approximate tokens of system prompt plus prompt, at CHARS_PER_TOKEN."""
         chars = len(self.system_prompt) + len(self.prompt)
         return max(1, math.ceil(chars / CHARS_PER_TOKEN))
+
+    def request(self, request_id: str) -> GenerateRequest:
+        """The request a target is sent: the system prompt, a blank line and the prompt."""
+        return GenerateRequest(
+            request_id=request_id,
+            prompt=f"{self.system_prompt}\n\n{self.prompt}",
+            max_tokens=self.max_tokens,
+            prompt_tokens=self.prompt_tokens,
+        )
 
 
 def parse_prompts(lines: Sequence[str]) -> list[Prompt]:
@@ -207,6 +228,12 @@ class RequestRecord:
     ttft_s: float | None
     tpot_s: float | None
     output_tokens: int
+    prompt_tokens: int | None = None
+    max_gap_s: float | None = None
+    started_s: float = 0.0
+    """When the first attempt started, counted from the start of the load."""
+    first_token_s: float | None = None
+    end_s: float | None = None
 
     def to_dict(self) -> dict[str, object]:
         return {
@@ -217,21 +244,60 @@ class RequestRecord:
             "ttft_s": self.ttft_s,
             "tpot_s": self.tpot_s,
             "output_tokens": self.output_tokens,
+            "prompt_tokens": self.prompt_tokens,
+            "max_gap_s": self.max_gap_s,
+            "started_s": self.started_s,
+            "first_token_s": self.first_token_s,
+            "end_s": self.end_s,
         }
 
 
-def _timings(start: float, events: Sequence[TimedEvent]) -> tuple[float | None, float | None, int]:
-    token_times = [e.t for e in events if e.kind == "token"]
-    if not token_times:
-        return None, None, 0
-    ttft = token_times[0] - start
-    tpot = None
-    if len(token_times) >= 2:
-        tpot = (token_times[-1] - token_times[0]) / (len(token_times) - 1)
-    return ttft, tpot, len(token_times)
+async def run_request(
+    target: Target,
+    request: GenerateRequest,
+    clock: Clock,
+    rng: random.Random,
+    max_retries: int = 3,
+    *,
+    index: int = 0,
+    prompt_id: str = "",
+    load_start: float | None = None,
+    base: float = 0.1,
+    cap: float = 5.0,
+    on_backoff: Callable[[float], None] | None = None,
+) -> RequestRecord:
+    """Send one request, retrying a 429 or 503, and record how it went."""
+    first_start = clock.now()
+    retries = 0
+    while True:
+        start = clock.now()
+        result = await target.run(request)
+        if result.status not in RETRYABLE or retries >= max_retries:
+            break
+        retries += 1
+        delay = backoff_delay(retries, result.retry_after_s, rng, base=base, cap=cap)
+        if on_backoff is not None:
+            on_backoff(delay)
+        await clock.sleep(delay)
+    times = [e.t for e in result.events if e.kind == "token"]
+    tokens = len(times) if result.output_tokens is None else result.output_tokens
+    return RequestRecord(
+        index=index,
+        prompt_id=prompt_id,
+        status=result.status,
+        retries=retries,
+        ttft_s=times[0] - start if times else None,
+        tpot_s=(times[-1] - times[0]) / (tokens - 1) if len(times) >= 2 and tokens >= 2 else None,
+        output_tokens=tokens,
+        prompt_tokens=result.prompt_tokens,
+        max_gap_s=max((b - a for a, b in pairwise(times)), default=None),
+        started_s=first_start - (first_start if load_start is None else load_start),
+        first_token_s=times[0] - first_start if times else None,
+        end_s=clock.now() - first_start,
+    )
 
 
-def _level_stats(
+def level_stats(
     concurrency: int, records: Sequence[RequestRecord], elapsed_s: float
 ) -> dict[str, object]:
     statuses = {s: 0 for s in STATUSES}
@@ -255,7 +321,7 @@ def _level_stats(
     }
 
 
-def _versions() -> dict[str, str | None]:
+def versions() -> dict[str, str | None]:
     versions: dict[str, str | None] = {}
     for name in PACKAGES:
         try:
@@ -300,32 +366,26 @@ async def run_sweep(
         "backend": target.name,
         "settings": dict(settings or {}),
         "python": platform.python_version(),
-        "packages": _versions(),
+        "packages": versions(),
         "prompt_file_sha256": prompt_file_sha256 or _prompts_sha256(prompts),
         "started_at": clock.now(),
     }
 
-    async def one(concurrency: int, index: int) -> RequestRecord:
+    async def one(concurrency: int, index: int, level_start: float) -> RequestRecord:
         prompt = prompts[index % len(prompts)]
-        request = GenerateRequest(
-            request_id=f"c{concurrency}-r{index}",
-            prompt=f"{prompt.system_prompt}\n\n{prompt.prompt}",
-            max_tokens=prompt.max_tokens,
-            prompt_tokens=prompt.prompt_tokens,
+        return await run_request(
+            target,
+            prompt.request(f"c{concurrency}-r{index}"),
+            clock,
+            rng,
+            max_retries,
+            index=index,
+            prompt_id=prompt.id,
+            load_start=level_start,
+            base=base,
+            cap=cap,
+            on_backoff=on_backoff,
         )
-        retries = 0
-        while True:
-            start = clock.now()
-            result = await target.run(request)
-            if result.status not in RETRYABLE or retries >= max_retries:
-                break
-            retries += 1
-            delay = backoff_delay(retries, result.retry_after_s, rng, base=base, cap=cap)
-            if on_backoff is not None:
-                on_backoff(delay)
-            await clock.sleep(delay)
-        ttft, tpot, tokens = _timings(start, result.events)
-        return RequestRecord(index, prompt.id, result.status, retries, ttft, tpot, tokens)
 
     async def run_level(concurrency: int) -> dict[str, object]:
         records: list[RequestRecord | None] = [None] * requests_per_level
@@ -336,14 +396,14 @@ async def run_sweep(
             while next_index < requests_per_level:
                 index = next_index
                 next_index += 1
-                records[index] = await one(concurrency, index)
+                records[index] = await one(concurrency, index, level_start)
 
         level_start = clock.now()
         async with asyncio.TaskGroup() as group:
             for _ in range(min(concurrency, requests_per_level)):
                 group.create_task(worker())
         elapsed = clock.now() - level_start
-        return _level_stats(concurrency, [r for r in records if r is not None], elapsed)
+        return level_stats(concurrency, [r for r in records if r is not None], elapsed)
 
     levels = [await run_level(c) for c in concurrencies]
     return {"meta": meta, "levels": levels}

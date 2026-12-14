@@ -1,5 +1,5 @@
 # One way to start, stop and test every workstream.
-#   make up WS=00 [OBS=1]   start a workstream's stack
+#   make up WS=00 [OBS=1]   start a workstream's stack. OBS=gpu also watches an NVIDIA GPU
 #   make up WS=01 BACKEND=x start 01 with the settings in deploy/env/local-x.env (default: fake)
 #   make bench WS=01        run the benchmark against the running 01 service
 #   make test-deps          start the test Postgres used by the pg_url fixture
@@ -25,13 +25,21 @@ BASH32_IMAGE := bash:3.2@sha256:2556c2da19c32c1614d318645c73a7bf64d38be21cf69e98
 
 .PHONY: help verify check-bash32 serve up down clean test-deps test-deps-down test-s3-live bench push tf-plan tf-apply tf-destroy loop-report
 
-# Compose files for WS: 00 is the shared base (plus obs with OBS=1); any other
+# Compose files for WS: 00 is the shared base (plus obs with OBS=1 or OBS=gpu); any other
 # workstream uses its own <WS>-<name>/compose.yaml.
 ifeq ($(WS),00)
-  COMPOSE_FILES := -p ai-systems-lab -f deploy/compose/base.yaml$(if $(filter 1,$(OBS)), -f deploy/compose/obs.yaml --profile obs)
+  COMPOSE_FILES := -p ai-systems-lab -f deploy/compose/base.yaml$(if $(filter 1 gpu,$(OBS)), -f deploy/compose/obs.yaml --profile obs)
 else ifneq ($(WS),)
   WS_COMPOSE := $(firstword $(wildcard $(WS)-*/compose.yaml))
   COMPOSE_FILES := $(if $(WS_COMPOSE),-f $(WS_COMPOSE))
+endif
+
+# The GPU exporter has its own profile. down and clean name it for OBS=1 too, or it would be left.
+ifeq ($(WS),00)
+  ifneq ($(filter 1 gpu,$(OBS)),)
+    up: PROFILES = $(if $(filter gpu,$(OBS)),obs-gpu)
+    down clean: PROFILES = obs-gpu
+  endif
 endif
 
 # Expanded inside a recipe, so the checks fire under `make -n` too.

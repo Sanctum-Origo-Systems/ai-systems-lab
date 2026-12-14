@@ -1,0 +1,10 @@
+# Dashboards are files in the repository. Grafana can't save changes to them: export the JSON
+# and commit it instead.
+apiVersion: 1
+providers:
+  - name: lab
+    type: file
+    disableDeletion: true
+    allowUiUpdates: false
+    options:
+      path: /etc/grafana/dashboards

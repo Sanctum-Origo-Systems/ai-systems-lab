@@ -1,4 +1,5 @@
 import asyncio
+import dataclasses
 import json
 import random
 import re
@@ -19,6 +20,7 @@ from lab_serving.bench.harness import (
     load_prompts,
     parse_prompts,
     percentile,
+    run_request,
     run_sweep,
 )
 from lab_serving.clock import VirtualClock
@@ -537,3 +539,107 @@ def test_parse_prompts_rejects_an_unknown_size():
 
     with pytest.raises(ValueError, match="unknown size"):
         parse_prompts([line])
+
+
+# run_request
+
+
+class EventsTarget:
+    """Answers each attempt with the next scripted result, after its scripted delays."""
+
+    name = "events"
+
+    def __init__(self, clock, *attempts):
+        self.clock = clock
+        self.attempts = list(attempts)
+
+    async def run(self, request):
+        delays, status, retry_after_s, counts = self.attempts.pop(0)
+        events = []
+        for delay in delays:
+            await self.clock.sleep(delay)
+            events.append(TimedEvent("token", self.clock.now()))
+        return TargetResult(events, status, retry_after_s, *counts)
+
+
+def one_request(*attempts, load_start=None, wait=0.0):
+    clock = VirtualClock(start=START)
+
+    async def run():
+        await clock.sleep(wait)
+        return await run_request(
+            EventsTarget(clock, *attempts),
+            GenerateRequest("r", "hi", 8, 1),
+            clock,
+            random.Random(0),
+            index=7,
+            prompt_id="p",
+            load_start=load_start,
+        )
+
+    return asyncio.run(run())
+
+
+def test_the_backend_s_token_count_wins_over_the_number_of_events():
+    # 3 events that carried 9 tokens: 8 of them in the 2 s after the first event.
+    record = one_request(([1.0, 0.5, 1.5], "ok", None, (6, 9)))
+    assert (record.prompt_tokens, record.output_tokens) == (6, 9)
+    assert record.tpot_s == 2.0 / 8
+    assert record.max_gap_s == 1.5
+
+
+def test_events_are_counted_when_the_backend_gives_no_count():
+    record = one_request(([1.0, 0.5, 1.5], "ok", None, (None, None)))
+    assert (record.prompt_tokens, record.output_tokens) == (None, 3)
+    assert record.tpot_s == 1.0
+
+
+def test_a_single_event_has_no_gap_and_no_tpot():
+    record = one_request(([1.0], "ok", None, (6, 4)))
+    assert record.ttft_s == 1.0
+    assert record.tpot_s is None
+    assert record.max_gap_s is None
+    # Two events that the backend counts as one token.
+    assert one_request(([1.0, 0.5], "ok", None, (6, 1))).tpot_s is None
+
+
+def test_a_record_is_saved_with_every_field():
+    record = one_request(([1.0, 0.5, 1.5], "ok", None, (6, 9)))
+    assert record.to_dict() == {
+        field.name: getattr(record, field.name) for field in dataclasses.fields(record)
+    }
+
+
+def test_first_token_s_includes_rejected_attempts_and_backoff():
+    rejected = ([], "503", 3.0, (None, None))
+    record = one_request(rejected, ([0.5, 1.0], "ok", None, (6, 2)), load_start=START, wait=2.0)
+    assert record.retries == 1
+    assert record.ttft_s == 0.5
+    assert record.first_token_s == 3.5
+    assert record.end_s == 4.5
+    assert record.started_s == 2.0
+
+
+def test_a_request_that_never_got_a_token_has_no_first_token_time():
+    record = one_request(*[([], "503", 1.0, (None, None))] * 4)
+    assert record.status == "503"
+    assert record.retries == 3
+    assert record.first_token_s is None
+    assert record.end_s == 3.0
+    assert record.output_tokens == 0
+    assert record.started_s == 0.0
+
+
+def test_backend_target_passes_on_the_usage_counts():
+    clock = VirtualClock(start=START)
+
+    class Backend:
+        name = "stub"
+
+        async def stream(self, request):
+            yield StreamEvent(kind="token", text="ab")
+            yield StreamEvent(kind="usage", prompt_tokens=11, output_tokens=2)
+            yield StreamEvent(kind="done", finish_reason="stop")
+
+    result = asyncio.run(BackendTarget(Backend(), clock).run(GenerateRequest("r", "hi", 4, 1)))
+    assert (result.status, result.prompt_tokens, result.output_tokens) == ("ok", 11, 2)

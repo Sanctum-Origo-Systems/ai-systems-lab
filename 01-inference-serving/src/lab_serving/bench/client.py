@@ -81,13 +81,20 @@ class HttpTarget:
                     return TargetResult(events, _REJECTIONS[response.status_code], retry_after_s)
                 if response.status_code != 200:
                     return TargetResult(events, "error")
-                return TargetResult(events, await self._read_stream(response, events))
+                status, usage = await self._read_stream(response, events)
+                return TargetResult(events, status, None, *usage)
         except httpx.HTTPError:
             return TargetResult(events, "error")
 
-    async def _read_stream(self, response: httpx.Response, events: list[TimedEvent]) -> Status:
-        """Append each event to events as it arrives and return the stream's status."""
+    async def _read_stream(
+        self, response: httpx.Response, events: list[TimedEvent]
+    ) -> tuple[Status, tuple[int | None, int | None]]:
+        """Append each event to events as it arrives.
+
+        Returns the stream's status and the prompt and output tokens of its usage event.
+        """
         final: Status | None = None
+        usage: tuple[int | None, int | None] = (None, None)
         # Read to the end even after the final event, to catch anything that follows it.
         async for line in response.aiter_lines():
             if not line.startswith(_DATA_PREFIX):
@@ -95,14 +102,21 @@ class HttpTarget:
             arrived_at = self._clock.now()
             payload = _parse_event(line[len(_DATA_PREFIX) :])
             if payload is None or final is not None:
-                return "error"
+                return "error", usage
             events.append(TimedEvent(payload["type"], arrived_at))
-            if payload["type"] == "done":
+            if payload["type"] == "usage":
+                usage = (_count(payload.get("prompt_tokens")), _count(payload.get("output_tokens")))
+            elif payload["type"] == "done":
                 final = "ok"
             elif payload["type"] == "error":
                 text = payload.get("text")
                 final = _ERROR_EVENTS.get(text, "error") if isinstance(text, str) else "error"
-        return "error" if final is None else final
+        return "error" if final is None else final, usage
+
+
+def _count(value: object) -> int | None:
+    """value if it can be a token count, else None."""
+    return value if type(value) is int and value >= 0 else None
 
 
 def _parse_event(data: str) -> dict[str, Any] | None:
