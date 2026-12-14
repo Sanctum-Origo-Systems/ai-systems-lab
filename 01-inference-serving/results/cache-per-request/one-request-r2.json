@@ -1,0 +1,258 @@
+{
+ "meta": {
+  "backend": "vllm",
+  "settings": {
+   "experiment": "cache-per-request",
+   "arm": "one-request",
+   "repeat": 2,
+   "model": "community fine-tune of Qwen3.8-27B, 4-bit GGUF (Q4_K_M)",
+   "engine_max_num_seqs": "8",
+   "engine_max_num_batched_tokens": "2048",
+   "engine_chunked": "1",
+   "engine_prefix": "1",
+   "admission_policy": "off",
+   "dispatch_concurrency": "64"
+  },
+  "python": "3.13.18",
+  "packages": {
+   "lab-serving": "0.1.0",
+   "labkit": "0.1.0",
+   "vllm": "0.31.0"
+  },
+  "started_at": "2026-12-14T07:24:57+00:00"
+ },
+ "levels": [
+  {
+   "load": "total-700",
+   "concurrency": 1,
+   "count": 1,
+   "statuses": {
+    "ok": 1,
+    "429": 0,
+    "503": 0,
+    "504": 0,
+    "error": 0
+   },
+   "ttft_p50_s": 0.2514631748199463,
+   "ttft_p99_s": 0.2514631748199463,
+   "tpot_p50_s": 0.020949848805825542,
+   "tpot_p99_s": 0.020949848805825542,
+   "output_tokens_per_s": 46.919947252075545,
+   "elapsed_s": 13.555002450942993,
+   "requests": [
+    {
+     "index": 0,
+     "prompt_id": "count-0",
+     "status": "ok",
+     "retries": 0,
+     "ttft_s": 0.2514631748199463,
+     "tpot_s": 0.020949848805825542,
+     "output_tokens": 636,
+     "prompt_tokens": 62,
+     "max_gap_s": 0.04033470153808594,
+     "started_s": 3.1948089599609375e-05,
+     "first_token_s": 0.2514634132385254,
+     "end_s": 13.554935216903687
+    }
+   ],
+   "monitor": {
+    "engine": {
+     "samples": 27,
+     "running_mean": 0.9259,
+     "running_max": 1.0,
+     "waiting_mean": 0.0,
+     "waiting_max": 0.0,
+     "kv_usage_mean": 0.037,
+     "kv_usage_max": 0.04,
+     "preemptions": 0.0,
+     "prefix_query_tokens": 62.0,
+     "prefix_hit_tokens": 0.0,
+     "generated_tokens": 636.0
+    },
+    "gpu": {
+     "samples": 14,
+     "power_w_mean": 348.3,
+     "temp_c_max": 64.0,
+     "sm_mhz_min": 2820.0,
+     "sm_mhz_median": 2820.0,
+     "util_pct_mean": 92.9,
+     "throttle": []
+    }
+   }
+  },
+  {
+   "load": "total-1500",
+   "concurrency": 1,
+   "count": 1,
+   "statuses": {
+    "ok": 1,
+    "429": 0,
+    "503": 0,
+    "504": 0,
+    "error": 0
+   },
+   "ttft_p50_s": 0.25118064880371094,
+   "ttft_p99_s": 0.25118064880371094,
+   "tpot_p50_s": 0.02097379388709517,
+   "tpot_p99_s": 0.02097379388709517,
+   "output_tokens_per_s": 47.314118278922024,
+   "elapsed_s": 30.350348949432373,
+   "requests": [
+    {
+     "index": 0,
+     "prompt_id": "count-0",
+     "status": "ok",
+     "retries": 0,
+     "ttft_s": 0.25118064880371094,
+     "tpot_s": 0.02097379388709517,
+     "output_tokens": 1436,
+     "prompt_tokens": 62,
+     "max_gap_s": 0.040621042251586914,
+     "started_s": 2.6226043701171875e-05,
+     "first_token_s": 0.25118064880371094,
+     "end_s": 30.35011863708496
+    }
+   ],
+   "monitor": {
+    "engine": {
+     "samples": 59,
+     "running_mean": 0.9661,
+     "running_max": 1.0,
+     "waiting_mean": 0.0,
+     "waiting_max": 0.0,
+     "kv_usage_mean": 0.0434,
+     "kv_usage_max": 0.05,
+     "preemptions": 0.0,
+     "prefix_query_tokens": 62.0,
+     "prefix_hit_tokens": 0.0,
+     "generated_tokens": 1436.0
+    },
+    "gpu": {
+     "samples": 31,
+     "power_w_mean": 363.1,
+     "temp_c_max": 64.0,
+     "sm_mhz_min": 2820.0,
+     "sm_mhz_median": 2820.0,
+     "util_pct_mean": 100.0,
+     "throttle": []
+    }
+   }
+  },
+  {
+   "load": "total-2300",
+   "concurrency": 1,
+   "count": 1,
+   "statuses": {
+    "ok": 1,
+    "429": 0,
+    "503": 0,
+    "504": 0,
+    "error": 0
+   },
+   "ttft_p50_s": 0.24942398071289062,
+   "ttft_p99_s": 0.24942398071289062,
+   "tpot_p50_s": 0.02100928379118576,
+   "tpot_p99_s": 0.02100928379118576,
+   "output_tokens_per_s": 47.36563761599191,
+   "elapsed_s": 47.207218408584595,
+   "requests": [
+    {
+     "index": 0,
+     "prompt_id": "count-0",
+     "status": "ok",
+     "retries": 0,
+     "ttft_s": 0.24942398071289062,
+     "tpot_s": 0.02100928379118576,
+     "output_tokens": 2236,
+     "prompt_tokens": 63,
+     "max_gap_s": 0.03993821144104004,
+     "started_s": 3.1948089599609375e-05,
+     "first_token_s": 0.24942421913146973,
+     "end_s": 47.20693016052246
+    }
+   ],
+   "monitor": {
+    "engine": {
+     "samples": 91,
+     "running_mean": 0.978,
+     "running_max": 1.0,
+     "waiting_mean": 0.0,
+     "waiting_max": 0.0,
+     "kv_usage_mean": 0.0489,
+     "kv_usage_max": 0.06,
+     "preemptions": 0.0,
+     "prefix_query_tokens": 63.0,
+     "prefix_hit_tokens": 0.0,
+     "generated_tokens": 2236.0
+    },
+    "gpu": {
+     "samples": 48,
+     "power_w_mean": 363.5,
+     "temp_c_max": 64.0,
+     "sm_mhz_min": 2805.0,
+     "sm_mhz_median": 2805.0,
+     "util_pct_mean": 100.0,
+     "throttle": []
+    }
+   }
+  },
+  {
+   "load": "total-3100",
+   "concurrency": 1,
+   "count": 1,
+   "statuses": {
+    "ok": 1,
+    "429": 0,
+    "503": 0,
+    "504": 0,
+    "error": 0
+   },
+   "ttft_p50_s": 0.2510254383087158,
+   "ttft_p99_s": 0.2510254383087158,
+   "tpot_p50_s": 0.021031034365910084,
+   "tpot_p99_s": 0.021031034365910084,
+   "output_tokens_per_s": 47.37655116367095,
+   "elapsed_s": 64.08233451843262,
+   "requests": [
+    {
+     "index": 0,
+     "prompt_id": "count-0",
+     "status": "ok",
+     "retries": 0,
+     "ttft_s": 0.2510254383087158,
+     "tpot_s": 0.021031034365910084,
+     "output_tokens": 3036,
+     "prompt_tokens": 61,
+     "max_gap_s": 0.04627108573913574,
+     "started_s": 4.649162292480469e-05,
+     "first_token_s": 0.2510256767272949,
+     "end_s": 64.08198237419128
+    }
+   ],
+   "monitor": {
+    "engine": {
+     "samples": 123,
+     "running_mean": 0.9837,
+     "running_max": 1.0,
+     "waiting_mean": 0.0,
+     "waiting_max": 0.0,
+     "kv_usage_mean": 0.0541,
+     "kv_usage_max": 0.07,
+     "preemptions": 0.0,
+     "prefix_query_tokens": 61.0,
+     "prefix_hit_tokens": 0.0,
+     "generated_tokens": 3036.0
+    },
+    "gpu": {
+     "samples": 65,
+     "power_w_mean": 364.2,
+     "temp_c_max": 64.0,
+     "sm_mhz_min": 2820.0,
+     "sm_mhz_median": 2820.0,
+     "util_pct_mean": 99.7,
+     "throttle": []
+    }
+   }
+  }
+ ]
+}
