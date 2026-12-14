@@ -84,6 +84,7 @@ def test_every_query_names_a_known_data_source_and_metric(path):
     used = set()
     for panel in panels(path):
         assert panel["targets"], panel["title"]
+        assert panel["datasource"] == {"type": "prometheus", "uid": "prometheus"}
         for target in panel["targets"]:
             source = datasources()[target["datasource"]["uid"]]
             assert source["type"] == target["datasource"]["type"] == "prometheus"

@@ -1,4 +1,5 @@
 import asyncio
+import dataclasses
 import json
 import random
 import re
@@ -598,6 +599,15 @@ def test_a_single_event_has_no_gap_and_no_tpot():
     assert record.ttft_s == 1.0
     assert record.tpot_s is None
     assert record.max_gap_s is None
+    # Two events that the backend counts as one token.
+    assert one_request(([1.0, 0.5], "ok", None, (6, 1))).tpot_s is None
+
+
+def test_a_record_is_saved_with_every_field():
+    record = one_request(([1.0, 0.5, 1.5], "ok", None, (6, 9)))
+    assert record.to_dict() == {
+        field.name: getattr(record, field.name) for field in dataclasses.fields(record)
+    }
 
 
 def test_first_token_s_includes_rejected_attempts_and_backoff():

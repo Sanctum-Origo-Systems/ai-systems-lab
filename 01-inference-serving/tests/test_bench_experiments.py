@@ -170,8 +170,9 @@ def test_arms_of_one_repeat_get_the_same_prompts(stack, monkeypatch):
         return {load.name: [] for load in loads}, 1.0
 
     monkeypatch.setattr(exp, "run_loads", record)
-    for arm, repeat in ((exp.direct, 1), (exp.through, 1), (exp.direct, 2)):
-        asyncio.run(exp.run_arm("demo", exp.Arm("x", [arm(2, 4, 8)]), repeat, "m", False))
+    for level, repeat in ((exp.direct, 1), (exp.through, 1), (exp.direct, 2)):
+        arm = exp.Arm(level.__name__, [level(2, 4, 8)])
+        asyncio.run(exp.run_arm("demo", arm, repeat, "m", False))
     [first, again] = sent["direct"]
     assert sent["service"] == [first]
     assert again != first

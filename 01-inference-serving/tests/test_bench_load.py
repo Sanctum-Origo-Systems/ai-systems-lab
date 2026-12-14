@@ -82,6 +82,10 @@ def test_a_failing_target_is_not_hidden():
     clock = VirtualClock()
     with pytest.raises(ZeroDivisionError):
         run(clock, [Load("a", SlowTarget(clock, 1.0, ZeroDivisionError()), prompts(), 1, 2)])
+    clock = VirtualClock()
+    broken = Load("b", SlowTarget(clock, 1.0, ZeroDivisionError()), prompts(), 1)
+    with pytest.raises(ZeroDivisionError):
+        run(clock, [Load("a", SlowTarget(clock, 1.0), prompts(), 1, 3), broken])
 
 
 @pytest.mark.parametrize(
@@ -116,5 +120,6 @@ def test_shared_prefix_prompts_share_only_the_prefix():
     made = shared_prefix_prompts(5, 300, 20, 16, random.Random(1))
     assert len({p.system_prompt for p in made}) == 1
     assert len(made[0].system_prompt.split()) == 300
-    endings = {tuple(p.prompt.split()[:20]) for p in made}
-    assert len(endings) == 5
+    endings = [p.prompt.split()[:20] for p in made]
+    assert len(set(map(tuple, endings))) == 5
+    assert all(word in WORDS for ending in endings for word in ending)

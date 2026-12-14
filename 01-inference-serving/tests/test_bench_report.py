@@ -340,13 +340,19 @@ def test_pool_takes_rates_per_repeat_and_percentiles_over_all(tmp_path):
     seen = {"kv_usage_max": 0.32, "waiting_max": 4.0, "preemptions": 1.0}
     paths = [
         repeat_file(tmp_path, 1, [request(1.0), request(3.0, tokens=90)], monitor=seen),
-        repeat_file(tmp_path, 2, [request(2.0, tokens=200), request(5.0, status="503", tokens=0)]),
-        repeat_file(tmp_path, 3, [request(1.5, tokens=50)], monitor=seen | {"kv_usage_max": 0.5}),
+        repeat_file(tmp_path, 2, [request(2.0, tokens=200), request(1.0, status="504", tokens=7)]),
+        repeat_file(
+            tmp_path,
+            3,
+            [request(1.5, tokens=25)],
+            elapsed=5.0,
+            monitor=seen | {"kv_usage_max": 0.5},
+        ),
     ]
     status, out, _ = pool(*paths)
     assert status == 0
     row = out.splitlines()[-1]
-    # 100, 200 and 50 tokens in 10 s. The request that took 3 s isn't goodput, and 2.0 s is.
+    # 10, 20 and 5 tokens a second. A 504's tokens count nowhere, 3 s isn't goodput and 2 s is.
     assert row == (
         "| off | service | 8 | 5 | 80.0 | 1.50 | n/a | 20.0 | 0.10 | 10 (5 to 20) | 5 (1 to 20) "
         "| 4 | 50 | 2 |"
