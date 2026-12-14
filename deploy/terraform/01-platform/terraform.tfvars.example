@@ -19,8 +19,16 @@ served_model_name       = "lab-fictional-chat-7b"
 
 # gpu_instance_type  = "g6.xlarge"
 # gpu_root_volume_gb = 100 # at least 75
-# vllm_max_model_len = 8192
 # gpu_max_size       = 1 # 1 to 4
 # gpu_desired        = 0 # above 0 costs money: creating the group starts paid GPU instances
+
+# Engine limits. The defaults are meant for a 9B model at 16-bit on a 24 GB GPU.
+# vllm_max_model_len          = 8192
+# vllm_max_num_seqs           = 8    # 1 to 256. The admission cap in 01-app has to follow it
+# vllm_max_num_batched_tokens = 2048 # 512 to 32768
+# vllm_gpu_memory_utilization = 0.92 # 0.5 to 0.95
+
+# For a model that can read images and think. Set [] for one that can do neither.
+# vllm_extra_args = ["--language-model-only", "--default-chat-template-kwargs.enable_thinking=false"]
 
 # The region is not set here: it comes from 01-data's output, through upstream.auto.tfvars.json.

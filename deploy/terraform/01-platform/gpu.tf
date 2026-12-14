@@ -127,6 +127,69 @@ variable "vllm_max_model_len" {
   }
 }
 
+variable "vllm_max_num_seqs" {
+  description = "The most requests vLLM runs at once. More need more GPU memory. The admission cap in 01-app's admission_env has to follow it."
+  type        = number
+  default     = 8
+
+  validation {
+    condition     = var.vllm_max_num_seqs >= 1 && var.vllm_max_num_seqs <= 256 && floor(var.vllm_max_num_seqs) == var.vllm_max_num_seqs
+    error_message = "vllm_max_num_seqs must be a whole number from 1 to 256."
+  }
+}
+
+variable "vllm_max_num_batched_tokens" {
+  description = "The most tokens vLLM processes in one step, over all running requests. A larger value needs more GPU memory."
+  type        = number
+  default     = 2048
+
+  validation {
+    condition     = var.vllm_max_num_batched_tokens >= 512 && var.vllm_max_num_batched_tokens <= 32768 && floor(var.vllm_max_num_batched_tokens) == var.vllm_max_num_batched_tokens
+    error_message = "vllm_max_num_batched_tokens must be a whole number from 512 to 32768."
+  }
+}
+
+variable "vllm_gpu_memory_utilization" {
+  description = "Share of the GPU's memory vLLM may take for the weights, the KV cache and its working memory."
+  type        = number
+  default     = 0.92
+
+  validation {
+    condition     = var.vllm_gpu_memory_utilization >= 0.5 && var.vllm_gpu_memory_utilization <= 0.95
+    error_message = "vllm_gpu_memory_utilization must be a number from 0.5 to 0.95."
+  }
+}
+
+variable "vllm_extra_args" {
+  description = "More vllm serve arguments, each written as --name or --name=value. The defaults suit a model that can read images and think: they leave the image encoder out and turn thinking off. Use [] for a model that can do neither."
+  type        = list(string)
+  default     = ["--language-model-only", "--default-chat-template-kwargs.enable_thinking=false"]
+
+  validation {
+    condition     = alltrue([for arg in var.vllm_extra_args : can(regex("^--[a-z0-9][a-z0-9._-]*(=[A-Za-z0-9._/-]+)?$", arg))])
+    error_message = "Each entry of vllm_extra_args must be --name or --name=value, with no spaces, quotes or shell characters."
+  }
+
+  # A command line parser may also take underscores for hyphens, or the start of a name for
+  # the whole (Python's argparse does), so --max_num_seqs and --max-num-s are refused too.
+  validation {
+    condition = alltrue([
+      for arg in var.vllm_extra_args : !anytrue([
+        for taken in [
+          "--gpu-memory-utilization",
+          "--max-model-len",
+          "--max-num-batched-tokens",
+          "--max-num-seqs",
+          "--port",
+          "--revision",
+          "--served-model-name",
+        ] : startswith(taken, replace(split("=", arg)[0], "_", "-"))
+      ])
+    ])
+    error_message = "vllm_extra_args may not set the port or an argument that has its own variable."
+  }
+}
+
 variable "gpu_max_size" {
   description = "The most GPU instances that can ever run. AWS refuses a desired count above it, so the autoscaler's own maximum must not be larger."
   type        = number
@@ -271,14 +334,18 @@ resource "aws_launch_template" "gpu" {
   update_default_version = true
 
   user_data = base64encode(templatefile("${path.module}/templates/vllm-user-data.sh.tftpl", {
-    aws_region              = var.aws_region
-    vllm_ecr_repository_url = var.vllm_ecr_repository_url
-    vllm_image_digest       = var.vllm_image_digest
-    weights_bucket_name     = var.weights_bucket_name
-    weights_prefix          = var.weights_prefix
-    model_revision          = var.model_revision
-    served_model_name       = var.served_model_name
-    vllm_max_model_len      = var.vllm_max_model_len
+    aws_region                  = var.aws_region
+    vllm_ecr_repository_url     = var.vllm_ecr_repository_url
+    vllm_image_digest           = var.vllm_image_digest
+    weights_bucket_name         = var.weights_bucket_name
+    weights_prefix              = var.weights_prefix
+    model_revision              = var.model_revision
+    served_model_name           = var.served_model_name
+    vllm_max_model_len          = var.vllm_max_model_len
+    vllm_max_num_seqs           = var.vllm_max_num_seqs
+    vllm_max_num_batched_tokens = var.vllm_max_num_batched_tokens
+    vllm_gpu_memory_utilization = var.vllm_gpu_memory_utilization
+    vllm_extra_args             = join(" ", var.vllm_extra_args)
   }))
 
   iam_instance_profile {

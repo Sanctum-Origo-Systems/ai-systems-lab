@@ -27,6 +27,13 @@ VALUES = {
     "model_revision": REVISION,
     "served_model_name": "lab-fictional-chat-7b",
     "vllm_max_model_len": "4096",
+    "vllm_max_num_seqs": "12",
+    "vllm_max_num_batched_tokens": "1024",
+    "vllm_gpu_memory_utilization": "0.85",
+    # The default list, joined as gpu.tf joins it.
+    "vllm_extra_args": (
+        "--language-model-only --default-chat-template-kwargs.enable_thinking=false"
+    ),
 }
 IMAGE = f"{VALUES['vllm_ecr_repository_url']}@{VALUES['vllm_image_digest']}"
 WEIGHTS_KEY = f"{VALUES['weights_bucket_name']}/{VALUES['weights_prefix']}/{REVISION}"
@@ -77,23 +84,26 @@ esac
 }
 
 
-def _render() -> str:
+def _render(**overrides: str) -> str:
     """What templatefile() does with plain ${name} variables and the $${ escape."""
+    values = {**VALUES, **overrides}
     return re.sub(
         r"\$\$\{|\$\{([a-z_]+)\}",
-        lambda m: VALUES[m.group(1)] if m.group(1) else "${",
+        lambda m: values[m.group(1)] if m.group(1) else "${",
         TEMPLATE.read_text(),
     )
 
 
-def _code() -> str:
+def _code(**overrides: str) -> str:
     """The rendered script without comment lines and with continued lines joined."""
-    lines = [line for line in _render().splitlines() if not line.lstrip().startswith("#")]
+    lines = [
+        line for line in _render(**overrides).splitlines() if not line.lstrip().startswith("#")
+    ]
     return re.sub(r"\\\n\s*", "", "\n".join(lines))
 
 
-def _docker_run() -> list[str]:
-    (line,) = (line for line in _code().splitlines() if line.startswith("docker run"))
+def _docker_run(**overrides: str) -> list[str]:
+    (line,) = (line for line in _code(**overrides).splitlines() if line.startswith("docker run"))
     return shlex.split(line)
 
 
@@ -209,8 +219,12 @@ def test_nothing_is_left_unrendered():
     assert rendered.count("${") == text.count("$${")
 
 
-def test_rendered_script_parses():
-    result = subprocess.run(["bash", "-n"], input=_render(), capture_output=True, text=True)
+@pytest.mark.parametrize(
+    "extra_args", [VALUES["vllm_extra_args"], ""], ids=["default-extras", "no-extras"]
+)
+def test_rendered_script_parses(extra_args):
+    script = _render(vllm_extra_args=extra_args)
+    result = subprocess.run(["bash", "-n"], input=script, capture_output=True, text=True)
     assert result.returncode == 0, result.stderr
 
 
@@ -284,14 +298,29 @@ def test_a_disk_used_as_swap_is_not_taken_for_a_mounted_one(run):
     assert result.named("mount") == [["mount", "/dev/nvme1n1", str(result.nvme)]]
 
 
-def test_vllm_arguments():
-    args = _docker_run()
+@pytest.mark.parametrize(
+    ("joined", "extra_args"),
+    [
+        (
+            VALUES["vllm_extra_args"],
+            ["--language-model-only", "--default-chat-template-kwargs.enable_thinking=false"],
+        ),
+        ("", []),
+    ],
+    ids=["default-extras", "no-extras"],
+)
+def test_vllm_arguments(joined, extra_args):
+    args = _docker_run(vllm_extra_args=joined)
     assert args[args.index("--entrypoint") :] == [
         *("--entrypoint", "vllm", "$image", "serve", "/model"),
         *("--revision", REVISION),
         *("--served-model-name", VALUES["served_model_name"]),
         *("--max-model-len", VALUES["vllm_max_model_len"]),
         *("--port", "8000"),
+        *("--max-num-seqs", VALUES["vllm_max_num_seqs"]),
+        *("--max-num-batched-tokens", VALUES["vllm_max_num_batched_tokens"]),
+        *("--gpu-memory-utilization", VALUES["vllm_gpu_memory_utilization"]),
+        *extra_args,
     ]
 
 

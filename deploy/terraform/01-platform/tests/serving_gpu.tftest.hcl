@@ -64,9 +64,9 @@ variables {
   vpc_id             = "vpc-0123456789abcdef0"
   private_subnet_ids = ["subnet-0123456789abcdef0", "subnet-0fedcba9876543210"]
 
-  # gpu_instance_type, gpu_root_volume_gb and vllm_max_model_len are left out on purpose:
-  # the vllm runs check their defaults. The served name differs from the weights prefix, so
-  # neither can stand in for the other.
+  # gpu_instance_type, gpu_root_volume_gb, vllm_max_model_len, the three engine limits and
+  # vllm_extra_args are left out on purpose: the vllm runs check their defaults. The served
+  # name differs from the weights prefix, so neither can stand in for the other.
   gpu_ami_id              = "ami-0123456789abcdef0"
   vllm_ecr_repository_url = "111111111111.dkr.ecr.us-east-1.amazonaws.com/lab/vllm"
   vllm_ecr_repository_arn = "arn:aws:ecr:us-east-1:111111111111:repository/lab/vllm"
@@ -192,7 +192,16 @@ run "vllm_user_data" {
     error_message = "The user data must hold the region, the served model name and the default maximum model length."
   }
 
-  # The script's own shell expansions are correct in the output, so only the eight names
+  # The whole end of the script, with line continuations and repeated spaces removed.
+  assert {
+    condition = endswith(
+      replace(replace(base64decode(aws_launch_template.gpu.user_data), "\\\n", " "), "/ +/", " "),
+      " serve /model --revision '0123456789abcdef0123456789abcdef01234567' --served-model-name 'lab-fictional-chat' --max-model-len '8192' --port 8000 --max-num-seqs '8' --max-num-batched-tokens '2048' --gpu-memory-utilization '0.92' --language-model-only --default-chat-template-kwargs.enable_thinking=false\n"
+    )
+    error_message = "vllm serve must get the existing arguments, then the three default engine limits, then the two default extra arguments."
+  }
+
+  # The script's own shell expansions are correct in the output, so only the names
   # templatefile() receives are looked for.
   assert {
     condition = length([
@@ -205,6 +214,10 @@ run "vllm_user_data" {
         "$${model_revision}",
         "$${served_model_name}",
         "$${vllm_max_model_len}",
+        "$${vllm_max_num_seqs}",
+        "$${vllm_max_num_batched_tokens}",
+        "$${vllm_gpu_memory_utilization}",
+        "$${vllm_extra_args}",
       ] : placeholder if strcontains(base64decode(aws_launch_template.gpu.user_data), placeholder)
     ]) == 0
     error_message = "The user data must leave no template variable unrendered."
@@ -297,13 +310,25 @@ run "bedrock_with_overrides" {
   command = apply
 
   variables {
-    inference_backend       = "bedrock"
-    aws_region              = "us-gov-west-1"
-    vllm_ecr_repository_url = "111111111111.dkr.ecr.us-gov-west-1.amazonaws.com/lab/vllm"
-    vllm_ecr_repository_arn = "arn:aws-us-gov:ecr:us-gov-west-1:111111111111:repository/lab/vllm"
-    gpu_instance_type       = "g5.2xlarge"
-    gpu_root_volume_gb      = 150
-    vllm_max_model_len      = 4096
+    inference_backend           = "bedrock"
+    aws_region                  = "us-gov-west-1"
+    vllm_ecr_repository_url     = "111111111111.dkr.ecr.us-gov-west-1.amazonaws.com/lab/vllm"
+    vllm_ecr_repository_arn     = "arn:aws-us-gov:ecr:us-gov-west-1:111111111111:repository/lab/vllm"
+    gpu_instance_type           = "g5.2xlarge"
+    gpu_root_volume_gb          = 150
+    vllm_max_model_len          = 4096
+    vllm_max_num_seqs           = 12
+    vllm_max_num_batched_tokens = 1024
+    vllm_gpu_memory_utilization = 0.85
+    vllm_extra_args             = []
+  }
+
+  assert {
+    condition = endswith(
+      trimspace(replace(replace(base64decode(aws_launch_template.gpu.user_data), "\\\n", " "), "/ +/", " ")),
+      " --port 8000 --max-num-seqs '12' --max-num-batched-tokens '1024' --gpu-memory-utilization '0.85'"
+    )
+    error_message = "The three engine limits must reach the user data, and an empty vllm_extra_args must add nothing."
   }
 
   assert {
@@ -358,4 +383,63 @@ run "rejects_vllm_image_tag" {
   }
 
   expect_failures = [var.vllm_image_digest]
+}
+
+# Every variable listed in expect_failures has to fail, so one run covers all three.
+run "rejects_engine_limits_below_the_range" {
+  command = plan
+
+  variables {
+    inference_backend           = "vllm"
+    vllm_max_num_seqs           = 0
+    vllm_max_num_batched_tokens = 511
+    vllm_gpu_memory_utilization = 0.49
+  }
+
+  expect_failures = [
+    var.vllm_max_num_seqs,
+    var.vllm_max_num_batched_tokens,
+    var.vllm_gpu_memory_utilization,
+  ]
+}
+
+run "rejects_engine_limits_above_the_range" {
+  command = plan
+
+  variables {
+    inference_backend           = "vllm"
+    vllm_max_num_seqs           = 257
+    vllm_max_num_batched_tokens = 32769
+    vllm_gpu_memory_utilization = 0.96
+  }
+
+  expect_failures = [
+    var.vllm_max_num_seqs,
+    var.vllm_max_num_batched_tokens,
+    var.vllm_gpu_memory_utilization,
+  ]
+}
+
+# One run for each of the two rules on vllm_extra_args, with a good entry before the bad one.
+# deploy/terraform/tests/test_serving_gpu.py covers the other characters and names.
+run "rejects_extra_arg_with_a_newline" {
+  command = plan
+
+  variables {
+    inference_backend = "vllm"
+    vllm_extra_args   = ["--language-model-only", "--dtype=float16\n"]
+  }
+
+  expect_failures = [var.vllm_extra_args]
+}
+
+run "rejects_extra_arg_that_has_its_own_variable" {
+  command = plan
+
+  variables {
+    inference_backend = "vllm"
+    vllm_extra_args   = ["--language-model-only", "--max_num_seqs=64"]
+  }
+
+  expect_failures = [var.vllm_extra_args]
 }

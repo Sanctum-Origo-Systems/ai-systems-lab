@@ -102,7 +102,8 @@ docker logout "$registry" || fail "docker logout from $registry failed"
 
 # Port 8000 is published on every interface because the workers run on other hosts; the
 # instance's security group decides who reaches it. The entrypoint is named so the command
-# is the same for every image version, and the model is serve's positional argument.
+# is the same for every image version, and the model is serve's positional argument. The
+# extra arguments are unquoted because they are several words, or none.
 docker run -d --name vllm --restart unless-stopped --gpus all --shm-size 2g \
   --cap-drop ALL --security-opt no-new-privileges \
   --log-opt max-size=50m --log-opt max-file=3 \
@@ -112,4 +113,7 @@ docker run -d --name vllm --restart unless-stopped --gpus all --shm-size 2g \
   --entrypoint vllm "$image" \
   serve /model --revision '${model_revision}' \
   --served-model-name '${served_model_name}' \
-  --max-model-len '${vllm_max_model_len}' --port 8000
+  --max-model-len '${vllm_max_model_len}' --port 8000 \
+  --max-num-seqs '${vllm_max_num_seqs}' \
+  --max-num-batched-tokens '${vllm_max_num_batched_tokens}' \
+  --gpu-memory-utilization '${vllm_gpu_memory_utilization}' ${vllm_extra_args}

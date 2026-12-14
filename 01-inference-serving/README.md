@@ -1461,6 +1461,37 @@ make tf-apply WS=01 LAYER=app
 bucket: it must exist, be private and be in the stage's region. The GPU server copies the files
 that `SHA256SUMS` names and checks them against it before it starts vLLM.
 
+### Engine limits
+
+Four variables in `platform` keep vLLM within the GPU's memory. Without them Qwen3.5-9B at
+16-bit ran out of memory while starting on a 24 GB card, an RTX 4090.
+
+| Variable | Default | Allowed | `vllm serve` argument |
+|---|---|---|---|
+| `vllm_max_num_seqs` | 8 | 1 to 256 | `--max-num-seqs`, requests that run at once |
+| `vllm_max_num_batched_tokens` | 2048 | 512 to 32768 | `--max-num-batched-tokens`, tokens processed in one step |
+| `vllm_gpu_memory_utilization` | 0.92 | 0.5 to 0.95 | `--gpu-memory-utilization`, share of the GPU's memory vLLM may take |
+| `vllm_extra_args` | `["--language-model-only", "--default-chat-template-kwargs.enable_thinking=false"]` | `--name` or `--name=value` | each entry as it is, last |
+
+- **The admission cap has to follow `vllm_max_num_seqs`.** `LAB_TOKEN_BUDGET_CONCURRENCY` in
+  `admission_env` should be that number plus the few requests you accept to have waiting, so
+  about 12 for the default of 8. Terraform doesn't check this, and the 32 in
+  `deploy/env/aws-ec2.env` is too high for it. [Admission](#admission) has the measurements.
+- **The extra arguments depend on the model.** The defaults suit one that can read images and
+  think: they leave out the image encoder and turn thinking off. Set `[]` for a model that can
+  do neither.
+- **Extra arguments are checked at plan time,** because they go into the boot script unquoted.
+  Spaces, quotes and shell characters are refused, and so are the port and any argument that
+  has its own variable.
+
+Trade-offs: 8 at once is a careful default. Limited to the memory of an L4, the GPU in a
+`g6.xlarge`, the 4090 ran 16 short requests, but only 8 with prompts of 3,000 tokens. A higher
+number serves more short requests and risks running out of cache on long ones. The L4 itself
+hasn't been tried (#108).
+
+A change reaches only GPU servers that start after the apply. One that is already running keeps
+its old settings until it is replaced.
+
 ### Releasing the services
 
 Commit, push the image, put the digest it prints into `serving_image_digest`, and apply the
