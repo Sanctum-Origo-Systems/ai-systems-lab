@@ -302,3 +302,92 @@ def test_module_entry_point_reports_missing_levels_without_traceback(tmp_path):
 def test_delta_that_rounds_to_zero_has_no_negative_sign():
     # -0.04 ms rounds to zero, which must print as +0.0, never -0.0.
     assert format_delta(0.1, 0.09996) == "+0.0 ms (+0.0%)"
+
+
+# --pool
+
+
+def request(first, tokens=10, status="ok", tpot=0.02, gap=0.1):
+    return {
+        "status": status,
+        "first_token_s": first,
+        "tpot_s": tpot,
+        "max_gap_s": gap,
+        "output_tokens": tokens,
+    }
+
+
+def repeat_file(tmp_path, number, requests, elapsed=10.0, arm="off", monitor=None, name="overload"):
+    path = tmp_path / f"{name}-{arm}-{number}.json"
+    entry = level(8, len(requests), 0, None, None, None, None, None) | {
+        "load": "service",
+        "elapsed_s": elapsed,
+        "requests": requests,
+        "monitor": {"engine": monitor or {}},
+    }
+    settings = {"experiment": name, "arm": arm, "repeat": number}
+    path.write_text(json.dumps({"meta": {"settings": settings}, "levels": [entry]}))
+    return str(path)
+
+
+def pool(*paths):
+    out, err = io.StringIO(), io.StringIO()
+    status = main(["--pool", *paths], out, err)
+    return status, out.getvalue(), err.getvalue()
+
+
+def test_pool_takes_rates_per_repeat_and_percentiles_over_all(tmp_path):
+    seen = {"kv_usage_max": 0.32, "waiting_max": 4.0, "preemptions": 1.0}
+    paths = [
+        repeat_file(tmp_path, 1, [request(1.0), request(3.0, tokens=90)], monitor=seen),
+        repeat_file(tmp_path, 2, [request(2.0, tokens=200), request(5.0, status="503", tokens=0)]),
+        repeat_file(tmp_path, 3, [request(1.5, tokens=50)], monitor=seen | {"kv_usage_max": 0.5}),
+    ]
+    status, out, _ = pool(*paths)
+    assert status == 0
+    row = out.splitlines()[-1]
+    # 100, 200 and 50 tokens in 10 s. The request that took 3 s isn't goodput, and 2.0 s is.
+    assert row == (
+        "| off | service | 8 | 5 | 80.0 | 1.50 | n/a | 20.0 | 0.10 | 10 (5 to 20) | 5 (1 to 20) "
+        "| 4 | 50 | 2 |"
+    )
+
+
+def test_pool_prints_a_p99_only_from_100_requests(tmp_path):
+    times = [i / 100 for i in range(1, 101)]
+    enough = repeat_file(tmp_path, 1, [request(t) for t in times], arm="enough")
+    short = repeat_file(tmp_path, 1, [request(t) for t in times[1:]], arm="short")
+    _, out, _ = pool(enough, short)
+    [a, b] = out.splitlines()[-2:]
+    assert a.split(" | ")[5:7] == ["0.50", "0.99"]
+    assert b.split(" | ")[6] == "n/a"
+
+
+def test_pool_makes_one_table_per_experiment_in_the_order_given(tmp_path):
+    paths = [
+        repeat_file(tmp_path, 1, [request(1.0)], name="second"),
+        repeat_file(tmp_path, 1, [request(1.0)], name="first"),
+        repeat_file(tmp_path, 1, [request(1.0)], arm="on", name="second"),
+    ]
+    _, out, _ = pool(*paths)
+    assert [line for line in out.splitlines() if line.startswith("**")] == [
+        "**second**",
+        "**first**",
+    ]
+    assert out.count("| arm |") == 2
+
+
+def test_pool_shows_a_level_where_nothing_succeeded(tmp_path):
+    _, out, _ = pool(repeat_file(tmp_path, 1, [request(None, 0, "503", None, None)]))
+    assert out.splitlines()[-1] == (
+        "| off | service | 8 | 1 | 0.0 | n/a | n/a | n/a | n/a | 0 | 0 | 0 | n/a | 0 |"
+    )
+
+
+def test_pool_refuses_other_results_and_bad_files(tmp_path):
+    path = tmp_path / "sweep.json"
+    path.write_text(json.dumps(BASELINE))
+    status, out, err = pool(str(path))
+    assert (status, out) == (2, "")
+    assert "sweep.json: not written by bench/experiments.py" in err
+    assert pool(str(tmp_path / "missing.json"))[0] == 2

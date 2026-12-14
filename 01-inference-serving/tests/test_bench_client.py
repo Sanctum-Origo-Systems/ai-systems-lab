@@ -341,7 +341,7 @@ def test_events_are_timed_when_their_line_arrives():
         1.0,
         token,
         2.0,
-        sse(USAGE, DONE),
+        sse({**USAGE, "output_tokens": 3}, DONE),
     )
     service = Service(httpx.Response(200, stream=stream))
     level = sweep(service.transport, clock)["levels"][0]
@@ -763,3 +763,28 @@ def test_cli_client_ignores_proxies_and_has_no_connection_cap(tmp_path, prompt_f
     assert len(used) == 4
     timeout = {"connect": 5.0, "write": 10.0, "read": 300.0, "pool": None}
     assert all(call == (None, None, timeout) for call in used)
+
+
+@pytest.mark.parametrize(
+    ("counts", "expected"),
+    [
+        ({"prompt_tokens": 6, "output_tokens": 5}, (6, 5)),
+        ({"prompt_tokens": 0, "output_tokens": 0}, (0, 0)),
+        ({}, (None, None)),
+        ({"prompt_tokens": "6", "output_tokens": True}, (None, None)),
+        ({"prompt_tokens": 6.0, "output_tokens": -1}, (None, None)),
+    ],
+)
+def test_the_token_counts_come_from_the_usage_event(counts, expected):
+    body = sse(TOKEN, {"type": "usage", **counts}, DONE)
+    clock = VirtualClock(start=START)
+    service = Service(httpx.Response(200, content=body))
+
+    async def run():
+        async with httpx.AsyncClient(transport=service.transport) as client:
+            target = HttpTarget("http://127.0.0.1:8080", client, clock)
+            return await target.run(GenerateRequest("r", "hi", 4, 1))
+
+    result = asyncio.run(run())
+    assert result.status == "ok"
+    assert (result.prompt_tokens, result.output_tokens) == expected

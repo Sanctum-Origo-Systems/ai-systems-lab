@@ -6,6 +6,14 @@ row per level, sorted by concurrency. With ``--compare A.json B.json`` it prints
 both header lines and one table with rows matched by concurrency, plus the p99 TTFT
 change from A to B.
 
+With ``--pool`` the files are those bench/experiments.py writes. Files of one experiment
+become one table, with one row per arm, load and number of clients. Repeats are pooled for
+the percentiles, and a p99 is printed only from at least MIN_P99_SAMPLES requests. Rates
+are computed per repeat and shown as the median with the lowest and highest. "First token"
+there is what the client waited, counted from its first attempt, so rejected attempts and
+backoff are in it. Goodput counts the tokens of requests whose first token came within
+GOODPUT_SLO_S.
+
 Numbers are rounded half up on the decimal string of the value (``str(float)``), not
 with float formatting, so 0.00125 s is 1.3 ms everywhere. Latencies and ok % keep 1
 decimal place and tok/s is a whole number. A ``null`` value renders as ``n/a``.
@@ -16,8 +24,10 @@ A missing file, invalid JSON or a file without ``levels`` prints
 
 import argparse
 import json
+import math
+import statistics
 import sys
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
@@ -39,6 +49,24 @@ COLUMNS = (
     "p99 TPOT (ms)",
     "output tok/s",
 )
+POOL_COLUMNS = (
+    "arm",
+    "load",
+    "clients",
+    "requests",
+    "ok %",
+    "first token p50 (s)",
+    "first token p99 (s)",
+    "TPOT p50 (ms)",
+    "longest gap p50 (s)",
+    "output tok/s",
+    "goodput tok/s",
+    "waiting in engine, max",
+    "cache used, max %",
+    "preemptions",
+)
+MIN_P99_SAMPLES = 100
+GOODPUT_SLO_S = 2.0
 METRICS = ("ttft_p50_s", "ttft_p99_s", "tpot_p50_s", "tpot_p99_s", "output_tokens_per_s")
 
 
@@ -122,7 +150,7 @@ def parse_results(name: str, raw: object) -> Results:
     return Results(name, meta, sorted(parsed, key=lambda level: level.concurrency))
 
 
-def load_results(path: Path) -> Results:
+def _read(path: Path) -> object:
     try:
         text = path.read_text(encoding="utf-8")
     except OSError as exc:
@@ -130,10 +158,13 @@ def load_results(path: Path) -> Results:
     except UnicodeDecodeError as exc:
         raise ReportError(f"not UTF-8 text: {exc.reason}") from exc
     try:
-        raw = json.loads(text)
+        return json.loads(text)
     except json.JSONDecodeError as exc:
         raise ReportError(f"invalid JSON: {exc}") from exc
-    return parse_results(path.name, raw)
+
+
+def load_results(path: Path) -> Results:
+    return parse_results(path.name, _read(path))
 
 
 # Formatting
@@ -286,6 +317,84 @@ def render_compare(a: Results, b: Results) -> str:
     return "\n".join(lines) + "\n"
 
 
+# Pooled repeats
+
+
+def _rank(values: Sequence[float], p: float) -> float | None:
+    ordered = sorted(values)
+    return ordered[math.ceil(p / 100 * len(ordered)) - 1] if ordered else None
+
+
+def _fixed(value: float | None, places: str) -> str:
+    return NA if value is None else _round(_decimal(value), Decimal(places))
+
+
+def _spread(values: Sequence[float]) -> str:
+    """The median, and the lowest and highest when there is more than one repeat."""
+    if not values:
+        return NA
+    text = format_rate(statistics.median(values))
+    if len(values) == 1:
+        return text
+    return f"{text} ({format_rate(min(values))} to {format_rate(max(values))})"
+
+
+def _pool_row(arm: str, load: str, clients: int, levels: Sequence[Mapping]) -> list[str]:
+    requests = [r for level in levels for r in level["requests"]]
+    ok = [r for r in requests if r["status"] == "ok"]
+
+    def column(key: str) -> list[float]:
+        return [r[key] for r in ok if r.get(key) is not None]
+
+    def rate(keep: Callable[[Mapping], bool]) -> list[float]:
+        return [
+            sum(r["output_tokens"] for r in level["requests"] if r["status"] == "ok" and keep(r))
+            / level["elapsed_s"]
+            for level in levels
+        ]
+
+    first, tpot = column("first_token_s"), _rank(column("tpot_s"), 50)
+    engine = [level.get("monitor", {}).get("engine") or {} for level in levels]
+    cache = max((e["kv_usage_max"] for e in engine if "kv_usage_max" in e), default=None)
+    p99 = _rank(first, 99) if len(first) >= MIN_P99_SAMPLES else None
+    return [
+        arm,
+        load,
+        str(clients),
+        str(len(requests)),
+        format_ok_pct(len(ok), len(requests)),
+        _fixed(_rank(first, 50), "0.01"),
+        _fixed(p99, "0.01"),
+        _fixed(None if tpot is None else tpot * 1000, "0.1"),
+        _fixed(_rank(column("max_gap_s"), 50), "0.01"),
+        _spread(rate(lambda r: True)),
+        _spread(
+            rate(lambda r: r["first_token_s"] is not None and r["first_token_s"] <= GOODPUT_SLO_S)
+        ),
+        _fixed(max((e.get("waiting_max", 0) for e in engine), default=None), "1"),
+        _fixed(None if cache is None else cache * 100, "1"),
+        _fixed(sum(e.get("preemptions", 0) for e in engine), "1"),
+    ]
+
+
+def render_pool(files: Sequence[tuple[str, Mapping]]) -> str:
+    """One table per experiment, in the order the files are given."""
+    tables: dict[str, dict[tuple[str, str, int], list[Mapping]]] = {}
+    for name, raw in files:
+        settings = raw.get("meta", {}).get("settings", {})
+        if not {"experiment", "arm", "repeat"} <= set(settings):
+            raise ReportError(f"{name}: not written by bench/experiments.py")
+        rows = tables.setdefault(settings["experiment"], {})
+        for level in raw["levels"]:
+            key = (settings["arm"], level["load"], level["concurrency"])
+            rows.setdefault(key, []).append(level)
+    parts = []
+    for experiment, rows in tables.items():
+        cells = [_pool_row(*key, levels) for key, levels in rows.items()]
+        parts.append("\n".join([f"**{experiment}**", "", *_table(POOL_COLUMNS, cells)]) + "\n")
+    return "\n".join(parts)
+
+
 # CLI
 
 
@@ -304,7 +413,12 @@ def main(
         metavar=("A", "B"),
         help="print A and B side by side with the p99 TTFT change from A to B",
     )
+    parser.add_argument(
+        "--pool", action="store_true", help="pool the repeats that bench/experiments.py wrote"
+    )
     args = parser.parse_args(argv)
+    if args.compare and args.pool:
+        parser.error("--pool and --compare can't be combined")
     if args.compare and args.files:
         parser.error("--compare takes exactly two files; pass no other files")
     if not args.compare and not args.files:
@@ -313,6 +427,14 @@ def main(
     err = err if err is not None else sys.stderr
 
     paths: list[Path] = args.compare or args.files
+    if args.pool:
+        try:
+            raws = [(path.name, _read(path)) for path in paths]
+            out.write(render_pool(raws))
+        except ReportError as exc:
+            err.write(f"error: {exc}\n")
+            return 2
+        return 0
     loaded: list[Results] = []
     for path in paths:
         try:

@@ -1,4 +1,4 @@
-"""Prometheus scrapes itself plus the four 01-inference-serving targets, and nothing else."""
+"""Prometheus scrapes itself, the four 01-inference-serving targets and the GPU exporter."""
 
 from pathlib import Path
 
@@ -31,6 +31,10 @@ EXPECTED_JOBS = {
         "job_name": "vllm",
         "static_configs": [{"targets": ["vllm:8000"]}],
     },
+    "gpu": {
+        "job_name": "gpu",
+        "static_configs": [{"targets": ["dcgm-exporter:9400"]}],
+    },
 }
 NEW_JOBS = sorted(EXPECTED_JOBS.keys() - {"prometheus"})
 
@@ -49,7 +53,7 @@ def test_global_scrape_interval_is_15s(config):
     assert config["global"]["scrape_interval"] == "15s"
 
 
-def test_scrape_jobs_are_exactly_the_expected_five(config):
+def test_scrape_jobs_are_exactly_the_expected_ones(config):
     names = [job["job_name"] for job in config["scrape_configs"]]
     assert sorted(names) == sorted(EXPECTED_JOBS)
 

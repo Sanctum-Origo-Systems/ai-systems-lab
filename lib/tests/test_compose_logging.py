@@ -59,7 +59,7 @@ def compose_config(name: str, *profiles: str) -> dict:
 def configs() -> dict[str, dict]:
     return {
         "base.yaml": compose_config("base.yaml"),
-        "obs.yaml": compose_config("obs.yaml", "obs"),
+        "obs.yaml": compose_config("obs.yaml", "obs", "obs-gpu"),
     }
 
 

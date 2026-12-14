@@ -98,6 +98,26 @@ def test_up_ws00_with_obs(repo: Path):
     assert cmd.endswith("up -d --wait")
 
 
+@pytest.mark.parametrize(
+    ("target", "obs", "profiles"),
+    [
+        ("up", "1", ["obs"]),
+        ("up", "gpu", ["obs", "obs-gpu"]),
+        ("down", "1", ["obs", "obs-gpu"]),
+        ("down", "gpu", ["obs", "obs-gpu"]),
+        ("clean", "1", ["obs", "obs-gpu"]),
+        ("up", "0", []),
+        ("down", "", []),
+    ],
+)
+def test_the_gpu_exporter_starts_only_with_obs_gpu(
+    repo: Path, target: str, obs: str, profiles: list[str]
+):
+    [cmd] = compose_lines(make(repo, "-n", target, "WS=00", f"OBS={obs}").stdout)
+    assert re.findall(r"--profile (\S+)", cmd) == profiles
+    assert ("obs.yaml" in cmd) is bool(profiles)
+
+
 def test_up_ws00_without_obs(repo: Path):
     result = make(repo, "-n", "up", "WS=00")
     assert result.returncode == 0, result.stderr
@@ -317,6 +337,8 @@ def test_backend_changes_nothing_for_other_workstreams(
     serving: Path, target: str, suffix: str, ws: tuple[str, ...], files: str, args: tuple[str, ...]
 ):
     command = compose_command(serving, target, *ws, *args)
+    if "OBS=1" in ws and target != "up":
+        files += " --profile obs-gpu"  # or a running GPU exporter would be left behind
     assert command == f"docker compose --env-file .env {files} {suffix}"
 
 
