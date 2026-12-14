@@ -7,6 +7,7 @@ import httpx
 import pytest
 from lab_serving.bench import experiments as exp
 from lab_serving.bench.harness import TargetResult, TimedEvent
+from lab_serving.clock import VirtualClock
 
 ARMS = [(name, arm) for name, arms in exp.experiments().items() for arm in arms]
 IDS = [f"{name}-{arm.name}" for name, arm in ARMS]
@@ -69,12 +70,13 @@ def test_every_arm_can_run(name, arm):
     if engine["chunked"] == "0":
         assert int(engine["max_num_batched_tokens"]) >= exp.MAX_MODEL_LEN
     loads = all_loads(arm)
-    assert any(load.requests for load in loads)
+    assert any(load.requests for load in loads) or all(level.duration_s for level in arm.levels)
     for load in loads:
         for prompt in load.prompts:
-            # A word is about a token. 100 covers the instruction and the chat template.
-            length = len(f"{prompt.system_prompt} {prompt.prompt}".split()) + 100
-            assert length * 1.5 + prompt.max_tokens < exp.MAX_MODEL_LEN
+            # Measured with the model's tokenizer: under 1.05 tokens per word of filler, and
+            # under 60 for the instruction and the chat template.
+            words = len(f"{prompt.system_prompt} {prompt.prompt}".split())
+            assert words * 1.05 + 60 + prompt.max_tokens < exp.MAX_MODEL_LEN
 
 
 def test_arms_have_unique_names_within_an_experiment():
@@ -173,6 +175,44 @@ def test_arms_of_one_repeat_get_the_same_prompts(stack, monkeypatch):
     [first, again] = sent["direct"]
     assert sent["service"] == [first]
     assert again != first
+
+
+def test_a_drain_is_timed_until_the_engine_is_empty(monkeypatch):
+    clock = VirtualClock()
+    pages = [(3, 0), (1, 0), (0, 1), (0, 0)]
+
+    def answer(request):
+        running, waiting = pages.pop(0)
+        return httpx.Response(
+            200,
+            text=f"vllm:num_requests_running {running}\nvllm:num_requests_waiting {waiting}\n",
+        )
+
+    client = httpx.AsyncClient
+    transport = httpx.MockTransport(answer)
+    monkeypatch.setattr(exp.httpx, "AsyncClient", lambda **kwargs: client(transport=transport))
+    assert asyncio.run(exp.drain_time("http://engine", clock)) == 0.3
+    pages[:] = [(1, 0)] * 1000
+    assert asyncio.run(exp.drain_time("http://engine", clock, limit_s=1.0)) is None
+
+
+def test_the_dashboard_s_own_query_is_asked_and_its_answers_are_named(monkeypatch):
+    asked = []
+
+    def answer(request):
+        asked.append(request)
+        values = [[0, "0"], [15, "2"], [30, "2"]]
+        return httpx.Response(200, json={"data": {"result": [{"values": values}]}})
+
+    client = httpx.AsyncClient
+    transport = httpx.MockTransport(answer)
+    monkeypatch.setattr(exp.httpx, "AsyncClient", lambda **kwargs: client(transport=transport))
+    monkeypatch.setattr(exp, "container_address", lambda name: "192.0.2.2")
+    causes = asyncio.run(exp.ask_dashboard(60.0, 180.0))
+    assert causes == {"Sequence cap": 2, "No queue, steady tokens": 1}
+    [request] = asked
+    assert (request.url.params["start"], request.url.params["end"]) == ("60.0", "180.0")
+    assert request.url.params["query"] == exp.cause_query()[0]
 
 
 def test_the_cli_lists_and_refuses_an_unnamed_model(capsys):

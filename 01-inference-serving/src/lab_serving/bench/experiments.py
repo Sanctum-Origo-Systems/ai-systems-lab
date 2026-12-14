@@ -24,6 +24,7 @@ import os
 import platform
 import random
 import subprocess
+from collections import Counter
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -42,12 +43,14 @@ from lab_serving.bench.harness import (
     versions,
 )
 from lab_serving.bench.load import Load, count_prompts, run_loads, shared_prefix_prompts
-from lab_serving.bench.monitor import watch
-from lab_serving.clock import SystemClock
+from lab_serving.bench.monitor import parse_engine, watch
+from lab_serving.clock import Clock, SystemClock
 
 ROOT = WORKSTREAM_DIR.parent
 RESULTS = WORKSTREAM_DIR / "results"
 ENGINE_CONTAINER = "ai-systems-lab-vllm-1"
+PROMETHEUS_CONTAINER = "ai-systems-lab-prometheus-1"
+DASHBOARD = ROOT / "deploy" / "compose" / "grafana" / "dashboards" / "01-serving.json"
 MAX_MODEL_LEN = 8192
 
 # Baselines, written out so every results file records them.
@@ -63,6 +66,10 @@ class Level:
     clients: int
     loads: "Callable[[Targets, random.Random], list[Load]]"
     duration_s: float | None = None
+    drain: bool = False
+    """Cut every request off at the end and time how long the engine keeps running them."""
+    diagnose: bool = False
+    """Ask the dashboard's "Likely cause" query what it saw. Needs ``make up WS=00 OBS=1``."""
 
 
 @dataclass(frozen=True)
@@ -226,6 +233,52 @@ def prefix_load(prefix: int, ending: int, name: str, clients: int = 1) -> Level:
     )
 
 
+def walk_away(clients: int) -> Level:
+    """Clients that all leave while their long answers are being written."""
+    return Level(
+        clients,
+        lambda t, rng: [
+            Load(
+                "leavers",
+                t.service("demo-a", "interactive"),
+                count_prompts(clients, 2000, rng),
+                clients,
+            )
+        ],
+        duration_s=8,
+        drain=True,
+    )
+
+
+def fault(loads: Callable[[Targets, random.Random], list[Load]], clients: int) -> list[Level]:
+    """Three minutes of a fault after 90 quiet seconds, so no fault colours the next one."""
+    return [
+        Level(0, lambda t, rng: [], duration_s=90, diagnose=True),
+        Level(clients, loads, duration_s=180, diagnose=True),
+    ]
+
+
+def faults() -> list[Arm]:
+    def out_of_cache(t: Targets, rng: random.Random) -> list[Load]:
+        prompts = count_prompts(64, 800, rng, filler=6150, name="huge")
+        return [Load("huge", t.engine, prompts, 16)]
+
+    def sequence_cap(t: Targets, rng: random.Random) -> list[Load]:
+        return [Load("short", t.engine, count_prompts(400, 128, rng), 32)]
+
+    def long_prompts(t: Targets, rng: random.Random) -> list[Load]:
+        return [
+            Load("steady", t.engine, count_prompts(64, 512, rng), 4),
+            Load("long", t.engine, count_prompts(400, 16, rng, filler=2950, name="long"), 1),
+        ]
+
+    return [
+        Arm("out-of-cache", fault(out_of_cache, 16)),
+        Arm("sequence-cap", fault(sequence_cap, 32)),
+        Arm("long-prompts", fault(long_prompts, 5)),
+    ]
+
+
 CONTROL = {"LAB_DISPATCH_CONCURRENCY": "64", "LAB_ADMISSION_MAX_WAITING": "4"}
 
 
@@ -271,6 +324,8 @@ def experiments() -> dict[str, list[Arm]]:
                 OPEN | {"LAB_DISPATCH_CONCURRENCY": "8"},
             ),
         ],
+        "disconnect": [Arm("slots-64", [walk_away(16)])],
+        "diagnosis": faults(),
         "prefix": [Arm("on", prefix), Arm("off", prefix, engine={"prefix": "0"})],
         "max-num-seqs": [
             Arm(f"seqs-{n}", [direct(32, 64, 256)], engine={"max_num_seqs": str(n)})
@@ -312,29 +367,78 @@ def start_stack(arm: Arm) -> None:
     subprocess.run(command, cwd=ROOT, env=os.environ | stack_env(arm), check=True, stderr=-1)
 
 
-def engine_url() -> str:
-    """vLLM publishes no port, so it is reached at its address on the Compose network."""
+def container_address(name: str) -> str:
+    """vLLM and Prometheus publish no port, so they are reached on the Compose network."""
     template = "{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}"
-    command = ["docker", "inspect", ENGINE_CONTAINER, "--format", template]
-    address = subprocess.run(command, check=True, capture_output=True, text=True).stdout.strip()
-    return f"http://{address}:8000"
+    command = ["docker", "inspect", name, "--format", template]
+    return subprocess.run(command, check=True, capture_output=True, text=True).stdout.strip()
+
+
+def engine_url() -> str:
+    return f"http://{container_address(ENGINE_CONTAINER)}:8000"
+
+
+async def drain_time(url: str, clock: Clock, limit_s: float = 60.0) -> float | None:
+    """Seconds until the engine reports no running or waiting request, None if it never does."""
+    start = clock.now()
+    async with httpx.AsyncClient(trust_env=False, timeout=5.0) as client:
+        while (waited := clock.now() - start) < limit_s:
+            state = parse_engine((await client.get(f"{url}/metrics")).text)
+            if not state["running"] and not state["waiting"]:
+                return round(waited, 2)
+            await clock.sleep(0.1)
+    return None
+
+
+def cause_query() -> tuple[str, dict[str, str]]:
+    """The dashboard's own query and the names of its answers, so the panel is what is tested."""
+    for panel in json.loads(DASHBOARD.read_text(encoding="utf-8"))["panels"]:
+        if panel["title"] == "Likely cause":
+            [mapping] = panel["fieldConfig"]["defaults"]["mappings"]
+            names = {code: option["text"] for code, option in mapping["options"].items()}
+            return panel["targets"][0]["expr"], names
+    raise LookupError("the dashboard has no panel named Likely cause")
+
+
+async def ask_dashboard(start: float, end: float) -> dict[str, int]:
+    """How often each cause was shown between start and end, sampled every 15 s."""
+    query, names = cause_query()
+    url = f"http://{container_address(PROMETHEUS_CONTAINER)}:9090/api/v1/query_range"
+    params = {"query": query, "start": start, "end": end, "step": 15}
+    async with httpx.AsyncClient(trust_env=False, timeout=10.0) as client:
+        response = await client.get(url, params=params)
+    response.raise_for_status()
+    shown = Counter(
+        names[value]
+        for series in response.json()["data"]["result"]
+        for _, value in series["values"]
+    )
+    return dict(shown.most_common())
 
 
 async def run_level(
     level: Level, targets: Targets, url: str, rng: random.Random
 ) -> list[dict[str, object]]:
     """The level's stats, one entry per load, with what the engine and GPU did meanwhile."""
+    clock = SystemClock()
+    started = clock.now()
+    loads = level.loads(targets, rng)
     async with watch(url) as seen:
         records, elapsed = await run_loads(
             # The retries' jitter has its own generator, so every arm gets the same prompts.
-            level.loads(targets, rng),
-            SystemClock(),
+            loads,
+            clock,
             random.Random(0),
             duration_s=level.duration_s,
         )
+        if level.drain:
+            seen["drained_s"] = await drain_time(url, clock)
+    if level.diagnose:
+        # The query looks back a minute, so the first minute still shows what came before.
+        seen["likely_cause"] = await ask_dashboard(started + 60, started + elapsed)
     return [
         {"load": name, **level_stats(level.clients, found, elapsed), "monitor": seen}
-        for name, found in records.items()
+        for name, found in (records or {"quiet": []}).items()
     ]
 
 
@@ -414,7 +518,8 @@ def describe(level: dict) -> str:
         f"ttft_p50={level['ttft_p50_s'] or 0:.2f}s "
         f"tpot_p50={(level['tpot_p50_s'] or 0) * 1000:.0f}ms "
         f"kv_max={engine.get('kv_usage_max')} waiting_max={engine.get('waiting_max')} "
-        f"preemptions={engine.get('preemptions')}"
+        f"preemptions={engine.get('preemptions')} "
+        + " ".join(f"{k}={v}" for k, v in level["monitor"].items() if k not in ("engine", "gpu"))
     )
 
 

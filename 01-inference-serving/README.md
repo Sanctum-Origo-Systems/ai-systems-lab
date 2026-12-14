@@ -1157,9 +1157,9 @@ TODO: the workloads, what each experiment varies, and how to rerun it. Results a
 ### Benchmark harness
 
 `bench/harness.py` produces the latency numbers the experiments report. A `Target` sends
-one request and returns a `TargetResult(events, status, retry_after_s)`: stream events as
-`TimedEvent(kind, t)` stamped with the injected clock, and a status of `ok`, `429`, `503`,
-`504` or `error`. `BackendTarget(backend, clock)` wraps any `InferenceBackend` in-process.
+one request and returns a `TargetResult(events, status, retry_after_s, prompt_tokens,
+output_tokens)`: stream events as `TimedEvent(kind, t)` stamped with the injected clock, a
+status of `ok`, `429`, `503`, `504` or `error`, and the backend's own token counts. `BackendTarget(backend, clock)` wraps any `InferenceBackend` in-process.
 It maps `BackendThrottled` to `503` with its `retry_after_s`, and any other `BackendError`
 to `error`. It never retries.
 
@@ -1175,8 +1175,11 @@ sending its next request when the previous one ends. Request i uses prompt
   After `max_retries` the request keeps its last status. `504` and `error` are not
   retried.
 - **Per request.** TTFT is the first token's time minus the start of the final attempt,
-  so it excludes backoff. TPOT is the mean gap between tokens after the first, and None
-  with fewer than 2 tokens. Each request also records its status and retry count.
+  so it excludes backoff. `first_token_s` and `end_s` count from the first attempt instead,
+  so they are what the client waited. TPOT is the mean time per token after the first, and
+  None with fewer than 2 tokens. `max_gap_s` is the longest pause in the stream. Each request
+  also records its status, retry count and start. Tokens are the backend's count from its
+  `usage` event, because one event can carry more than one token.
 - **Per level.** `count`, counts by status, p50 and p99 TTFT and TPOT, output tokens per
   second (tokens of successful requests over the level's elapsed time) and the
   per-request records. Percentiles are nearest-rank over successful requests with a
@@ -1259,6 +1262,58 @@ usually share a machine, so at high concurrency the client competes for CPU and 
 latencies include that. With no connection cap, the largest level needs as many sockets as
 its concurrency.
 
+### Experiment runner
+
+`python -m lab_serving.bench.experiments` runs the experiments behind RESULTS.md on this
+machine's GPU. It needs everything [vLLM on this machine's GPU](#vllm-on-this-machines-gpu)
+needs, and starts the stack itself:
+
+```bash
+uv run python -m lab_serving.bench.experiments --list
+uv run python -m lab_serving.bench.experiments overload --model "<what the model is>"
+uv run python -m lab_serving.bench.report --pool 01-inference-serving/results/overload/*.json
+```
+
+- **Arms and repeats.** An experiment compares arms, each one a configuration of the stack. Every
+  arm gets the same prompts and runs `--repeats` times (default 3), each time after a warm-up
+  that is thrown away if the configuration changed. Arms that differ only in the admission
+  service take turns. Arms that differ in the engine need a restart of about 3 minutes, so their
+  repeats share one engine start.
+- **Load.** `bench/load.py` runs several groups of clients at once, such as a light caller beside
+  a heavy one. Where speed is the question it asks for a long list of numbers, so that every
+  answer reaches `max_tokens`. Each prompt starts with its own words, so the prefix cache can't
+  help by accident.
+- **What else happened.** `bench/monitor.py` samples vLLM's `/metrics` twice a second and
+  `nvidia-smi` once a second. Each result holds the engine's running and waiting requests, cache
+  use and preemptions, and the GPU's power, temperature, clock and throttle reasons.
+- **Files.** One JSON file per arm and repeat, in `results/<experiment>/`. A file that exists is
+  kept and its run skipped, so an interrupted session continues where it stopped. `--model` is
+  required, because the files are public and the model's real name is only in `.env`.
+- **Diagnosis.** `diagnosis` also asks Prometheus what the dashboard showed, so start the
+  monitoring first with `make up WS=00 OBS=gpu`.
+
+Trade-offs: the runner reaches vLLM and Prometheus at their addresses on the Docker network,
+which works on Linux only. The client runs on the machine it measures. Every load is a closed
+loop, so waiting under overload is understated compared with real traffic.
+
+### Dashboard
+
+`make up WS=00 OBS=gpu` starts Prometheus, Loki and Grafana, plus NVIDIA's DCGM exporter for the
+GPU. `OBS=1` leaves the exporter out, for machines without an NVIDIA GPU. Grafana is on
+`127.0.0.1:3000`, with the data sources and the dashboard "01 Inference serving" already there.
+Both are files in `deploy/compose/grafana`, so change them there: Grafana can't save over them.
+
+The first panel names what holds requests up, from three patterns in the engine's metrics:
+
+| It says | When | What helps |
+|---|---|---|
+| Out of cache | more than 1 request waits and the cache is over 80% full | shorter requests, more GPU memory, or fewer admitted tokens |
+| Sequence cap | more than 1 request waits, and the cache has room | a higher `LAB_ENGINE_MAX_NUM_SEQS` |
+| Long prompts stall running streams | nothing waits, but 1 in 100 gaps between tokens is over 150 ms | a lower `--max-num-batched-tokens` |
+
+It reads the engine only, over the last minute. Requests that wait in the admission service's
+dispatcher don't show there.
+
 ### Results report
 
 `bench/report.py` turns results JSON into the markdown tables quoted in RESULTS.md, so
@@ -1267,6 +1322,7 @@ the numbers there always come from the raw files.
 ```
 python -m lab_serving.bench.report results/*.json
 python -m lab_serving.bench.report --compare A.json B.json
+python -m lab_serving.bench.report --pool results/overload/*.json
 ```
 
 For each file it prints one header line (base name, backend, settings as `key=value`
@@ -1279,6 +1335,12 @@ concurrency: each side's ok %, p50 and p99 TTFT and tok/s, and `Δ p99 TTFT` as 
 in ms and as a percentage of A (`+12.3 ms (+30.8%)`). A concurrency present in only one
 file shows `n/a` on the other side and in the delta. A concurrency repeated within one
 file can't be matched and is an error in compare mode.
+
+`--pool` is for the experiment runner's files. It makes one table per experiment, with a row
+per arm, load and number of clients. Percentiles are over the requests of all repeats, and a
+p99 is printed only from 100 requests or more. Rates are per repeat, shown as the median with
+the lowest and highest. "First token" there is what the client waited since its first attempt.
+**Goodput** is the output tokens per second of requests whose first token came within 2 s.
 
 Values are rounded half up on their decimal string (`ROUND_HALF_UP` on `str(value)`),
 not with float formatting: 0.00125 s prints as 1.3 ms, where `f"{1.25:.1f}"` gives 1.2.
