@@ -29,6 +29,9 @@ always an ``error`` event on a 200. Its text is a fixed code: THROTTLED, BACKEND
 or DEADLINE_EXCEEDED. What the backend said never reaches the client, because it may
 quote the prompt. This module logs nothing for the same reason: it reports the
 exception's type name in the outcome, and the app decides what to record.
+
+With a tracer, the wait for a slot and the backend stream each get a span, children of the
+request's span. The app owns that one and ends it in ``on_finish``.
 """
 
 import asyncio
@@ -39,6 +42,8 @@ from typing import Literal
 
 import anyio
 from anyio.abc import TaskGroup
+from labkit.tracing import set_error, start_span
+from opentelemetry import trace
 from starlette.responses import Response
 from starlette.types import Receive, Scope, Send
 
@@ -109,6 +114,8 @@ class AdmittedStreamResponse(Response):
         clock: Clock,
         on_finish: Callable[[StreamOutcome], None],
         dispatcher: Dispatcher | None = None,
+        tracer: trace.Tracer | None = None,
+        request_span: trace.Span = trace.INVALID_SPAN,
     ) -> None:
         # Response.__init__ would render an empty body and send "Content-Length: 0".
         self.status_code = 200
@@ -120,6 +127,9 @@ class AdmittedStreamResponse(Response):
         self._clock = clock
         self._on_finish = on_finish
         self._dispatcher = dispatcher
+        self._tracer = trace.NoOpTracer() if tracer is None else tracer
+        self._request_span = request_span
+        self._stream_span = trace.INVALID_SPAN
         self._slot: Slot | None = None
         self._stream: AsyncIterator[StreamEvent] | None = None
         self._status: Literal["ok", "cancelled", "error", "deadline_exceeded"] = "cancelled"
@@ -131,6 +141,13 @@ class AdmittedStreamResponse(Response):
         self._error_type: str | None = None
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        # Current until on_finish has returned, so the child spans and the log line belong to it.
+        with trace.use_span(
+            self._request_span, record_exception=False, set_status_on_exception=False
+        ):
+            await self._respond(receive, send)
+
+    async def _respond(self, receive: Receive, send: Send) -> None:
         if self._dispatcher is None:
             self._stream = self._open_stream()
         try:
@@ -167,6 +184,11 @@ class AdmittedStreamResponse(Response):
         )
 
     def _open_stream(self) -> AsyncIterator[StreamEvent]:
+        """Open the backend stream and its span. _close() ends both."""
+        # Not a with block: a passed deadline closes the stream before its last event is sent.
+        self._stream_span = self._tracer.start_span("backend.stream")
+        if self._stream_span.is_recording():
+            self._stream_span.set_attribute("lab.backend", self._backend.name)
         try:
             return self._backend.stream(self._request)
         except Exception as exc:
@@ -202,7 +224,8 @@ class AdmittedStreamResponse(Response):
     async def _dispatch(self, send: Send) -> None:
         """Wait for a slot if there is a dispatcher, then stream the backend's events."""
         if self._dispatcher is not None:
-            self._slot = await self._dispatcher.acquire(self._request)
+            with start_span(self._tracer, "admission.queue_wait"):
+                self._slot = await self._dispatcher.acquire(self._request)
             # One loop turn, so a disconnect or a cancellation that arrived together with
             # the slot takes effect before the backend is called.
             await asyncio.sleep(0)
@@ -228,6 +251,7 @@ class AdmittedStreamResponse(Response):
                 self._last_token_at = self._clock.now()
                 if self._first_token_at is None:
                     self._first_token_at = self._last_token_at
+                    self._stream_span.add_event("first_token")
                 self._output_tokens += 1
             elif event.kind == "done":
                 self._status = "ok"
@@ -249,10 +273,12 @@ class AdmittedStreamResponse(Response):
         # Outside the except block, so an exception raised from here on doesn't carry
         # the backend's exception, and its message, as __context__ into a traceback.
         if failure is None:
+            self._stream_span.set_status(trace.StatusCode.ERROR)
             return StreamEvent(kind="error", text=BACKEND_ERROR)
         if (cancellation := replaced_cancellation(failure)) is not None:
             raise cancellation
         self._error_type = type(failure).__name__
+        set_error(self._stream_span, failure)
         if not isinstance(failure, BackendThrottled):
             return StreamEvent(kind="error", text=BACKEND_ERROR)
         on_throttled = getattr(self._policy, "on_throttled", None)
@@ -290,11 +316,15 @@ class AdmittedStreamResponse(Response):
         if self._stream is None or self._closed:
             return
         self._closed = True
-        with anyio.move_on_after(CLOSE_TIMEOUT_S, shield=True):
-            try:
-                await self._stream.aclose()
-            except Exception:
-                pass  # The response is over, and the reservation must still be released.
+        try:
+            with anyio.move_on_after(CLOSE_TIMEOUT_S, shield=True):
+                try:
+                    await self._stream.aclose()
+                except Exception:
+                    pass  # The response is over, and the reservation must still be released.
+        finally:
+            self._stream_span.set_attribute("lab.output_tokens", self._output_tokens)
+            self._stream_span.end()
 
 
 async def _send_event(send: Send, event: StreamEvent) -> None:

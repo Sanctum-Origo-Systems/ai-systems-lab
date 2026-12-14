@@ -17,14 +17,23 @@ client.
 A request that passed the quota check holds a slot of its caller's quota until it ends.
 The stream's on_finish frees it. Every path that ends before the stream takes over frees
 it here and also refunds the tokens, because no work was done.
+
+With a tracer, a valid request gets the span ``admission.request``. The response streams after
+the handler has returned, so the span ends where the request's one status is reported.
 """
 
 import asyncio
+import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 
 from fastapi import FastAPI, Request, Response
 from fastapi.responses import JSONResponse
 from labkit.metrics import render
 from labkit.request_id import RequestIdMiddleware
+from labkit.tracing import set_error, start_span
+from opentelemetry import trace
+from opentelemetry.context import Context
 from prometheus_client import CONTENT_TYPE_LATEST, CollectorRegistry
 
 from lab_serving.admission.app_metrics import AdmissionMetrics, log_request
@@ -52,25 +61,31 @@ def create_app(
     quotas: QuotaBook | None = None,
     dispatcher: Dispatcher | None = None,
     jobs: Jobs | None = None,
+    *,
+    tracer: trace.Tracer | None = None,
 ) -> FastAPI:
     """Build the app. Without quotas, only the policy limits what a caller may use.
 
     Without a dispatcher, the app builds one with settings.dispatch_concurrency slots.
-    Without jobs, the /v1/jobs routes don't exist.
+    Without jobs, the /v1/jobs routes don't exist. Without a tracer, there are no spans.
     """
+    if tracer is None:
+        tracer = trace.NoOpTracer()
     if dispatcher is None:
         dispatcher = Dispatcher(FairScheduler(), settings.dispatch_concurrency)
     app = FastAPI(
         docs_url=None,
         redoc_url=None,
         openapi_url=None,
-        # Otherwise FASTAPI_OTEL_AUTO_CONFIGURE could add exporters from the environment.
-        telemetry={"auto_configure": False},
+        # Otherwise FASTAPI_OTEL_AUTO_CONFIGURE could add exporters from the environment, and
+        # with a global provider FastAPI would record URLs and follow a client's traceparent.
+        telemetry={"auto_configure": False, "tracing": False, "metrics": False, "logs": False},
     )
     app.add_middleware(RequestIdMiddleware)
     metrics = AdmissionMetrics(registry, backend.name)
 
-    def log(
+    def finish(
+        span: trace.Span,
         request: GenerateRequest,
         status: str,
         *,
@@ -78,6 +93,13 @@ def create_app(
         reason: str | None = None,
         error_type: str | None = None,
     ) -> None:
+        """Put the request's one status on its span and in its log record, and end the span.
+
+        The span must be the current one, so that the record gets its trace_id.
+        """
+        span.set_attributes({"lab.status": status, "lab.output_tokens": output_tokens})
+        if status == "error":
+            span.set_status(trace.StatusCode.ERROR, error_type)
         log_request(
             request,
             status=status,
@@ -87,12 +109,15 @@ def create_app(
             error_type=error_type,
             log_payloads=settings.log_payloads,
         )
+        span.end()
 
     def release_quota(request: GenerateRequest, refund_tokens: int = 0) -> None:
         if quotas is not None:
             quotas.release(request.caller, refund_tokens)
 
-    def stream_admitted(request: GenerateRequest, started_at: float, quota_tokens: int) -> Response:
+    def stream_admitted(
+        request: GenerateRequest, started_at: float, quota_tokens: int, span: trace.Span
+    ) -> Response:
         """Hand an admitted request to its stream, or return its reservation and answer 500.
 
         quota_tokens is what the request took from its caller's quota.
@@ -104,24 +129,28 @@ def create_app(
             gauge_tokens = tokens
 
             def on_finish(outcome: StreamOutcome) -> None:
-                # First, so a failing metric or log call can't leak the slot.
-                release_quota(request)
-                metrics.released(tokens)
-                metrics.finished(
-                    outcome.status,
-                    started_at,
-                    outcome.first_token_at,
-                    outcome.last_token_at,
-                    outcome.output_tokens,
-                )
-                log(
-                    request,
-                    outcome.status,
-                    output_tokens=outcome.output_tokens,
-                    error_type=outcome.error_type,
-                )
+                with _ended_on_error(span):
+                    # First, so a failing metric or log call can't leak the slot.
+                    release_quota(request)
+                    metrics.released(tokens)
+                    metrics.finished(
+                        outcome.status,
+                        started_at,
+                        outcome.first_token_at,
+                        outcome.last_token_at,
+                        outcome.output_tokens,
+                    )
+                    finish(
+                        span,
+                        request,
+                        outcome.status,
+                        output_tokens=outcome.output_tokens,
+                        error_type=outcome.error_type,
+                    )
 
-            return AdmittedStreamResponse(backend, policy, request, clock, on_finish, dispatcher)
+            return AdmittedStreamResponse(
+                backend, policy, request, clock, on_finish, dispatcher, tracer, span
+            )
         except BaseException as exc:
             release_quota(request, quota_tokens)
             policy.release(request)
@@ -129,21 +158,40 @@ def create_app(
             cancelled = isinstance(exc, asyncio.CancelledError)
             status = "cancelled" if cancelled else "error"
             metrics.finished(status, started_at, None, None, 0)
-            log(request, status, error_type=None if cancelled else type(exc).__name__)
+            finish(span, request, status, error_type=None if cancelled else type(exc).__name__)
             if not isinstance(exc, Exception):
                 raise
             return _internal_error()
 
     @app.post("/v1/generate")
     async def generate(http_request: Request) -> Response:
+        # Not from the injected clock: the SDK ends the span with time_ns too.
+        started_ns = time.time_ns()
         started_at = clock.now()
         request = await read_request(http_request, settings.max_request_bytes)
         if isinstance(request, Response):
             return request
+        # An empty context, so each request starts its own trace.
+        span = tracer.start_span("admission.request", context=Context(), start_time=started_ns)
+        span.set_attributes(
+            {
+                "lab.backend": backend.name,
+                "lab.priority": request.priority,
+                "lab.prompt_tokens": request.prompt_tokens,
+            }
+        )
+        with (
+            trace.use_span(span, record_exception=False, set_status_on_exception=False),
+            _ended_on_error(span),
+        ):
+            return await admit(request, started_at, span)
+
+    async def admit(request: GenerateRequest, started_at: float, span: trace.Span) -> Response:
+        """Answer a valid request: with its stream if it is admitted, else with an error."""
         # Checked once the body has arrived, to cover a deadline that passed meanwhile.
         if request.deadline is not None and clock.now() >= request.deadline:
             metrics.expired()
-            log(request, "deadline_exceeded")
+            finish(span, request, "deadline_exceeded")
             return deadline_exceeded()
         quota_tokens = 0
         if quotas is not None:
@@ -151,28 +199,32 @@ def create_app(
             quota_decision = quotas.check(request.caller, quota_tokens, request.priority)
             if not quota_decision.admit:
                 metrics.over_quota()
-                log(request, "rejected_quota", reason=quota_decision.reason)
+                finish(span, request, "rejected_quota", reason=quota_decision.reason)
                 return over_quota(quota_decision)
         try:
-            decision = await policy.decide(request)
+            with start_span(tracer, "admission.decide") as decide_span:
+                decision = await policy.decide(request)
+                decide_span.set_attribute("lab.admitted", decision.admit)
         except BaseException as exc:
             release_quota(request, quota_tokens)
             if not isinstance(exc, Exception):
                 raise
             metrics.failed()
-            log(request, "error", error_type=type(exc).__name__)
+            finish(span, request, "error", error_type=type(exc).__name__)
             return _internal_error()
         # Nothing is awaited from here until the response runs, so a cancellation that
         # arrives now is raised inside the response, which returns the reservation.
         if decision.admit:
-            return stream_admitted(request, started_at, quota_tokens)
+            return stream_admitted(request, started_at, quota_tokens, span)
         release_quota(request, quota_tokens)
         metrics.rejected()
-        log(request, "rejected_capacity", reason=decision.reason)
+        finish(span, request, "rejected_capacity", reason=decision.reason)
         return _over_capacity(decision)
 
     if jobs is not None:
-        app.include_router(jobs_router(jobs, clock, quotas, settings.max_request_bytes))
+        app.include_router(
+            jobs_router(jobs, clock, quotas, settings.max_request_bytes, tracer=tracer)
+        )
 
     @app.get("/healthz")
     async def healthz() -> Response:
@@ -193,6 +245,23 @@ def create_app(
         return Response(render(registry), media_type=CONTENT_TYPE_LATEST)
 
     return app
+
+
+@contextmanager
+def _ended_on_error(span: trace.Span) -> Iterator[None]:
+    """End the request's span if the block raises before finish() has ended it.
+
+    Either the request was cancelled while the policy decided, which isn't a failure and is
+    counted under no status, or reporting the status failed.
+    """
+    try:
+        yield
+    except BaseException as exc:
+        if span.is_recording():
+            if not isinstance(exc, asyncio.CancelledError):
+                set_error(span, exc)
+            span.end()
+        raise
 
 
 def _over_capacity(decision: Decision) -> Response:
