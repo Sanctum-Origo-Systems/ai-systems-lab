@@ -8,6 +8,7 @@ import asyncio
 import json
 import logging
 import os
+import signal
 import threading
 import time
 
@@ -733,8 +734,10 @@ def main(monkeypatch):
     """Run main() with a uvicorn that sends the app one request whose deadline has passed.
 
     There is no server, so any thread that tracing starts would stand out. It returns the exit
-    code, and main.seen holds what happened.
+    code, and main.seen holds what happened. SIGTERM is ignored unless main() handles it, so a
+    missing handler fails the test instead of killing pytest.
     """
+    on_sigterm = signal.signal(signal.SIGTERM, signal.SIG_IGN)
     root = logging.getLogger()
     handlers, level = list(root.handlers), root.level
     seen = {"shut_down": [], "threads": [], "served": 0}
@@ -751,7 +754,7 @@ def main(monkeypatch):
             body = {"prompt": PROMPT, "max_tokens": 8}
             return await client.post("/v1/generate", json=body, headers={"X-Lab-Deadline": "1"})
 
-    def run(error=None):
+    def run(error=None, signum=None):
         before = set(threading.enumerate())
 
         def serve(app, **kwargs):
@@ -761,12 +764,15 @@ def main(monkeypatch):
             assert seen["shut_down"] == []
             if error is not None:
                 raise error
+            if signum is not None:
+                signal.raise_signal(signum)  # As uvicorn does once it has stopped.
 
         monkeypatch.setattr(uvicorn, "run", serve)
         return admission_main.main()
 
     run.seen = seen
     yield run
+    signal.signal(signal.SIGTERM, on_sigterm)
     root.handlers[:] = handlers
     root.setLevel(level)
 
@@ -797,6 +803,7 @@ def test_main_without_an_endpoint_creates_nothing(monkeypatch, main, capsys):
     assert main.seen["served"] == 1
     assert tracers == [None]
     assert main.seen["threads"] == []
+    assert signal.getsignal(signal.SIGTERM) is signal.SIG_IGN  # Left as it was.
     assert "trace_id" not in finished_line(capsys)
 
 
@@ -830,6 +837,14 @@ def test_main_with_an_endpoint_exports_the_spans_and_stays_private(main, exporte
     assert span.resource.attributes["service.name"] == "demo-admission"
     assert span.instrumentation_scope.name == "lab_serving"
     assert finished_line(capsys)["trace_id"] == trace.format_trace_id(span.context.trace_id)
+
+
+def test_main_sends_the_last_spans_when_sigterm_ends_the_service(main, exporters):
+    with pytest.raises(SystemExit) as exit_info:
+        main(signum=signal.SIGTERM)
+    assert exit_info.value.code == 128 + signal.SIGTERM
+    assert len(main.seen["shut_down"]) == 1
+    assert [span.name for span in exporters[0].get_finished_spans()] == ["admission.request"]
 
 
 def test_main_shuts_tracing_down_when_the_service_raises(main, exporters):
