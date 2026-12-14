@@ -41,9 +41,16 @@ STRINGS = {
 NUMBER_DEFAULTS = {
     "gpu_root_volume_gb": 100,
     "vllm_max_model_len": 8192,
+    "vllm_max_num_seqs": 8,
+    "vllm_max_num_batched_tokens": 2048,
+    "vllm_gpu_memory_utilization": 0.92,
     "gpu_max_size": 1,
     "gpu_desired": 0,
 }
+EXTRA_ARGS_DEFAULT = [
+    "--language-model-only",
+    "--default-chat-template-kwargs.enable_thinking=false",
+]
 REQUIRED = sorted(set(STRINGS) - {"gpu_instance_type"})
 INJECTIONS = ("*", ":latest", ";", "; id", "$(id)", "`id`", "'", '"', "|id", "&", " ", "\n")
 
@@ -172,6 +179,9 @@ def _accepts(name: str, **others: int) -> Callable[[str | int | float], bool]:
         # Terraform's $ matches only at the very end. Python's also matches before a newline.
         anchored = re.compile(pattern[:-1] + r"\Z")
         return lambda value: bool(anchored.search(str(value)))
+    if match := re.fullmatch(rf"{var} >= (0\.\d+) && {var} <= (0\.\d+)", condition):
+        low, high = float(match[1]), float(match[2])
+        return lambda value: low <= value <= high
     at_most = rf"(?: && {var} <= (?:(\d+)|var\.(\w+)))?"
     match = re.fullmatch(rf"{var} >= (\d+){at_most} && floor\({var}\) == {var}", condition)
     assert match, f"{name}: unrecognised condition {condition}"
@@ -183,9 +193,41 @@ def _accepts(name: str, **others: int) -> Callable[[str | int | float], bool]:
     return lambda value: minimum <= value <= maximum and math.floor(value) == value
 
 
+def _extra_args_rules() -> tuple[Callable[[str], bool], Callable[[str], bool]]:
+    """vllm_extra_args' two validations, each as a check of one entry: the entry is well
+    formed, and it sets no argument that is already taken."""
+    conditions = [
+        re.sub(r"\s+", " ", _entries(body)["condition"])
+        for body in _blocks(_variable("vllm_extra_args"), "validation")
+    ]
+    assert len(conditions) == 2, conditions
+
+    shape = re.fullmatch(
+        r'alltrue\(\[for arg in var\.vllm_extra_args : can\(regex\("(\^[^"\\]*)\$", arg\)\)\]\)',
+        conditions[0],
+    )
+    assert shape, f"unrecognised condition {conditions[0]}"
+    # Terraform's $ matches only at the very end. Python's also matches before a newline.
+    pattern = re.compile(shape[1] + r"\Z")
+
+    taken = re.fullmatch(
+        r"alltrue\(\[ for arg in var\.vllm_extra_args : !anytrue\(\[ for taken in (\[.*\]) : "
+        r'startswith\(taken, replace\(split\("=", arg\)\[0\], "_", "-"\)\) \]\) \]\)',
+        conditions[1],
+    )
+    assert taken, f"unrecognised condition {conditions[1]}"
+    names = [item.strip('"') for item in _items(taken[1])]
+
+    def is_free(arg: str) -> bool:
+        name = arg.split("=")[0].replace("_", "-")
+        return not any(other.startswith(name) for other in names)
+
+    return lambda arg: bool(pattern.search(arg)), is_free
+
+
 def test_gpu_tf_declares_exactly_these_variables():
     names = re.findall(r'(?m)^variable\s+"(\w+)"', _source())
-    assert sorted(names) == sorted([*STRINGS, *NUMBER_DEFAULTS])
+    assert sorted(names) == sorted([*STRINGS, *NUMBER_DEFAULTS, "vllm_extra_args"])
 
 
 @pytest.mark.parametrize("name", STRINGS)
@@ -216,7 +258,7 @@ def test_number_defaults_are_accepted(name):
     variable = _entries(_variable(name))
     # type = number is what rejects wildcards, tags and shell metacharacters here.
     assert variable["type"] == "number"
-    assert int(variable["default"]) == NUMBER_DEFAULTS[name]
+    assert float(variable["default"]) == NUMBER_DEFAULTS[name]
     assert _accepts(name)(NUMBER_DEFAULTS[name])
 
 
@@ -232,6 +274,12 @@ def test_number_defaults_are_accepted(name):
         ("weights_prefix", "models/lab_fictional-chat-1.5/awq"),
         ("served_model_name", "lab/Fictional_Chat-1.5"),
         ("vllm_max_model_len", 1),
+        ("vllm_max_num_seqs", 1),
+        ("vllm_max_num_seqs", 256),
+        ("vllm_max_num_batched_tokens", 512),
+        ("vllm_max_num_batched_tokens", 32768),
+        ("vllm_gpu_memory_utilization", 0.5),
+        ("vllm_gpu_memory_utilization", 0.95),
         ("gpu_max_size", 4),
         ("gpu_desired", 1),
     ],
@@ -292,6 +340,14 @@ def test_variable_accepts(name, value):
         ("vllm_max_model_len", 0),
         ("vllm_max_model_len", -1),
         ("vllm_max_model_len", 4096.5),
+        ("vllm_max_num_seqs", 0),
+        ("vllm_max_num_seqs", 257),
+        ("vllm_max_num_seqs", 8.5),
+        ("vllm_max_num_batched_tokens", 511),
+        ("vllm_max_num_batched_tokens", 32769),
+        ("vllm_max_num_batched_tokens", 2048.5),
+        ("vllm_gpu_memory_utilization", 0.49),
+        ("vllm_gpu_memory_utilization", 0.96),
         ("gpu_max_size", 0),
         ("gpu_max_size", 5),
         ("gpu_max_size", 1.5),
@@ -302,6 +358,86 @@ def test_variable_accepts(name, value):
 )
 def test_variable_rejects(name, value):
     assert not _accepts(name)(value)
+
+
+def test_extra_args_default_to_text_only_without_thinking():
+    variable = _entries(_variable("vllm_extra_args"))
+    assert variable["type"] == "list(string)"
+    assert [item.strip('"') for item in _items(variable["default"])] == EXTRA_ARGS_DEFAULT
+
+
+@pytest.mark.parametrize(
+    "arg",
+    [
+        *EXTRA_ARGS_DEFAULT,
+        "--dtype=float16",
+        "--tokenizer=/model/Example_v1.5",
+        "--enable_prefix_caching",
+        "--max-logprobs=5",
+    ],
+)
+def test_extra_arg_is_accepted(arg):
+    well_formed, is_free = _extra_args_rules()
+    assert well_formed(arg)
+    assert is_free(arg)
+
+
+@pytest.mark.parametrize(
+    "arg",
+    [
+        "--dtype float16",
+        "--dtype=float16 --port",
+        " --dtype",
+        "--dtype ",
+        "--dtype='float16'",
+        '--dtype="float16"',
+        "--dtype=$(id)",
+        "--dtype=$HOME",
+        "--dtype=`id`",
+        "--dtype;id",
+        "--dtype=float16;",
+        "--dtype=a&b",
+        "--dtype=a|b",
+        "--dtype=a\\b",
+        "--dtype\n",
+        "--dtype=float16\n",
+        "--dtype=float16\nid",
+        "dtype=float16",
+        "-dtype",
+        "--",
+        "--=float16",
+        "---dtype",
+        "--Dtype",
+        "--dtype=",
+        "--dtype=a=b",
+        "",
+    ],
+)
+def test_malformed_extra_arg_is_rejected(arg):
+    well_formed, _ = _extra_args_rules()
+    assert not well_formed(arg)
+
+
+@pytest.mark.parametrize(
+    "arg",
+    [
+        "--max-model-len=4096",
+        "--max-num-seqs=64",
+        "--max-num-batched-tokens=4096",
+        "--gpu-memory-utilization=0.99",
+        "--port=9000",
+        "--revision=main",
+        "--served-model-name=other",
+        "--port",
+        # Other spellings a parser may take for --max-num-seqs.
+        "--max_num_seqs=64",
+        "--max-num-s=64",
+    ],
+)
+def test_extra_arg_cannot_set_what_is_set_elsewhere(arg):
+    well_formed, is_free = _extra_args_rules()
+    assert well_formed(arg), "only the second rule rejects it"
+    assert not is_free(arg)
 
 
 def test_gpu_desired_is_limited_by_gpu_max_size():
@@ -520,7 +656,10 @@ def test_user_data_is_the_base64_rendered_template():
     # templatefile() fails on a missing name and ignores an extra one, so compare exactly.
     template = (ROOT / USER_DATA).read_text().replace("$${", "")
     names = set(re.findall(r"\$\{(\w+)\}", template))
-    assert _entries(_enclosed(call[2], 0)) == {name: f"var.{name}" for name in names}
+    assert _entries(_enclosed(call[2], 0)) == {
+        **{name: f"var.{name}" for name in names},
+        "vllm_extra_args": 'join(" ", var.vllm_extra_args)',
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -665,3 +804,5 @@ def test_commented_example_values_are_the_defaults():
         for name in ("gpu_instance_type", *NUMBER_DEFAULTS)
     }
     assert re.search(r"(?m)^# gpu_desired\s*= 0 # above 0 costs money", text)
+    extra_args = _entries(_variable("vllm_extra_args"))["default"]
+    assert f"\n# vllm_extra_args = {extra_args}\n" in text
