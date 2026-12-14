@@ -116,7 +116,7 @@ make up WS=01   # the same as make up WS=01 BACKEND=fake
 | `BACKEND` | Runs against | Before it works |
 |---|---|---|
 | `fake` (default) | the simulated engine | nothing |
-| `gpu` | vLLM in a container on this machine's GPU | the `vllm` service, which arrives with #106. Until then the services start but aren't ready |
+| `gpu` | vLLM in a container on this machine's GPU | a model and the vLLM image, see [below](#vllm-on-this-machines-gpu) |
 | `ec2` | vLLM on another machine | `LAB_VLLM_BASE_URL` and `LAB_VLLM_MODEL` in `.env` |
 | `bedrock` | a model on Amazon Bedrock | doesn't answer from these containers yet, see below |
 
@@ -161,6 +161,61 @@ Trade-offs: sharing one image means every service carries the dependencies of al
 there is only one thing to build and pin. With the fake backend each service simulates an
 engine of its own. A job runs in the worker's, so admission's metrics don't show it, and jobs
 and streams never compete for capacity the way they would on one real server.
+
+### vLLM on this machine's GPU
+
+`make up WS=01 BACKEND=gpu` also starts `vllm`, which serves one GGUF file from this machine.
+It needs an NVIDIA GPU, a driver from the 580 series or later and the NVIDIA Container
+Toolkit. Build its image once. That downloads about 10 GB:
+
+```bash
+docker build -t ai-systems-lab/vllm:local 01-inference-serving/services/vllm
+```
+
+Nothing is downloaded at run time, so put the model's config and tokenizer files in a
+directory first. They come from the original model's repository, not the GGUF one, and
+`--revision` pins them. This skips the weights:
+
+```bash
+uvx --from huggingface_hub hf download <owner>/<original model> --revision <commit> \
+  --exclude '*.safetensors' --local-dir <config directory>
+```
+
+Then name the model in `.env`:
+
+| Variable | Value |
+|---|---|
+| `LAB_ENGINE_WEIGHTS` | path of the GGUF file. Any file name works |
+| `LAB_ENGINE_CONFIG_DIR` | the config directory. User 10001 must be able to read both |
+| `LAB_ENGINE_PROJECTOR` | path of the image projector, for a model that can also read images. The plugin needs the file even when only text is served |
+| `LAB_ENGINE_EXTRA_ARGS` | more `vllm serve` arguments, separated by spaces |
+| `LAB_ENGINE_MAX_NUM_SEQS` | requests that run at once. Default 8 |
+| `LAB_ENGINE_GPU_MEMORY_UTILIZATION` | share of the GPU's memory vLLM may take. Default 0.92 |
+
+A thinking model that also reads images, serving text only and answering directly:
+
+```bash
+LAB_ENGINE_EXTRA_ARGS=--language-model-only --model-loader-extra-config.mm_proj=/projector.gguf --default-chat-template-kwargs.enable_thinking=false
+```
+
+With thinking left on, its text arrives as part of the answer and uses up `max_tokens`.
+
+Loading takes a few minutes, and `make up` waits for it. If it fails, `docker logs
+ai-systems-lab-vllm-1` says why. `make down WS=01` frees the GPU.
+
+- **Keep the limits in step.** `LAB_VLLM_MODEL` and `LAB_VLLM_MAX_MODEL_LEN` set both what vLLM
+  serves and what the services ask for. With `LAB_ADMISSION_POLICY=engine_metrics` or `off`,
+  `LAB_DISPATCH_CONCURRENCY` must be at least `LAB_ENGINE_MAX_NUM_SEQS` plus
+  `LAB_ADMISSION_MAX_WAITING`, or vLLM's own queue never fills. The preset's 16 covers the
+  defaults, 8 and 4.
+- **Locked down like the rest,** with one exception: files in its `/tmp` may be executed,
+  because vLLM compiles GPU code at startup. It publishes no port and never restarts by
+  itself, so a reboot doesn't take the GPU.
+
+Trade-offs: GGUF fits a larger model on a small GPU, and one file can serve other local tools
+as well. But vLLM calls its GGUF support experimental. It comes from a plugin that holds vLLM
+at an older release, and a 4-bit model's answers and speed don't stand for the same model at
+fp16. The EC2 launch template runs the plain vLLM image and can't serve a GGUF file.
 
 ## Configuration
 
