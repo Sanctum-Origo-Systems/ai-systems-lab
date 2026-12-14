@@ -3,6 +3,7 @@
 #
 # The first two runs apply the root against the mock, with tracing off and on, and check the
 # rendered sidecar containers, their decoded collector configs and the task role policies.
+# Both use bedrock; the third applies it with vllm and checks who scrapes vLLM.
 # No real collector reads the config here.
 
 mock_provider "aws" {
@@ -497,6 +498,77 @@ run "tracing_on" {
       jsondecode(policy.policy).Statement[0].Resource == ["arn:aws:aps:us-east-1:111111111111:workspace/ws-01234567-89ab-cdef-0123-456789abcdef"]
     ])
     error_message = "Tracing must not change the metrics grant."
+  }
+}
+
+# The runs above use bedrock and compare whole receivers, so they also prove that no collector
+# scrapes vLLM there.
+run "vllm_is_scraped_by_the_autoscalers_collector_only" {
+  command = apply
+
+  variables {
+    inference_backend = "vllm"
+  }
+
+  assert {
+    condition = alltrue([
+      for service, definition in {
+        admission = aws_ecs_task_definition.admission.container_definitions
+        worker    = aws_ecs_task_definition.worker.container_definitions
+      } :
+      yamldecode(jsondecode(definition)[1].environment[0].value).receivers == {
+        prometheus = {
+          config = {
+            scrape_configs = [
+              {
+                job_name        = service
+                metrics_path    = "/metrics"
+                scrape_interval = "60s"
+                static_configs  = [{ targets = [service == "admission" ? "localhost:8080" : "localhost:9100"] }]
+              },
+            ]
+          }
+        }
+      }
+    ])
+    error_message = "With vllm, admission's and the worker's collectors must still scrape only their own service."
+  }
+
+  assert {
+    condition = yamldecode(jsondecode(aws_ecs_task_definition.autoscaler.container_definitions)[1].environment[0].value).receivers == {
+      prometheus = {
+        config = {
+          scrape_configs = [
+            {
+              job_name        = "autoscaler"
+              metrics_path    = "/metrics"
+              scrape_interval = "60s"
+              static_configs  = [{ targets = ["localhost:9100"] }]
+            },
+            {
+              job_name        = "vllm"
+              metrics_path    = "/metrics"
+              scrape_interval = "15s"
+              static_configs  = [{ targets = ["internal-ai-systems-lab-01-admission.example.com:8000"] }]
+            },
+          ]
+        }
+      }
+    }
+    error_message = "With vllm, the autoscaler's collector must also scrape vLLM's address, without its scheme, every 15 s."
+  }
+
+  assert {
+    condition = (
+      join(",", keys(aws_iam_role_policy.write_metrics)) == "admission,autoscaler,worker" &&
+      alltrue([
+        for policy in aws_iam_role_policy.write_metrics :
+        length(jsondecode(policy.policy).Statement) == 1 &&
+        jsondecode(policy.policy).Statement[0].Action == ["aps:RemoteWrite"] &&
+        jsondecode(policy.policy).Statement[0].Resource == ["arn:aws:aps:us-east-1:111111111111:workspace/ws-01234567-89ab-cdef-0123-456789abcdef"]
+      ])
+    )
+    error_message = "Scraping vLLM must not change the metrics grant."
   }
 }
 

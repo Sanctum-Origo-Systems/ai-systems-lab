@@ -1,7 +1,8 @@
 # ---------------------------------------------------------------------------
 # Metrics and opt-in tracing. An ADOT collector sidecar in every task scrapes
 # its service over localhost and writes to one Amazon Managed Service for
-# Prometheus (AMP) workspace, which 01-data creates. With enable_tracing it also
+# Prometheus (AMP) workspace, which 01-data creates. With the vllm backend the
+# autoscaler's collector also scrapes vLLM. With enable_tracing the sidecar also
 # takes the service's spans over OTLP/HTTP and sends them to X-Ray; with it off,
 # the default, no receiver, exporter, permission or environment variable for
 # tracing exists.
@@ -12,8 +13,9 @@
 #
 # Cost: the workspace has no charge of its own. AWS bills per sample ingested,
 # stored and queried. At one scrape every 60 s, with one task per service, that
-# is on the order of ten million samples a month, about a dollar. X-Ray bills
-# per trace and is off by default.
+# is on the order of ten million samples a month, about a dollar. vLLM's metrics,
+# every 15 s, come on top while a GPU server runs. X-Ray bills per trace and is
+# off by default.
 # ---------------------------------------------------------------------------
 
 # ---------------------------------------------------------------------------
@@ -37,14 +39,29 @@ locals {
         {
           prometheus = {
             config = {
-              scrape_configs = [
-                {
-                  job_name        = service
-                  metrics_path    = "/metrics"
-                  scrape_interval = "60s"
-                  static_configs  = [{ targets = ["localhost:${port}"] }]
-                },
-              ]
+              scrape_configs = concat(
+                [
+                  {
+                    job_name        = service
+                    metrics_path    = "/metrics"
+                    scrape_interval = "60s"
+                    static_configs  = [{ targets = ["localhost:${port}"] }]
+                  },
+                ],
+                # vLLM's own metrics, through the load balancer. Only the autoscaler's collector
+                # takes them, because one autoscaler task runs: every further task that scraped
+                # vLLM would write the same series again. The job has the name it has in the local
+                # Prometheus. While no GPU server runs the scrape fails and up{job="vllm"} is 0,
+                # which is normal.
+                service == "autoscaler" && var.inference_backend == "vllm" ? [
+                  {
+                    job_name        = "vllm"
+                    metrics_path    = "/metrics"
+                    scrape_interval = "15s"
+                    static_configs  = [{ targets = [trimprefix(var.vllm_base_url, "http://")] }]
+                  },
+                ] : [],
+              )
             }
           }
         },
@@ -58,8 +75,8 @@ locals {
           check_interval = "1s"
           limit_mib      = 120
         }
-        # Every task scrapes localhost, so two tasks of one service would write the same
-        # series. The task id tells them apart. The detector's other attributes are the
+        # Every task scrapes its service on localhost, so two tasks of one service would write
+        # the same series. The task id tells them apart. The detector's other attributes are the
         # same for a whole service or not useful as labels, so they stay off.
         resourcedetection = {
           detectors = ["ecs"]
