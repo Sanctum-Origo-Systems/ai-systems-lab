@@ -6,12 +6,20 @@ and local runs never need a collector. OTEL_SDK_DISABLED=true turns tracing off
 entirely, and OTEL_TRACES_EXPORTER=none turns off the env-selected exporter.
 Spans go out over OTLP/HTTP. While a span is active, labkit.log lines carry its
 trace_id next to request_id.
+
+start_span keeps exception messages out of spans. shutdown_tracing sends the last spans
+when a service stops, and limits how long that may take.
 """
 
+import asyncio
 import logging
 import os
+import threading
+from collections.abc import Iterator
+from contextlib import contextmanager
 
 from opentelemetry import trace
+from opentelemetry.context import Context
 from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
 from opentelemetry.sdk.resources import SERVICE_NAME, Resource
 from opentelemetry.sdk.trace import TracerProvider
@@ -25,6 +33,8 @@ from opentelemetry.sdk.trace.export import (
 from labkit.log import add_handler_filter
 
 _ENDPOINT_VARS = ("OTEL_EXPORTER_OTLP_ENDPOINT", "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT")
+
+_logger = logging.getLogger("labkit.tracing")
 
 
 def current_trace_id() -> str | None:
@@ -80,3 +90,64 @@ def configure_tracing(
         trace.set_tracer_provider(provider)
     add_handler_filter(TraceIdFilter())
     return provider
+
+
+def shutdown_tracing(provider: TracerProvider | None, timeout_s: float = 5.0) -> None:
+    """Send the spans that are still queued, but wait at most timeout_s. Never raises.
+
+    The SDK's own shutdown waits up to 30 seconds for a collector that doesn't answer. Here
+    it runs on a daemon thread, which can't keep the process alive once the wait is over.
+    """
+    if provider is None:
+        return
+
+    def shut_down() -> None:
+        try:
+            provider.shutdown()
+        except Exception as exc:
+            _logger.warning("tracing shutdown failed", extra={"error_type": type(exc).__name__})
+
+    thread = threading.Thread(target=shut_down, name="labkit-tracing-shutdown", daemon=True)
+    try:
+        thread.start()
+    except RuntimeError as exc:  # The process can't start another thread.
+        _logger.warning("tracing shutdown failed", extra={"error_type": type(exc).__name__})
+        return
+    thread.join(timeout_s)
+    if thread.is_alive():
+        _logger.warning("tracing shutdown timed out", extra={"timeout_s": timeout_s})
+
+
+def set_error(span: trace.Span, exc: BaseException) -> None:
+    """Give span the status ERROR with exc's type name. Its message may quote a prompt."""
+    span.set_status(trace.StatusCode.ERROR, type(exc).__name__)
+
+
+@contextmanager
+def start_span(
+    tracer: trace.Tracer,
+    name: str,
+    *,
+    context: Context | None = None,
+    start_time: int | None = None,
+) -> Iterator[trace.Span]:
+    """Run the block in a new current span, which ends with the block.
+
+    An exception that leaves the block goes through set_error, unless it is a cancellation:
+    that isn't a failure. The SDK's own handling is off because it records the message.
+    Pass an empty Context to start a new trace. start_time is in ns since the epoch.
+    """
+    with tracer.start_as_current_span(
+        name,
+        context=context,
+        start_time=start_time,
+        record_exception=False,
+        set_status_on_exception=False,
+    ) as span:
+        try:
+            yield span
+        except asyncio.CancelledError:
+            raise
+        except BaseException as exc:
+            set_error(span, exc)
+            raise

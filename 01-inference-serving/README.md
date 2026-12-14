@@ -534,6 +534,59 @@ quote the prompt. The cost is that the log alone may not explain a failure. The 
 is logged only when the caller passes `log_payloads=True` (from `LAB_LOG_PAYLOADS`), and
 generated text is never logged.
 
+### Tracing
+
+Tracing shows where one job spent its time. It is off by default. A service then has no
+exporter, no extra thread and no connection.
+
+**Turning it on.** Set `OTEL_EXPORTER_OTLP_ENDPOINT` to the base URL of an OpenTelemetry
+collector that accepts OTLP over HTTP. On AWS, `enable_tracing = true` in
+`deploy/terraform/01-app` sets it, and the collector in each task sends the spans to X-Ray. Only
+the worker exports spans so far. `jobs_router` can create `jobs.submit`, but the admission
+service doesn't give it a tracer yet. The autoscaler has no spans, because its log lines already
+say why it decided something.
+
+| Span | Parent | Covers | Attributes |
+|---|---|---|---|
+| `jobs.submit` | none | A valid `POST /v1/jobs`, from the start of the handler | `lab.status`, `lab.priority`, and `lab.job_id` once accepted |
+| `worker.job` | none | One message, from receiving it to its outcome | `lab.job_id` if the message holds a valid one, `lab.attempt`, and `lab.outcome` unless `run_once` raised |
+| `backend.stream` | `worker.job` | One generation, from opening the stream until it is closed. The event `first_token` marks the first token | `lab.backend`, `lab.output_tokens` |
+
+`lab.status` and `lab.outcome` hold the same values as the [logs](#async-jobs).
+`lab.output_tokens` counts the `token` events, also for a generation that failed.
+
+A job isn't one trace. It can wait in the queue for hours, so `worker.job` starts a trace of its
+own, and `lab.job_id` connects the two. While a span is open, each log line carries its
+`trace_id`.
+
+**Errors.** A span whose work raised has the status `ERROR` with the exception's type name. A
+backend that yields `error` or ends early gives `ERROR` without a description. A cancellation
+isn't a failure and leaves the status unset. A failed generation marks `backend.stream` only:
+`worker.job` handled its message, and `lab.outcome` says `retry` or `failed`.
+
+**What a span never holds.** The prompt, the generated text, the caller, the request id and
+exception messages. Clients choose the request id, so it can hold anything. The log line has
+both ids, which leads from one to the other. The tracer provider isn't registered globally,
+because libraries such as FastAPI would then create spans of their own and record what a client
+puts in a URL.
+
+**Without a working collector.** Spans are exported in batches on a thread of their own, and a
+full queue drops spans. A slow or missing collector therefore costs spans, and never delays a job
+or changes its result. Only stopping waits: `labkit.tracing.shutdown_tracing` sends the last
+spans and gives up after 5 seconds. The SDK alone would wait up to 30, which is as long as ECS
+waits before it kills a task.
+
+**Sampling.** The default records every trace, and X-Ray bills per trace. Before a load test,
+lower the share, for example to 1%:
+
+```bash
+OTEL_TRACES_SAMPLER=parentbased_traceidratio
+OTEL_TRACES_SAMPLER_ARG=0.01
+```
+
+On AWS both go into `worker_env`. The trade-off is that a rare failure is then probably not
+traced. Its log line is still there, with the `trace_id` of a trace that was never sent.
+
 ## Backends and the engine simulator
 
 TODO: the backend interface, the real model server and the fake backend.

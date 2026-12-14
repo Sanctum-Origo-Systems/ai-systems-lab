@@ -16,7 +16,8 @@ slow call on the event loop would stop the heartbeat. An error one of them raise
 ``run_once`` as it is, except in the heartbeat, and the message stays in the queue.
 
 A backend's error message may quote the prompt, so a failed job stores a fixed code and the
-log holds at most the type of an exception.
+log holds at most the type of an exception. The same goes for the spans: ``worker.job``
+covers one message, and its child ``backend.stream`` the generation.
 """
 
 import contextlib
@@ -32,6 +33,9 @@ from anyio import to_thread
 from labkit import request_id
 from labkit.metrics import counter
 from labkit.queue import InvalidReceiptError, Message, Queue
+from labkit.tracing import set_error, start_span
+from opentelemetry import trace
+from opentelemetry.context import Context
 from prometheus_client import CollectorRegistry
 
 from lab_serving.admission.streaming import (
@@ -76,6 +80,7 @@ class Worker:
         heartbeat_s: float = 10,
         max_attempts: int = 3,
         run_blocking: Callable[..., Awaitable[Any]] = to_thread.run_sync,
+        tracer: trace.Tracer | None = None,
     ) -> None:
         if max_attempts < 1:
             raise ValueError("max_attempts must be at least 1")
@@ -89,6 +94,7 @@ class Worker:
         self._heartbeat_s = heartbeat_s
         self._max_attempts = max_attempts
         self._run_blocking = run_blocking
+        self._tracer = trace.NoOpTracer() if tracer is None else tracer
         self._duplicates = counter(
             "lab_worker_duplicate_executions_total",
             "Generations that finished after another attempt had already ended the job.",
@@ -105,8 +111,16 @@ class Worker:
             return None
         [message] = messages
         job_id = _job_id(message.body)
-        with request_id.bind(request_id.sanitize(message.attributes.get("request_id"))):
+        with (
+            request_id.bind(request_id.sanitize(message.attributes.get("request_id"))),
+            # An empty context, so each message starts its own trace.
+            start_span(self._tracer, "worker.job", context=Context()) as span,
+        ):
+            span.set_attribute("lab.attempt", message.receive_count)
+            if job_id is not None:
+                span.set_attribute("lab.job_id", job_id)
             outcome, output_tokens = await self._handle(message, job_id)
+            span.set_attribute("lab.outcome", outcome)
             _logger.info(
                 "job message handled",
                 extra={
@@ -158,7 +172,8 @@ class Worker:
         """Run the backend while the heartbeat keeps the lease. The record is done or failed."""
         async with anyio.create_task_group() as tasks:
             tasks.start_soon(self._heartbeat, message.receipt)
-            record = await self._collect(request, message.receive_count)
+            with start_span(self._tracer, "backend.stream") as span:
+                record = await self._collect(request, message.receive_count, span)
             tasks.cancel_scope.cancel()
         return record
 
@@ -173,8 +188,12 @@ class Worker:
             except Exception as exc:
                 _logger.warning("heartbeat failed", extra={"error_type": type(exc).__name__})
 
-    async def _collect(self, request: GenerateRequest, attempt: int) -> TerminalRecord:
+    async def _collect(
+        self, request: GenerateRequest, attempt: int, span: trace.Span
+    ) -> TerminalRecord:
         """Read the stream up to ``done``. Anything else it does is a failure."""
+        if span.is_recording():
+            span.set_attribute("lab.backend", self._backend.name)
         text: list[str] = []
         usage: StreamEvent | None = None
         error = BACKEND_ERROR
@@ -183,6 +202,8 @@ class Worker:
             stream = self._backend.stream(request)
             async for event in stream:
                 if event.kind == "token":
+                    if not text:
+                        span.add_event("first_token")
                     text.append(event.text)
                 elif event.kind == "usage":
                     usage = event
@@ -197,12 +218,15 @@ class Worker:
                     )
                 elif event.kind == "error":
                     break
+            span.set_status(trace.StatusCode.ERROR)  # It failed without an exception.
         except Exception as exc:
             if (cancellation := replaced_cancellation(exc)) is not None:
                 raise cancellation from None
+            set_error(span, exc)
             if isinstance(exc, BackendThrottled):
                 error = THROTTLED
         finally:
+            span.set_attribute("lab.output_tokens", len(text))
             if stream is not None:
                 await _close(stream)
         return TerminalRecord(status="failed", attempt=attempt, error=error)

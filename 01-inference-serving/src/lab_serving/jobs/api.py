@@ -8,12 +8,14 @@ it.
 The object store and the queue are synchronous, so each call runs in a worker thread and
 a slow one doesn't hold up the event loop. If either raises, the client gets a 503 with a
 fixed body. The exception reaches neither the client nor the log, because its message may
-quote the prompt.
+quote the prompt. The span ``jobs.submit`` covers a valid submission and holds at most the
+exception's type.
 """
 
 import json
 import logging
 import re
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
@@ -23,6 +25,9 @@ from fastapi import APIRouter, Request, Response
 from fastapi.responses import JSONResponse
 from labkit import request_id
 from labkit.queue import Queue
+from labkit.tracing import set_error, start_span
+from opentelemetry import trace
+from opentelemetry.context import Context
 
 from lab_serving.admission.estimate import estimate_tokens
 from lab_serving.admission.parsing import deadline_exceeded, over_quota, read_request
@@ -50,9 +55,15 @@ class Jobs:
 
 
 def jobs_router(
-    jobs: Jobs, clock: Clock, quotas: QuotaBook | None, max_request_bytes: int
+    jobs: Jobs,
+    clock: Clock,
+    quotas: QuotaBook | None,
+    max_request_bytes: int,
+    *,
+    tracer: trace.Tracer | None = None,
 ) -> APIRouter:
     router = APIRouter()
+    spans = trace.NoOpTracer() if tracer is None else tracer
 
     def release_quota(request: GenerateRequest, refund_tokens: int = 0) -> None:
         if quotas is not None:
@@ -60,18 +71,26 @@ def jobs_router(
 
     @router.post("/v1/jobs")
     async def submit(http_request: Request) -> Response:
+        # Not from the injected clock: the SDK ends the span with time_ns too.
+        started_ns = time.time_ns()
         request = await read_request(http_request, max_request_bytes)
         if isinstance(request, Response):
             return request
+        with start_span(spans, "jobs.submit", context=Context(), start_time=started_ns) as span:
+            span.set_attribute("lab.priority", request.priority)
+            return await accept(request, span)
+
+    async def accept(request: GenerateRequest, span: trace.Span) -> Response:
+        """Store and queue a valid request, unless its deadline or the quota refuses it."""
         if request.deadline is not None and clock.now() >= request.deadline:
-            _log(request, "deadline_exceeded")
+            _report(span, request, "deadline_exceeded")
             return deadline_exceeded()
         quota_tokens = 0
         if quotas is not None:
             quota_tokens = estimate_tokens(request)
             decision = quotas.check(request.caller, quota_tokens, request.priority)
             if not decision.admit:
-                _log(request, "rejected_quota")
+                _report(span, request, "rejected_quota")
                 return over_quota(decision)
         try:
             job_id = jobs.id_factory()
@@ -83,13 +102,14 @@ def jobs_router(
             )
         except BaseException as exc:
             release_quota(request, quota_tokens)
-            _log(request, "error")
+            _report(span, request, "error")
             if not isinstance(exc, Exception):
                 raise
+            set_error(span, exc)
             return _unavailable()
         # Nothing here learns when the job ends, so the slot can't be held until then.
         release_quota(request)
-        _log(request, "accepted", job_id=job_id)
+        _report(span, request, "accepted", job_id=job_id)
         return JSONResponse({"job_id": job_id}, 202)
 
     # :path, because an encoded slash arrives decoded and would otherwise miss this route.
@@ -133,8 +153,16 @@ def _describe(store: JobStore, job_id: str) -> dict[str, Any] | None:
     return answer
 
 
-def _log(request: GenerateRequest, status: str, *, job_id: str | None = None) -> None:
-    """Emit the submission's one INFO record. It has no field for the prompt or an error."""
+def _report(
+    span: trace.Span, request: GenerateRequest, status: str, *, job_id: str | None = None
+) -> None:
+    """Put the status and the job id on the span and in the submission's one INFO record.
+
+    Neither has a field for the prompt or an exception's message.
+    """
+    span.set_attribute("lab.status", status)
+    if job_id is not None:
+        span.set_attribute("lab.job_id", job_id)
     extra: dict[str, Any] = {
         "status": status,
         "priority": request.priority,
