@@ -216,6 +216,64 @@ def test_the_dashboard_s_own_query_is_asked_and_its_answers_are_named(monkeypatc
     assert request.url.params["query"] == exp.cause_query()[0]
 
 
+@pytest.fixture
+def level_steps(stack, monkeypatch):
+    """Runs a level with no real waiting. Returns the dashboard's questions and the results."""
+    clock = VirtualClock(start=1000.0)
+    asked = []
+
+    async def ask(start, end):
+        asked.append((start, end))
+        return {"Sequence cap": 2}
+
+    async def drained(url, clock):
+        return 0.1
+
+    async def loads(loads, clock, rng, duration_s=None):
+        await clock.sleep(duration_s or 0)
+        return {load.name: [] for load in loads}, duration_s or 1.0
+
+    monkeypatch.setattr(exp, "SystemClock", lambda: clock)
+    monkeypatch.setattr(exp, "ask_dashboard", ask)
+    monkeypatch.setattr(exp, "drain_time", drained)
+    monkeypatch.setattr(exp, "run_loads", loads)
+    target = InstantTarget()
+    targets = exp.Targets(target, lambda caller, priority: target)
+
+    def run(level):
+        return asyncio.run(exp.run_level(level, targets, "http://engine", random.Random(0)))
+
+    return run, asked
+
+
+def test_the_dashboard_is_asked_only_about_the_time_after_the_build_up(level_steps):
+    run, asked = level_steps
+    quiet, fault = exp.fault(lambda t, rng: [exp.Load("x", t.engine, [], 1)], 5, build_up_s=240)
+    [before] = run(quiet)
+    [during] = run(fault)
+    assert asked == [(1060.0, 1090.0), (1330.0, 1450.0)]
+    assert (before["load"], before["concurrency"], before["count"]) == ("quiet", 0, 0)
+    assert during["load"] == "x"
+    assert before["monitor"]["likely_cause"] == during["monitor"]["likely_cause"]
+
+
+def test_only_a_drain_level_times_the_drain(level_steps):
+    run, asked = level_steps
+    [left] = run(exp.walk_away(16))
+    [stayed] = run(exp.direct(2, 4, 8))
+    assert left["monitor"]["drained_s"] == 0.1
+    assert "drained_s" not in stayed["monitor"]
+    assert asked == []
+
+
+def test_the_follow_up_breaks_up_the_waves():
+    """With one length for all answers it would only repeat the overload experiment."""
+    for arm in exp.experiments()["overload-mixed-lengths"]:
+        [load] = all_loads(arm)
+        lengths = {prompt.max_tokens for prompt in load.prompts}
+        assert min(lengths) < 64 and max(lengths) > 192
+
+
 def test_the_cli_lists_and_refuses_an_unnamed_model(capsys):
     assert exp.main(["--list"]) == 0
     assert "overload: off, engine-metrics" in capsys.readouterr().out
