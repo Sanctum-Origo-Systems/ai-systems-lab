@@ -218,6 +218,43 @@ run "vllm_backend" {
     ])
     error_message = "Every role must trust only ecs-tasks.amazonaws.com in this account."
   }
+
+  # The whole statement, so a Condition fails this too: a GetObject request carries no
+  # s3:prefix key, and a missing object would be a 403 again.
+  assert {
+    condition = alltrue([
+      for policy in [aws_iam_role_policy.admission.policy, aws_iam_role_policy.worker.policy] :
+      jsonencode([
+        for statement in jsondecode(policy).Statement : statement
+        if contains(flatten([statement.Action]), "s3:ListBucket")
+        ]) == jsonencode([
+        {
+          Sid      = "ListResultsBucket"
+          Effect   = "Allow"
+          Action   = ["s3:ListBucket"]
+          Resource = ["arn:aws:s3:::ai-systems-lab-01-results-example"]
+        },
+      ])
+    ])
+    error_message = "Admission and worker must each list the results bucket itself, with no Condition."
+  }
+
+  assert {
+    condition = length(flatten([
+      for policy in concat(
+        [
+          aws_iam_role_policy.execution.policy,
+          aws_iam_role_policy.autoscaler.policy,
+        ],
+        aws_iam_role_policy.autoscaler_scaling[*].policy,
+        ) : [
+        for statement in jsondecode(policy).Statement : [
+          for action in flatten([statement.Action]) : action if startswith(action, "s3:")
+        ]
+      ]
+    ])) == 0
+    error_message = "Neither the execution role nor the autoscaler may hold an S3 action."
+  }
 }
 
 run "bedrock_backend" {
@@ -287,6 +324,39 @@ run "bedrock_backend" {
       ]
     ])) == 0
     error_message = "No task role may hold an ecr: or logs: action."
+  }
+
+  # The same statement as with vllm: listing the bucket doesn't depend on the backend.
+  assert {
+    condition = alltrue([
+      for policy in [aws_iam_role_policy.admission.policy, aws_iam_role_policy.worker.policy] :
+      jsonencode([
+        for statement in jsondecode(policy).Statement : statement
+        if contains(flatten([statement.Action]), "s3:ListBucket")
+        ]) == jsonencode([
+        {
+          Sid      = "ListResultsBucket"
+          Effect   = "Allow"
+          Action   = ["s3:ListBucket"]
+          Resource = ["arn:aws:s3:::ai-systems-lab-01-results-example"]
+        },
+      ])
+    ])
+    error_message = "Admission and worker must each list the results bucket itself, with no Condition."
+  }
+
+  assert {
+    condition = length(flatten([
+      for policy in [
+        aws_iam_role_policy.execution.policy,
+        aws_iam_role_policy.autoscaler.policy,
+        ] : [
+        for statement in jsondecode(policy).Statement : [
+          for action in flatten([statement.Action]) : action if startswith(action, "s3:")
+        ]
+      ]
+    ])) == 0
+    error_message = "Neither the execution role nor the autoscaler may hold an S3 action."
   }
 }
 

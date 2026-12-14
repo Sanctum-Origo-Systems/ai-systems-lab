@@ -778,10 +778,9 @@ threads are anyio's default pool of 40, which the Bedrock backend's open streams
 stalled store under many polls can delay those streams, and a pool full of streams delays
 jobs.
 
-**Needed before this runs on S3.** S3 answers 403 instead of 404 for a missing object unless
-the role has `s3:ListBucket`, and the task roles in `deploy/terraform/01-app` don't have
-it. The store treats only a 404 as missing, so polling a queued job there would answer 503.
-The worker looks for a terminal record before it runs a job, so there it would run none.
+On AWS the admission and worker roles both have `s3:ListBucket` on the results bucket, because
+the store treats only a 404 as missing, and S3 answers 403 instead of 404 for a missing object
+to a caller that may not list the bucket.
 
 ### Running a job
 

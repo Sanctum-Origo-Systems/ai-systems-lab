@@ -33,6 +33,8 @@ EXECUTION_ACTIONS = {
     "logs:PutLogEvents",
 }
 JOB_OBJECTS = {"s3:GetObject", "s3:PutObject"}
+# Without it, S3 answers 403 instead of 404 for an object that doesn't exist.
+LIST_BUCKET = "s3:ListBucket"
 BEDROCK = "bedrock:InvokeModelWithResponseStream"
 SCALE = "autoscaling:SetDesiredCapacity"
 # Session channel actions, for ECS Exec and for Session Manager on the GPU instance. They
@@ -49,13 +51,14 @@ WRITE_METRICS = "aps:RemoteWrite"
 WRITE_TRACES = "xray:PutTraceSegments"
 ALWAYS = {
     "execution": EXECUTION_ACTIONS,
-    "admission": {"sqs:SendMessage", WRITE_METRICS} | JOB_OBJECTS,
+    "admission": {"sqs:SendMessage", WRITE_METRICS, LIST_BUCKET} | JOB_OBJECTS,
     "worker": {
         "sqs:ReceiveMessage",
         "sqs:DeleteMessage",
         "sqs:ChangeMessageVisibility",
         "sqs:GetQueueAttributes",
         WRITE_METRICS,
+        LIST_BUCKET,
     }
     | JOB_OBJECTS,
     "autoscaler": {"sqs:GetQueueAttributes", WRITE_METRICS},
@@ -80,6 +83,8 @@ TASK_RESOURCES = {
     "aps": ["var.prometheus_workspace_arn"],
     "xray": ['"*"'],
 }
+# The one action granted on something other than its service's entry above: the bucket itself.
+ACTION_RESOURCES = {LIST_BUCKET: ["var.results_bucket_arn"]}
 
 
 # ---------------------------------------------------------------------------
@@ -561,14 +566,68 @@ def test_execution_role_pulls_one_repository_and_writes_three_log_groups():
     }
 
 
+def _misscoped(statements: list[Statement]) -> list[str]:
+    """Every action a task-role statement grants on anything but that action's own resources."""
+    return [
+        f"{s.policy}: {action} on {', '.join(s.resources)}"
+        for s in statements
+        if s.roles != ("execution",)
+        for action in s.actions
+        if s.resources != ACTION_RESOURCES.get(action, TASK_RESOURCES[action.split(":")[0]])
+    ]
+
+
 def test_task_statements_are_scoped_to_their_own_resources():
     for s in _ecs_statements():
-        if s.roles == ("execution",):
-            continue
-        services = {a.split(":")[0] for a in s.actions}
-        assert len(services) == 1, f"{s.policy}: one AWS service per statement"
-        (service,) = services
-        assert s.resources == TASK_RESOURCES[service], s.policy
+        if s.roles != ("execution",):
+            services = {a.split(":")[0] for a in s.actions}
+            assert len(services) == 1, f"{s.policy}: one AWS service per statement"
+    assert _misscoped(_ecs_statements()) == []
+
+
+def _s3_grant(actions: list[str], resource: str) -> list[Statement]:
+    """One statement granting `actions` on `resource` to the worker's task role."""
+    names = ", ".join(f'"{a}"' for a in actions)
+    return _policy_statements(f"""
+    resource "aws_iam_role_policy" "s3" {{
+      role = aws_iam_role.task["worker"].id
+      policy = jsonencode({{
+        Statement = [
+          {{ Effect = "Allow", Action = [{names}], Resource = [{resource}] }},
+        ]
+      }})
+    }}
+    """)
+
+
+def test_scope_check_accepts_the_bucket_itself_for_list_bucket_only():
+    bucket, objects = "var.results_bucket_arn", "local.job_objects_arn"
+    assert _misscoped(_s3_grant([LIST_BUCKET], bucket)) == []
+    assert _misscoped(_s3_grant(sorted(JOB_OBJECTS), objects)) == []
+    for action in sorted(JOB_OBJECTS):
+        flagged = [f"s3: {action} on {bucket}"]
+        assert _misscoped(_s3_grant([action], bucket)) == flagged
+        assert _misscoped(_s3_grant([LIST_BUCKET, action], bucket)) == flagged
+    assert _misscoped(_s3_grant([LIST_BUCKET], objects)) == [f"s3: {LIST_BUCKET} on {objects}"]
+    both = f"{bucket}, {objects}"
+    assert _misscoped(_s3_grant([LIST_BUCKET], both)) == [f"s3: {LIST_BUCKET} on {both}"]
+
+
+def test_only_admission_and_worker_list_the_results_bucket_with_no_condition():
+    listing = [s for s in _policy_statements(_root_source()) if LIST_BUCKET in s.actions]
+    assert [(s.policy, s.roles) for s in listing] == [
+        ("admission", ("admission",)),
+        ("worker", ("worker",)),
+    ]
+    for s in listing:
+        # The whole statement. A GetObject request carries no s3:prefix key, so a Condition on
+        # it would never match and a missing object would be a 403 again.
+        assert s.entries == {
+            "Sid": '"ListResultsBucket"',
+            "Effect": '"Allow"',
+            "Action": '["s3:ListBucket"]',
+            "Resource": "[var.results_bucket_arn]",
+        }, s.policy
 
 
 def test_job_objects_are_the_jobs_prefix_of_the_results_bucket():

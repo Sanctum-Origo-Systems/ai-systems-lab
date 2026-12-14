@@ -53,7 +53,7 @@ locals {
     ]
   })
 
-  # Workers write each job's output under jobs/<job_id>/; nothing else in the bucket is reachable.
+  # Workers write each job's output under jobs/<job_id>/; no object outside jobs/ is reachable.
   job_objects_arn = "${var.results_bucket_arn}/jobs/*"
 }
 
@@ -127,7 +127,7 @@ resource "aws_iam_role" "task" {
   }
 }
 
-# Admission enqueues jobs and reads and writes their objects.
+# Admission enqueues jobs, and reads, writes and lists their objects.
 resource "aws_iam_role_policy" "admission" {
   name = "enqueue-jobs"
   role = aws_iam_role.task["admission"].id
@@ -150,11 +150,23 @@ resource "aws_iam_role_policy" "admission" {
         ]
         Resource = [local.job_objects_arn]
       },
+      {
+        # Admission looks for a job's terminal record before it exists. S3 answers 404 for a
+        # missing key only if the caller may list the bucket, and 403 otherwise, which the
+        # store raises as an error. No s3:prefix condition, although it looks tighter: only
+        # list requests carry that key, so for a GetObject the condition would never match
+        # and the missing key would be a 403 again.
+        Sid      = "ListResultsBucket"
+        Effect   = "Allow"
+        Action   = ["s3:ListBucket"]
+        Resource = [var.results_bucket_arn]
+      },
     ]
   })
 }
 
-# Workers consume jobs (receive, extend visibility, delete on success) and write results.
+# Workers consume jobs (receive, extend visibility, delete on success), and read, write and
+# list their objects.
 resource "aws_iam_role_policy" "worker" {
   name = "consume-jobs"
   role = aws_iam_role.task["worker"].id
@@ -181,6 +193,14 @@ resource "aws_iam_role_policy" "worker" {
           "s3:PutObject",
         ]
         Resource = [local.job_objects_arn]
+      },
+      {
+        # As for admission: the worker looks for a terminal record before it runs a job. No
+        # s3:prefix condition here either, or a missing key would be a 403 again.
+        Sid      = "ListResultsBucket"
+        Effect   = "Allow"
+        Action   = ["s3:ListBucket"]
+        Resource = [var.results_bucket_arn]
       },
     ]
   })
