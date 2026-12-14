@@ -1,4 +1,4 @@
-"""The root Makefile: targets, WS/OBS handling and stubs, checked with `make -n` in a temp copy."""
+"""The root Makefile: targets, WS/OBS/BACKEND handling, checked with `make -n` in a temp copy."""
 
 import os
 import re
@@ -7,6 +7,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from lab_serving.settings import ServingSettings
 
 MAKEFILE = Path(__file__).resolve().parents[2] / "Makefile"
 TARGETS = [
@@ -27,7 +28,6 @@ TARGETS = [
     "tf-destroy",
     "loop-report",
 ]
-STUB_MSG = "not yet: arrives with workstream 01 / 00 Task 11"
 
 
 @pytest.fixture
@@ -158,11 +158,223 @@ def test_s3_live_starts_runs_and_always_tears_down(repo: Path):
     assert out.rstrip().endswith("exit $status")
 
 
-def test_bench_stub_exits_1(repo: Path):
-    result = make(repo, "bench", "WS=00")
-    assert result.returncode == 2  # make reports a failed recipe (exit 1) as 2
-    assert STUB_MSG in result.stderr
-    assert "Error 1" in result.stderr
+def test_bench_runs_the_sweep_against_the_local_service(repo: Path):
+    result = make(repo, "-n", "bench", "WS=01")
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == (
+        "uv run --locked python -m lab_serving.bench --url http://127.0.0.1:8080"
+        " --out 01-inference-serving/results/\n"
+    )
+
+
+@pytest.mark.parametrize("args", [(), ("WS=",), ("WS=00",), ("WS=02",), ("WS=base",)])
+def test_bench_refuses_other_workstreams(repo: Path, args: tuple[str, ...]):
+    result = make(repo, "-n", "bench", *args)
+    assert result.returncode != 0
+    assert "WS must be 01, e.g. make bench WS=01" in result.stderr
+    assert result.stdout == ""
+
+
+ROOT = MAKEFILE.parent
+PRESETS = ROOT / "deploy" / "env"
+BACKENDS = ["fake", "gpu", "ec2", "bedrock"]
+PRESET_NAMES = [*(f"local-{name}.env" for name in BACKENDS), "aws-ec2.env", "aws-bedrock.env"]
+PRESET_HEADER = "# This file is committed, so it must hold no secrets."
+COMPOSE_01 = "01-inference-serving/compose.yaml"
+
+
+@pytest.fixture
+def serving(repo: Path) -> Path:
+    """The temp copy with the real presets, and a compose file for 01 and for 07."""
+    shutil.copytree(PRESETS, repo / "deploy" / "env")
+    for name in (COMPOSE_01, "07-example/compose.yaml"):
+        (repo / name).parent.mkdir()
+        (repo / name).write_text("services: {}\n")
+    return repo
+
+
+def compose_command(repo: Path, *args: str, backend_env: str | None = None) -> str:
+    """The one docker command `make -n` prints. BACKEND in the caller's shell never counts."""
+    env = {k: v for k, v in os.environ.items() if k != "BACKEND"}
+    if backend_env is not None:
+        env["BACKEND"] = backend_env
+    result = make(repo, "-n", *args, env=env)
+    assert result.returncode == 0, result.stderr
+    [command] = [line for line in result.stdout.splitlines() if "docker" in line]
+    return command
+
+
+def up_command(backend: str, profiles: str) -> str:
+    return (
+        f"docker compose --env-file deploy/env/local-{backend}.env --env-file .env"
+        f" -f {COMPOSE_01} {profiles} up -d --wait"
+    )
+
+
+@pytest.mark.parametrize(
+    ("args", "expected"),
+    [
+        ((), up_command("fake", "--profile serving")),
+        (("BACKEND=fake",), up_command("fake", "--profile serving")),
+        (("BACKEND=gpu",), up_command("gpu", "--profile serving --profile vllm")),
+        (("BACKEND=ec2",), up_command("ec2", "--profile serving")),
+        (("BACKEND=bedrock",), up_command("bedrock", "--profile serving")),
+    ],
+)
+def test_up_ws01_reads_the_preset_before_env(serving: Path, args: tuple[str, ...], expected: str):
+    assert compose_command(serving, "up", "WS=01", *args) == expected
+
+
+def test_backend_can_come_from_the_environment(serving: Path):
+    command = compose_command(serving, "up", "WS=01", backend_env="bedrock")
+    assert command == up_command("bedrock", "--profile serving")
+
+
+VLLM_HERE = "LAB_INFERENCE_BACKEND=vllm\nLAB_VLLM_BASE_URL=http://vllm:8000\n"
+
+
+@pytest.mark.parametrize(
+    ("backend", "preset", "starts_vllm"),
+    [
+        ("gpu", "LAB_INFERENCE_BACKEND=bedrock\n", False),
+        ("gpu", "LAB_INFERENCE_BACKEND=bedrock\nLAB_VLLM_BASE_URL=http://vllm:8000\n", False),
+        ("gpu", "LAB_INFERENCE_BACKEND=vllm\n", False),
+        ("gpu", VLLM_HERE.replace("//vllm:", "//vllm.example.invalid:"), False),
+        ("gpu", VLLM_HERE.replace("LAB_", "# LAB_"), False),
+        ("gpu", f"{VLLM_HERE}LAB_INFERENCE_BACKEND=fake\n", False),
+        ("gpu", "", False),
+        ("fake", VLLM_HERE, True),
+    ],
+)
+def test_the_vllm_profile_follows_the_file_not_the_name(
+    serving: Path, backend: str, preset: str, starts_vllm: bool
+):
+    (serving / "deploy" / "env" / f"local-{backend}.env").write_text(preset)
+    # .env never adds the profile: only the preset itself does.
+    (serving / ".env").write_text(VLLM_HERE)
+    command = compose_command(serving, "up", "WS=01", f"BACKEND={backend}")
+    profiles = "--profile serving --profile vllm" if starts_vllm else "--profile serving"
+    assert command == up_command(backend, profiles)
+
+
+@pytest.mark.parametrize(
+    "backend",
+    [
+        "nonexistent",
+        "../x",
+        "",
+        " ",
+        "fake gpu",
+        "fake x",
+        "%",
+        "*",
+        "local-fake",
+        "$(shell touch pwned)",
+        "'; touch pwned; '",
+    ],
+)
+def test_up_refuses_an_unknown_backend(serving: Path, backend: str):
+    (serving / "deploy" / "x.env").write_text(VLLM_HERE)
+    for flags in ([], ["-n"]):
+        result = make(serving, *flags, "up", "WS=01", f"BACKEND={backend}")
+        assert result.returncode != 0
+        assert "unknown BACKEND" in result.stderr
+        listed = result.stderr.split("use one of: ")[1].split(".  Stop.")[0]
+        assert sorted(listed.split()) == sorted(BACKENDS)
+        assert result.stdout == ""
+    assert not (serving / "pwned").exists()
+
+
+@pytest.mark.parametrize("backend", [None, *BACKENDS, "nonexistent", ""])
+@pytest.mark.parametrize(("target", "suffix"), [("down", "down"), ("clean", "down -v")])
+def test_down_and_clean_ws01_pass_every_profile(
+    serving: Path, target: str, suffix: str, backend: str | None
+):
+    args = [] if backend is None else [f"BACKEND={backend}"]
+    assert compose_command(serving, target, "WS=01", *args) == (
+        f"docker compose --env-file .env -f {COMPOSE_01} --profile serving --profile vllm {suffix}"
+    )
+
+
+@pytest.mark.parametrize("args", [(), ("BACKEND=gpu",), ("BACKEND=nonexistent",)])
+@pytest.mark.parametrize(
+    ("ws", "files"),
+    [
+        (("WS=00",), "-p ai-systems-lab -f deploy/compose/base.yaml"),
+        (
+            ("WS=00", "OBS=1"),
+            "-p ai-systems-lab -f deploy/compose/base.yaml"
+            " -f deploy/compose/obs.yaml --profile obs",
+        ),
+        (("WS=07",), "-f 07-example/compose.yaml"),
+    ],
+)
+@pytest.mark.parametrize(
+    ("target", "suffix"), [("up", "up -d --wait"), ("down", "down"), ("clean", "down -v")]
+)
+def test_backend_changes_nothing_for_other_workstreams(
+    serving: Path, target: str, suffix: str, ws: tuple[str, ...], files: str, args: tuple[str, ...]
+):
+    command = compose_command(serving, target, *ws, *args)
+    assert command == f"docker compose --env-file .env {files} {suffix}"
+
+
+def preset_variables(name: str) -> dict[str, str]:
+    """The variables a preset sets. Every other line must be blank or a comment."""
+    lines = (PRESETS / name).read_text().splitlines()
+    pairs = [line.split("=", 1) for line in lines if line and not line.startswith("#")]
+    assert all(len(pair) == 2 for pair in pairs), f"{name} has a line that sets nothing"
+    assert len({key for key, _ in pairs}) == len(pairs), f"{name} sets a variable twice"
+    return dict(pairs)
+
+
+def test_the_presets_are_exactly_the_six_files():
+    assert sorted(path.name for path in PRESETS.iterdir()) == sorted(PRESET_NAMES)
+
+
+@pytest.mark.parametrize("name", PRESET_NAMES)
+def test_preset_holds_only_known_settings_and_no_secrets(name: str):
+    assert (PRESETS / name).read_text().startswith(PRESET_HEADER)
+    # Fields with an alias, such as QUEUE_ENDPOINT, aren't read from LAB_<FIELD>.
+    known = {
+        f"LAB_{field}".upper()
+        for field, info in ServingSettings.model_fields.items()
+        if info.validation_alias is None
+    }
+    variables = preset_variables(name)
+    assert variables
+    assert set(variables) <= known
+    for variable, value in variables.items():
+        assert not re.search("PASSWORD|SECRET|ACCESS_KEY|API_KEY", variable)
+        # Make and compose must read the same value, so no quotes, spaces or inline comments.
+        assert re.fullmatch(r"[\w.:/-]+", value), variable
+
+
+def test_presets_use_placeholders_for_what_only_the_user_knows():
+    assert ".example.invalid:" in preset_variables("local-ec2.env")["LAB_VLLM_BASE_URL"]
+    for name in ("local-bedrock.env", "aws-bedrock.env"):
+        assert preset_variables(name)["LAB_BEDROCK_MODEL_ID"] == "example.text-model-v1:0"
+
+
+@pytest.mark.parametrize("name", ["aws-ec2.env", "aws-bedrock.env"])
+def test_aws_presets_leave_out_what_terraform_sets(name: str):
+    ecs = (ROOT / "deploy" / "terraform" / "01-app" / "ecs.tf").read_text()
+    set_by_terraform = set(re.findall(r"^\s*(LAB_\w+)\s*=", ecs, re.MULTILINE))
+    assert {"LAB_INFERENCE_BACKEND", "LAB_VLLM_BASE_URL"} <= set_by_terraform
+    assert not set(preset_variables(name)) & set_by_terraform
+
+
+@pytest.mark.parametrize("name", PRESET_NAMES)
+def test_git_does_not_ignore_the_presets(name: str):
+    # --no-index, because git never reports a tracked file as ignored.
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    result = subprocess.run(
+        ["git", "check-ignore", "--no-index", "-q", f"deploy/env/{name}"],
+        cwd=ROOT,
+        env=env | {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"},
+        check=False,
+    )
+    assert result.returncode == 1  # 0 means ignored, 128 means git failed
 
 
 def recipes_by_target() -> dict[str, list[str]]:

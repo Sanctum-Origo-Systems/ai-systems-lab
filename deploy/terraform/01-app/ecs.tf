@@ -45,8 +45,9 @@ locals {
     LAB_AUTOSCALER_ACTUATOR = "dry_run"
   }
 
-  # Each service's environment. The per-service map carries the deploy/env/aws-*.env
-  # values. It is merged first, so every value set here wins over it.
+  # Each service's environment. The per-service map carries the values of
+  # deploy/env/aws-ec2.env or deploy/env/aws-bedrock.env. It is merged first, so every value
+  # set here wins over it.
   container_env = {
     admission = merge(var.admission_env, local.shared_env, local.results_env, {
       LAB_SERVICE_NAME = "admission"

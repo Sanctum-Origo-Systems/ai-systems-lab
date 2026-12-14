@@ -105,19 +105,45 @@ docker build -f 01-inference-serving/services/serving/Dockerfile -t ai-systems-l
 cp .env.example .env   # skip this if you already have one
 ```
 
-Start the `serving` profile:
+Start the services:
 
 ```bash
-docker compose --env-file .env -f 01-inference-serving/compose.yaml --profile serving up -d --wait
+make up WS=01   # the same as make up WS=01 BACKEND=fake
 ```
 
-The worker and the autoscaler need the entrypoints that #96 adds. Until then, add `admission`
-to the end of that command, which starts only that service and what it depends on.
-`make up WS=01` doesn't start these services yet, because it selects no profile (#98).
+`BACKEND` picks a preset, `deploy/env/local-<name>.env`:
 
-The `curl` commands above work unchanged. To stop everything, run the same command with `down`
-in place of `up -d --wait`. That also stops the shared datastores. Their volumes stay, so
-stored results survive, but ElasticMQ keeps its messages in memory and loses them.
+| `BACKEND` | Runs against | Before it works |
+|---|---|---|
+| `fake` (default) | the simulated engine | nothing |
+| `gpu` | vLLM in a container on this machine's GPU | the `vllm` service, which arrives with #106. Until then the services start but aren't ready |
+| `ec2` | vLLM on another machine | `LAB_VLLM_BASE_URL` and `LAB_VLLM_MODEL` in `.env` |
+| `bedrock` | a model on Amazon Bedrock | doesn't answer from these containers yet, see below |
+
+Presets are committed, so they hold defaults and placeholders but no secrets. Real values go
+into `.env`, which is read last and wins. A variable exported in your shell wins over both.
+Remove such values from `.env` when you switch to another `BACKEND`, or they override its
+preset too. The `vllm` container starts only if the preset itself points at it, so an override
+in `.env` can't start one.
+
+Bedrock refuses the containers' AWS keys, because they are the local object store's. To reach
+Bedrock from a laptop, run the admission service with your own AWS profile instead:
+
+```bash
+AWS_PROFILE=<profile> LAB_INFERENCE_BACKEND=bedrock LAB_BEDROCK_MODEL_ID=<model id> make serve
+```
+
+The `curl` commands above work unchanged, and `make bench WS=01` runs the
+[benchmark](#http-client-and-cli) against the running service. To stop everything, whatever
+`BACKEND` it was started with:
+
+```bash
+make down WS=01
+```
+
+That also stops the shared datastores. Their volumes stay, so stored results survive, but
+ElasticMQ keeps its messages in memory and loses them. `make clean WS=01` deletes the volumes
+too.
 
 - **One image.** `services/serving/Dockerfile` installs the locked dependencies in a build
   stage and copies only the virtual environment into the final one, so the image has no uv and

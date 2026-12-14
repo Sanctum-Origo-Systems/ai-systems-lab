@@ -16,8 +16,9 @@ serving_image_digest = "sha256:<64-hex-digest-of-the-pushed-image>"
 adot_image_digest = "sha256:<64-hex-digest-of-the-collector-image>"
 # enable_tracing  = false # true sends traces to X-Ray, which bills per trace
 
-# Service environments: the deploy/env/aws-*.env values as maps. ecs.tf's own values win
-# over them. With bedrock, all three need LAB_BEDROCK_MODEL_ID = "<model-id>".
+# Service environments: the values of deploy/env/aws-ec2.env or deploy/env/aws-bedrock.env as
+# maps. ecs.tf's own values win over them. With bedrock, all three need
+# LAB_BEDROCK_MODEL_ID = "<model-id>".
 # admission_env  = { LAB_LOG_LEVEL = "INFO" }
 # worker_env     = {}
 # autoscaler_env = {}

@@ -13,7 +13,9 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from lab_serving.settings import ServingSettings
 from lab_serving.worker.worker import Worker
+from labkit.settings import load_settings
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 COMPOSE_FILE = "01-inference-serving/compose.yaml"
@@ -36,12 +38,31 @@ UV_IMAGE = (
 )
 
 
-def render(env_file: Path | str = ".env.example", **env: str) -> subprocess.CompletedProcess[str]:
+# What the three services get from the preset and .env, and only when it is set there.
+PASSED_ON = {
+    "LAB_VLLM_BASE_URL": "http://vllm.example.invalid:8000",
+    "LAB_VLLM_MODEL": "lab-fictional-chat",
+    "LAB_VLLM_MAX_MODEL_LEN": "4096",
+    "LAB_BEDROCK_MODEL_ID": "example.other-model-v1:0",
+    "LAB_BEDROCK_MAX_CONTEXT_TOKENS": "2048",
+    "LAB_AWS_REGION": "eu-west-1",
+    "LAB_ADMISSION_POLICY": "off",
+    "LAB_ADMISSION_MAX_WAITING": "7",
+    "LAB_ADMISSION_MAX_KV_USAGE": "0.5",
+    "LAB_TOKEN_BUDGET_TOKENS": "1000",
+    "LAB_TOKEN_BUDGET_CONCURRENCY": "5",
+    "LAB_DISPATCH_CONCURRENCY": "3",
+}
+PRESETS = [f"deploy/env/local-{name}.env" for name in ("fake", "gpu", "ec2", "bedrock")]
+
+
+def render(*env_files: Path | str, **env: str) -> subprocess.CompletedProcess[str]:
     """Render the file, with nothing from the caller's shell that could change the result."""
     ours = (*KEYS, "LAB_", "COMPOSE_")
     clean = {k: v for k, v in os.environ.items() if not k.startswith(ours)}
+    flags = [arg for f in env_files or (".env.example",) for arg in ("--env-file", str(f))]
     return subprocess.run(
-        ["docker", "compose", "--env-file", str(env_file), "-f", COMPOSE_FILE]
+        ["docker", "compose", *flags, "-f", COMPOSE_FILE]
         + ["--profile", "serving", "config", "--format", "json"],
         cwd=REPO_ROOT,
         env=clean | env,
@@ -51,10 +72,20 @@ def render(env_file: Path | str = ".env.example", **env: str) -> subprocess.Comp
     )
 
 
-def rendered(env_file: Path | str = ".env.example", **env: str) -> dict:
-    result = render(env_file, **env)
+def rendered(*env_files: Path | str, **env: str) -> dict:
+    result = render(*env_files, **env)
     assert result.returncode == 0, result.stderr
     return json.loads(result.stdout)
+
+
+def container_environment(service: dict) -> dict[str, str]:
+    """What the container gets. Compose renders a key that has no value as null and drops it."""
+    return {k: v for k, v in service["environment"].items() if v is not None}
+
+
+def variables(env_file: str) -> dict[str, str]:
+    lines = (REPO_ROOT / env_file).read_text().splitlines()
+    return dict(line.split("=", 1) for line in lines if line and not line.startswith("#"))
 
 
 @pytest.fixture(scope="module")
@@ -124,7 +155,8 @@ def test_healthcheck_asks_healthz_with_python(services, name):
 
 @pytest.mark.parametrize("name", SERVICES)
 def test_environment_is_exactly_the_documented_one(services, name):
-    assert services[name]["environment"] == {
+    # No preset here, so none of PASSED_ON has a value.
+    assert container_environment(services[name]) == {
         "LAB_SERVICE_NAME": name,
         "LAB_HTTP_HOST": "0.0.0.0",
         "LAB_METRICS_BIND": "0.0.0.0",
@@ -153,6 +185,41 @@ def test_keys_and_backend_come_from_the_environment(tmp_path):
         assert environment["AWS_ACCESS_KEY_ID"] == "example-access"
         assert environment["AWS_SECRET_ACCESS_KEY"] == "example-secret"
         assert environment["LAB_INFERENCE_BACKEND"] == "vllm"
+
+
+@pytest.mark.parametrize("preset", PRESETS)
+def test_preset_reaches_the_three_services_and_loads(monkeypatch, preset):
+    expected = variables(preset)
+    assert expected["LAB_INFERENCE_BACKEND"]
+    services = rendered(preset, ".env.example")["services"]
+    for name in SERVICES:
+        environment = container_environment(services[name])
+        assert expected.items() <= environment.items()
+        with monkeypatch.context() as patch:
+            for variable in [v for v in os.environ if v.startswith("LAB_")]:
+                patch.delenv(variable)
+            for variable, value in environment.items():
+                patch.setenv(variable, value)
+            settings = load_settings(ServingSettings)
+        assert settings.service_name == name
+        assert settings.inference_backend == expected["LAB_INFERENCE_BACKEND"]
+
+
+def test_the_last_env_file_wins_and_every_variable_is_passed_on(tmp_path):
+    env_file = tmp_path / "env"
+    overrides = "".join(f"{k}={v}\n" for k, v in PASSED_ON.items())
+    env_file.write_text((REPO_ROOT / ".env.example").read_text() + overrides)
+    preset = "deploy/env/local-gpu.env"
+    assert variables(preset)["LAB_VLLM_BASE_URL"] != PASSED_ON["LAB_VLLM_BASE_URL"]
+    services = rendered(preset, env_file)["services"]
+    for name in SERVICES:
+        assert PASSED_ON.items() <= services[name]["environment"].items()
+        assert services[name]["environment"]["LAB_INFERENCE_BACKEND"] == "vllm"
+
+
+@pytest.mark.parametrize("name", SERVICES)
+def test_without_a_preset_no_passed_on_variable_has_a_value(services, name):
+    assert not PASSED_ON.keys() & container_environment(services[name]).keys()
 
 
 @pytest.mark.parametrize("missing", KEYS)
