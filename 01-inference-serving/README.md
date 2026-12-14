@@ -1186,8 +1186,11 @@ What they mean for running this on a 4090 with the GGUF plugin:
   stalls the answers being written. A 3,000-token prompt takes 11 s.
 - **Run up to 16 short requests at once.** That gives 182 tokens/s instead of 146 at 8. At 24 there
   is 2% more and the cache is full.
+- **Consider `--max-num-batched-tokens=512`.** A 3,000-token prompt then freezes running answers
+  for 1.6 s at a time instead of 3.9 s, at almost no cost. The compose file keeps vLLM's default.
 - **Plan cache in blocks, not tokens.** This model's cache comes in blocks of 784 tokens, plus a
-  fixed share per request, so 16 requests of 2,300 tokens already overflow it.
+  fixed share per request. With prefix caching on, prompts longer than a block take more still:
+  16 requests of 2,300 tokens overflowed it.
 - **Put long shared text first.** Prefix caching cuts a shared 3,000-token start from 11 s to under
   3 s, and does nothing for a start shorter than one block.
 

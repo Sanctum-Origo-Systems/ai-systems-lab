@@ -1,0 +1,72 @@
+{
+ "meta": {
+  "backend": "vllm",
+  "settings": {
+   "experiment": "disconnect",
+   "arm": "slots-64",
+   "repeat": 1,
+   "model": "community fine-tune of Qwen3.8-27B, 4-bit GGUF (Q4_K_M)",
+   "engine_max_num_seqs": "8",
+   "engine_max_num_batched_tokens": "2048",
+   "engine_chunked": "1",
+   "engine_prefix": "1",
+   "admission_policy": "off",
+   "dispatch_concurrency": "64"
+  },
+  "python": "3.13.18",
+  "packages": {
+   "lab-serving": "0.1.0",
+   "labkit": "0.1.0",
+   "vllm": "0.31.0"
+  },
+  "started_at": "2026-12-14T05:28:43+00:00"
+ },
+ "levels": [
+  {
+   "load": "leavers",
+   "concurrency": 16,
+   "count": 0,
+   "statuses": {
+    "ok": 0,
+    "429": 0,
+    "503": 0,
+    "504": 0,
+    "error": 0
+   },
+   "ttft_p50_s": null,
+   "ttft_p99_s": null,
+   "tpot_p50_s": null,
+   "tpot_p99_s": null,
+   "output_tokens_per_s": 0.0,
+   "elapsed_s": 8.001319646835327,
+   "requests": [],
+   "monitor": {
+    "drained_s": 0.12,
+    "engine": {
+     "samples": 17,
+     "running_mean": 6.1176,
+     "running_max": 8.0,
+     "waiting_mean": 6.1176,
+     "waiting_max": 8.0,
+     "kv_usage_mean": 0.2447,
+     "kv_usage_max": 0.32,
+     "preemptions": 0.0,
+     "prefix_query_tokens": 462.0,
+     "prefix_hit_tokens": 0.0,
+     "generated_tokens": 1041.0
+    },
+    "gpu": {
+     "samples": 9,
+     "power_w_mean": 394.3,
+     "temp_c_max": 69.0,
+     "sm_mhz_min": 2790.0,
+     "sm_mhz_median": 2805.0,
+     "util_pct_mean": 100.0,
+     "throttle": [
+      "power_cap"
+     ]
+    }
+   }
+  }
+ ]
+}
