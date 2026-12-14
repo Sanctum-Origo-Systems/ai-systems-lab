@@ -4,8 +4,8 @@ An open-weights LLM behind an admission layer. The question this workstream answ
 what does admission control buy when the model server is overloaded, and what does it cost?
 
 Status: in progress. The code is merged: admission, worker and autoscaler run locally, with
-a simulated engine or with vLLM on a GPU. The experiments are under way, and nothing has
-been deployed to AWS. The sections marked TODO are written with the experiments.
+a simulated engine or with vLLM on a GPU. The local experiments are done, and nothing has
+been deployed to AWS.
 Measured numbers go in [RESULTS.md](RESULTS.md).
 
 ## Layout
@@ -274,8 +274,29 @@ call until first use.
 
 ## Admission
 
-TODO: what is admitted, queued or rejected, on what signal, and the trade-off between
-tail latency and goodput.
+Admission decides at once: a request is accepted or refused, never parked without an answer.
+A refusal says which limit was hit. 429 means this caller sent too much, 503 means the service
+is full. An accepted request may still wait for a [dispatch slot](#fair-dispatch), where callers
+take turns and interactive work goes first.
+
+**What it buys, as measured.** On a 4090 that runs 8 requests at once, 32 clients without
+admission wait 25 s at the median for a first token. With `token_budget` capped at 12 requests,
+accepted ones wait 3.4 s and throughput drops by 4%. But 7 of 10 requests give up after three
+retries. Admission doesn't add capacity. It decides whether overload shows up as waiting or as
+refusals. The layer itself costs nothing measurable.
+
+**Choosing a policy**
+
+| Policy | Use it | Watch out |
+|---|---|---|
+| `token_budget` | by default, with any engine. Set `LAB_TOKEN_BUDGET_CONCURRENCY` to the engine's `max_num_seqs` plus the few requests you accept to have waiting | The default of 32 is far too high for an engine that runs 8: it was as slow as no admission |
+| `engine_metrics` | not under bursts until #261 is fixed | It reads the engine's queue before a burst shows up in it. 64 simultaneous requests were all admitted with a limit of 4 |
+| `off` | as the baseline | The queue builds in the engine, where callers don't take turns |
+
+Keep `LAB_DISPATCH_CONCURRENCY` at the engine's `max_num_seqs` if callers must be treated
+fairly. With more slots the queue forms in vLLM, which serves first come, first served. In the
+experiment a light caller then waited 25 s instead of 9 s. `engine_metrics` needs more slots than
+that, so it and fair dispatch work against each other.
 
 ### HTTP API
 
@@ -685,7 +706,11 @@ never sent.
 
 ## Backends and the engine simulator
 
-TODO: the backend interface, the real model server and the fake backend.
+A backend turns a request into a stream of events, behind one interface in `backends/base.py`.
+Settings pick one of three: `fake` simulates an engine for tests, `vllm` calls a vLLM server by
+URL, here or on EC2, and `bedrock` calls Amazon's managed models. Admission, the worker and the
+benchmarks don't know which one they have. Bedrock reports no engine metrics, so with
+it the `engine_metrics` policy refuses to start.
 
 ### Engine simulator
 
@@ -1152,8 +1177,19 @@ takes.
 
 ## Experiments
 
-TODO: the workloads, what each experiment varies, and how to rerun it. Results are in
-[RESULTS.md](RESULTS.md).
+[RESULTS.md](RESULTS.md) has the local experiments: what each one asked, what we expected, what
+happened and how far to trust it. The AWS ones, cost and cold start, haven't run (#108).
+
+What they mean for running this on a 4090 with the GGUF plugin:
+
+- **Keep prompts short.** The engine reads about 275 prompt tokens a second, and every prompt
+  stalls the answers being written. A 3,000-token prompt takes 11 s.
+- **Run up to 16 short requests at once.** That gives 182 tokens/s instead of 146 at 8. At 24 there
+  is 2% more and the cache is full.
+- **Plan cache in blocks, not tokens.** This model's cache comes in blocks of 784 tokens, plus a
+  fixed share per request, so 16 requests of 2,300 tokens already overflow it.
+- **Put long shared text first.** Prefix caching cuts a shared 3,000-token start from 11 s to under
+  3 s, and does nothing for a start shorter than one block.
 
 ### Benchmark harness
 
