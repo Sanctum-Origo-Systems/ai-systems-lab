@@ -388,6 +388,24 @@ async def test_an_invalid_request_and_a_poll_give_no_span(lab):
 # --- every outcome of run_once ---
 
 
+async def test_without_a_tracer_there_is_no_span_even_with_a_global_provider(monkeypatch):
+    exporter = InMemorySpanExporter()
+    provider = TracerProvider(shutdown_on_exit=False)
+    provider.add_span_processor(SimpleSpanProcessor(exporter))
+    monkeypatch.setattr(trace, "_TRACER_PROVIDER", provider)
+    with trace.get_tracer("control").start_as_current_span("control"):
+        pass
+    lab = Lab(tracer=None)
+
+    assert (await lab.submit()).status_code == 202
+    assert await lab.worker(TOKEN, USAGE, DONE).run_once() == "done"
+
+    # The test's own FastAPI app traces by itself here, so only other names count.
+    names = {span.name for span in exporter.get_finished_spans()}
+    assert "control" in names
+    assert not names & {"jobs.submit", "worker.job", "backend.stream"}
+
+
 async def test_no_message_gives_no_span(lab):
     assert await lab.worker().run_once() is None
     assert lab.counter.started == []
