@@ -128,3 +128,74 @@ services:
     healthcheck: *healthcheck
     cpus: 0.5
     mem_limit: 256m
+
+  # vLLM on this machine's GPU. `make up WS=01 BACKEND=gpu` adds this profile. Which model it
+  # serves is set in .env only; README.md lists the variables. Compose reads this block for the
+  # other backends too, so a missing path has a placeholder instead of failing them all. With
+  # create_host_path off, starting vLLM then fails with the variable's name in the message.
+  vllm:
+    image: ai-systems-lab/vllm:local
+    pull_policy: never
+    profiles: ["vllm"]
+    # A string, because LAB_ENGINE_EXTRA_ARGS holds several arguments. Compose splits it like a
+    # shell would but runs no shell. The image's entrypoint is `vllm serve`.
+    command: >-
+      /models/model.gguf
+      --hf-config-path=/models/config
+      --tokenizer=/models/config
+      --served-model-name=${LAB_VLLM_MODEL:-unset}
+      --max-model-len=${LAB_VLLM_MAX_MODEL_LEN:-8192}
+      --max-num-seqs=${LAB_ENGINE_MAX_NUM_SEQS:-8}
+      --gpu-memory-utilization=${LAB_ENGINE_GPU_MEMORY_UTILIZATION:-0.92}
+      ${LAB_ENGINE_EXTRA_ARGS:-}
+    environment:
+      # Everything it needs is mounted. It never downloads a model or reports usage.
+      HF_HUB_OFFLINE: "1"
+      VLLM_NO_USAGE_STATS: "1"
+    volumes:
+      - type: bind
+        source: ${LAB_ENGINE_WEIGHTS:-/set-LAB_ENGINE_WEIGHTS-in-.env}
+        target: /models/model.gguf
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${LAB_ENGINE_CONFIG_DIR:-/set-LAB_ENGINE_CONFIG_DIR-in-.env}
+        target: /models/config
+        read_only: true
+        bind: {create_host_path: false}
+      # Only some models have a projector, and those name it in LAB_ENGINE_EXTRA_ARGS. It sits
+      # outside /models, where the plugin would otherwise pick up the empty default by its name.
+      - type: bind
+        source: ${LAB_ENGINE_PROJECTOR:-/dev/null}
+        target: /projector.gguf
+        read_only: true
+        bind: {create_host_path: false}
+    user: "10001:10001"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    # exec, unlike the other services: vLLM compiles GPU code at startup and loads it from here.
+    tmpfs:
+      - /tmp:uid=10001,gid=10001,mode=0700,exec
+    shm_size: 1g
+    networks:
+      - ai-systems-lab
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+    # vLLM answers /health only once the model is loaded, which takes minutes.
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 10m
+    # Not restarted: a model that doesn't fit would fail again, and a reboot would take the GPU.
+    restart: "no"
+    cpus: 8
+    mem_limit: 12g
+    logging: *logging
