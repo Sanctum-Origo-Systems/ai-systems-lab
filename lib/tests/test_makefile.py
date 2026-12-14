@@ -364,6 +364,9 @@ def test_preset_holds_only_known_settings_and_no_secrets(name: str):
         for field, info in ServingSettings.model_fields.items()
         if info.validation_alias is None
     }
+    # Those of the vllm container, which compose.yaml puts into its command.
+    compose = (ROOT / "01-inference-serving" / "compose.yaml").read_text()
+    known |= set(re.findall(r"\$\{(LAB_ENGINE_\w+):-", compose))
     variables = preset_variables(name)
     assert variables
     assert set(variables) <= known
