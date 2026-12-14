@@ -92,7 +92,7 @@ resource "aws_security_group" "alb" {
 }
 
 resource "aws_security_group" "admission" {
-  #checkov:skip=CKV2_AWS_5:False positive: the three ECS services in 01-serving attach this group through the service_security_group_id output. checkov reads each root alone, so it can't see them.
+  #checkov:skip=CKV2_AWS_5:False positive: the three ECS services in 01-app attach this group through the service_security_group_id output. checkov reads each root alone, so it can't see them.
   name        = "${local.name}-admission"
   description = "Admission tasks: traffic from the internal ALB, HTTPS to AWS APIs"
   vpc_id      = var.vpc_id

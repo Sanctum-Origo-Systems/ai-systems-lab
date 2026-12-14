@@ -1,6 +1,6 @@
 """Offline guards on stage 01's storage: no terraform binary, AWS or network needed.
 
-The results bucket is in 01-data/storage.tf, the service log groups in 01-serving/storage.tf.
+The results bucket is in 01-data/storage.tf, the service log groups in 01-app/storage.tf.
 """
 
 import re
@@ -11,7 +11,7 @@ import pytest
 TERRAFORM = Path(__file__).resolve().parent.parent
 DATA = TERRAFORM / "01-data" / "storage.tf"
 DATA_OUTPUTS = TERRAFORM / "01-data" / "outputs.tf"
-LOGS = TERRAFORM / "01-serving" / "storage.tf"
+LOGS = TERRAFORM / "01-app" / "storage.tf"
 EACH_FILE = pytest.mark.parametrize("path", [DATA, LOGS], ids=lambda path: path.parent.name)
 SERVICES = ("admission", "worker", "autoscaler")
 BLOCK_PUBLIC_ACCESS = (

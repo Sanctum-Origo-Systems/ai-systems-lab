@@ -1,5 +1,5 @@
 # Offline metrics and tracing test: the mocked AWS provider needs no credentials and makes no AWS calls.
-# Run with: terraform -chdir=deploy/terraform/01-serving init -backend=false && terraform -chdir=deploy/terraform/01-serving test
+# Run with: terraform -chdir=deploy/terraform/01-app init -backend=false && terraform -chdir=deploy/terraform/01-app test
 #
 # The first two runs apply the root against the mock, with tracing off and on, and check the
 # rendered sidecar containers, their decoded collector configs and the task role policies.
@@ -51,10 +51,17 @@ variables {
   service_security_group_id  = "sg-0123456789abcdef0"
   admission_target_group_arn = "arn:aws:elasticloadbalancing:us-east-1:111111111111:targetgroup/ai-systems-lab-01-admission/0123456789abcdef"
   gpu_asg_arn                = "arn:aws:autoscaling:us-east-1:111111111111:autoScalingGroup:0a1b2c3d-0000-4000-8000-000000000000:autoScalingGroupName/ai-systems-lab-01-gpu"
+  gpu_asg_name               = "ai-systems-lab-01-gpu"
+  gpu_max_size               = 2
+  vllm_base_url              = "http://internal-ai-systems-lab-01-admission.example.com:8000"
+  served_model_name          = "lab-fictional-chat-7b"
+  vllm_max_model_len         = 4096
 
   # Outputs of 01-data.
   jobs_queue_arn           = "arn:aws:sqs:us-east-1:111111111111:ai-systems-lab-01-jobs"
+  jobs_queue_url           = "https://sqs.us-east-1.amazonaws.com/111111111111/ai-systems-lab-01-jobs"
   results_bucket_arn       = "arn:aws:s3:::ai-systems-lab-01-results-example"
+  results_bucket_name      = "ai-systems-lab-01-results-example"
   prometheus_workspace_arn = "arn:aws:aps:us-east-1:111111111111:workspace/ws-01234567-89ab-cdef-0123-456789abcdef"
   prometheus_endpoint      = "https://aps-workspaces.us-east-1.amazonaws.com/workspaces/ws-01234567-89ab-cdef-0123-456789abcdef/"
 }
@@ -258,9 +265,39 @@ run "tracing_off_by_default" {
         worker     = aws_ecs_task_definition.worker.container_definitions
         autoscaler = aws_ecs_task_definition.autoscaler.container_definitions
       } :
-      join(",", [for entry in jsondecode(definition)[0].environment : "${entry.name}=${entry.value}"]) == (
-        service == "admission" ? "LAB_HTTP_HOST=0.0.0.0,LAB_HTTP_PORT=8080,LAB_LOG_LEVEL=INFO" : "LAB_LOG_LEVEL=INFO"
-      )
+      join(",", [for entry in jsondecode(definition)[0].environment : "${entry.name}=${entry.value}"]) == {
+        admission = join(",", [
+          "LAB_AWS_REGION=us-east-1",
+          "LAB_HTTP_HOST=0.0.0.0",
+          "LAB_HTTP_PORT=8080",
+          "LAB_INFERENCE_BACKEND=bedrock",
+          "LAB_JOB_QUEUE_URL=https://sqs.us-east-1.amazonaws.com/111111111111/ai-systems-lab-01-jobs",
+          "LAB_LOG_LEVEL=INFO",
+          "LAB_OBJECT_STORE_BACKEND=s3",
+          "LAB_QUEUE_BACKEND=sqs",
+          "LAB_RESULTS_BUCKET=ai-systems-lab-01-results-example",
+          "LAB_SERVICE_NAME=admission",
+        ])
+        worker = join(",", [
+          "LAB_AWS_REGION=us-east-1",
+          "LAB_INFERENCE_BACKEND=bedrock",
+          "LAB_JOB_QUEUE_URL=https://sqs.us-east-1.amazonaws.com/111111111111/ai-systems-lab-01-jobs",
+          "LAB_LOG_LEVEL=INFO",
+          "LAB_OBJECT_STORE_BACKEND=s3",
+          "LAB_QUEUE_BACKEND=sqs",
+          "LAB_RESULTS_BUCKET=ai-systems-lab-01-results-example",
+          "LAB_SERVICE_NAME=worker",
+        ])
+        autoscaler = join(",", [
+          "LAB_AUTOSCALER_ACTUATOR=dry_run",
+          "LAB_AWS_REGION=us-east-1",
+          "LAB_INFERENCE_BACKEND=bedrock",
+          "LAB_JOB_QUEUE_URL=https://sqs.us-east-1.amazonaws.com/111111111111/ai-systems-lab-01-jobs",
+          "LAB_LOG_LEVEL=INFO",
+          "LAB_QUEUE_BACKEND=sqs",
+          "LAB_SERVICE_NAME=autoscaler",
+        ])
+      }[service]
     ])
     error_message = "With tracing off the service environments must hold no OTLP endpoint."
   }
@@ -398,10 +435,42 @@ run "tracing_on" {
         worker     = aws_ecs_task_definition.worker.container_definitions
         autoscaler = aws_ecs_task_definition.autoscaler.container_definitions
       } :
-      join(",", [for entry in jsondecode(definition)[0].environment : "${entry.name}=${entry.value}"]) == join(",", [
-        service == "admission" ? "LAB_HTTP_HOST=0.0.0.0,LAB_HTTP_PORT=8080,LAB_LOG_LEVEL=INFO" : "LAB_LOG_LEVEL=INFO",
-        "OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318",
-      ])
+      join(",", [for entry in jsondecode(definition)[0].environment : "${entry.name}=${entry.value}"]) == {
+        admission = join(",", [
+          "LAB_AWS_REGION=us-east-1",
+          "LAB_HTTP_HOST=0.0.0.0",
+          "LAB_HTTP_PORT=8080",
+          "LAB_INFERENCE_BACKEND=bedrock",
+          "LAB_JOB_QUEUE_URL=https://sqs.us-east-1.amazonaws.com/111111111111/ai-systems-lab-01-jobs",
+          "LAB_LOG_LEVEL=INFO",
+          "LAB_OBJECT_STORE_BACKEND=s3",
+          "LAB_QUEUE_BACKEND=sqs",
+          "LAB_RESULTS_BUCKET=ai-systems-lab-01-results-example",
+          "LAB_SERVICE_NAME=admission",
+          "OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318",
+        ])
+        worker = join(",", [
+          "LAB_AWS_REGION=us-east-1",
+          "LAB_INFERENCE_BACKEND=bedrock",
+          "LAB_JOB_QUEUE_URL=https://sqs.us-east-1.amazonaws.com/111111111111/ai-systems-lab-01-jobs",
+          "LAB_LOG_LEVEL=INFO",
+          "LAB_OBJECT_STORE_BACKEND=s3",
+          "LAB_QUEUE_BACKEND=sqs",
+          "LAB_RESULTS_BUCKET=ai-systems-lab-01-results-example",
+          "LAB_SERVICE_NAME=worker",
+          "OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318",
+        ])
+        autoscaler = join(",", [
+          "LAB_AUTOSCALER_ACTUATOR=dry_run",
+          "LAB_AWS_REGION=us-east-1",
+          "LAB_INFERENCE_BACKEND=bedrock",
+          "LAB_JOB_QUEUE_URL=https://sqs.us-east-1.amazonaws.com/111111111111/ai-systems-lab-01-jobs",
+          "LAB_LOG_LEVEL=INFO",
+          "LAB_QUEUE_BACKEND=sqs",
+          "LAB_SERVICE_NAME=autoscaler",
+          "OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318",
+        ])
+      }[service]
     ])
     error_message = "Tracing must add only OTEL_EXPORTER_OTLP_ENDPOINT to the service environments."
   }

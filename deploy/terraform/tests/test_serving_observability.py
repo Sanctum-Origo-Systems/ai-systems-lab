@@ -1,22 +1,29 @@
-"""Offline guards on stage 01's metrics and tracing: no terraform binary, AWS or network needed.
+"""Offline guards on stage 01's service environments, metrics and tracing: no terraform binary,
+AWS or network needed.
 
-A small interpreter for the HCL subset these files use evaluates 01-serving's ecs.tf and
+A small interpreter for the HCL subset these files use evaluates 01-app's ecs.tf and
 observability.tf with made-up inputs. The workspace is in 01-data, so its ARN and endpoint
 are read from 01-data's outputs, as the handoff between the layers does. The checks then run
 on the containers, collector configs and policies terraform would render, once with
-enable_tracing off and once with it on. serving_observability.tftest.hcl and data.tftest.hcl
-check the same settings with terraform itself, in CI.
+enable_tracing off and once with it on, and on the environments with each inference_backend.
+serving_env.tftest.hcl, serving_observability.tftest.hcl and data.tftest.hcl check the same
+settings with terraform itself, in CI.
 """
 
 import json
+import math
+import operator
+import os
 import re
 from collections.abc import Callable
 from pathlib import Path
 
 import pytest
+from lab_serving.settings import ServingSettings
+from labkit.settings import load_settings
 
 TERRAFORM = Path(__file__).resolve().parent.parent
-ROOT = TERRAFORM / "01-serving"
+ROOT = TERRAFORM / "01-app"
 DATA = TERRAFORM / "01-data"
 SERVICES = ("admission", "worker", "autoscaler")
 SCRAPE_TARGETS = {
@@ -32,6 +39,11 @@ DIGEST = "sha256:" + "0a1b2c3d" * 8
 WORKSPACE_ARN = f"arn:aws:aps:{REGION}:000000000000:workspace/ws-example"
 WORKSPACE_ENDPOINT = f"https://aps-workspaces.{REGION}.amazonaws.com/workspaces/ws-example/"
 OTLP_ENV = {"OTEL_EXPORTER_OTLP_ENDPOINT": "http://localhost:4318"}
+QUEUE_URL = f"https://sqs.{REGION}.amazonaws.com/000000000000/example-jobs"
+BUCKET = "example-results"
+VLLM_URL = "http://internal-example.example.com:8000"
+MODEL = "lab-fictional-chat-7b"
+ASG = "example-gpu"
 
 
 # ---------------------------------------------------------------------------
@@ -41,7 +53,7 @@ OTLP_ENV = {"OTEL_EXPORTER_OTLP_ENDPOINT": "http://localhost:4318"}
 # ---------------------------------------------------------------------------
 
 Expr = Callable[[dict], object]
-TOKEN = re.compile(r'"(?:[^"\\]|\\.)*"|\d+|[A-Za-z_][\w-]*|=>|[{}\[\]().,:?=!]')
+TOKEN = re.compile(r'"(?:[^"\\]|\\.)*"|\d+|[A-Za-z_][\w-]*|=>|==|>=|&&|[{}\[\]().,:?=!]')
 
 
 def _merge(*maps: dict) -> dict:
@@ -63,6 +75,8 @@ FUNCTIONS = {
     "regex": _regex,
     "can": bool,
     "trimsuffix": str.removesuffix,
+    "tostring": str,
+    "floor": math.floor,
     # The encoded value is kept as data, which is what the checks read.
     "jsonencode": lambda value: value,
     "yamlencode": lambda value: value,
@@ -122,13 +136,22 @@ class Parser:
         return body
 
     def expr(self) -> Expr:
-        test = self.operand()
+        test = self.comparison()
+        while self.accept("&&"):
+            test = self.binary(operator.and_, test, self.comparison())
         if not self.accept("?"):
             return test
         yes = self.expr()
         self.expect(":")
         no = self.expr()
         return lambda scope: yes(scope) if test(scope) else no(scope)
+
+    def comparison(self) -> Expr:
+        value = self.operand()
+        for token, compare in (("==", operator.eq), (">=", operator.ge)):
+            if self.accept(token):
+                return self.binary(compare, value, self.operand())
+        return value
 
     def operand(self) -> Expr:
         if self.accept("!"):
@@ -148,6 +171,10 @@ class Parser:
     @staticmethod
     def constant(value: object) -> Expr:
         return lambda scope: value
+
+    @staticmethod
+    def binary(apply: Callable, left: Expr, right: Expr) -> Expr:
+        return lambda scope: apply(left(scope), right(scope))
 
     @staticmethod
     def index(value: Expr, key: Expr) -> Expr:
@@ -264,8 +291,11 @@ def _data_output(name: str) -> object:
     return output.attrs["value"]({"aws_prometheus_workspace": {"serving": workspace}})
 
 
-def _scope(tracing: bool | None) -> dict:
-    """The names the files refer to. None leaves enable_tracing at its declared default."""
+def _scope(tracing: bool | None, **values: object) -> dict:
+    """The names the files refer to. None leaves enable_tracing at its declared default.
+
+    `values` replaces the value of any variable.
+    """
     variables = {
         labels[0]: body.attrs["default"]({})
         for kind, labels, body in _parse("variables.tf").blocks
@@ -279,9 +309,19 @@ def _scope(tracing: bool | None) -> dict:
         "worker_env": {"LAB_LOG_LEVEL": "INFO"},
         "prometheus_workspace_arn": _data_output("prometheus_workspace_arn"),
         "prometheus_endpoint": _data_output("prometheus_endpoint"),
+        "inference_backend": "vllm",
+        "jobs_queue_url": QUEUE_URL,
+        "results_bucket_name": BUCKET,
+        "vllm_base_url": VLLM_URL,
+        "served_model_name": MODEL,
+        "vllm_max_model_len": 4096,
+        "gpu_asg_name": ASG,
+        "gpu_max_size": 2,
     }
     if tracing is not None:
         variables["enable_tracing"] = tracing
+    assert set(values) <= {labels[0] for _, labels, _ in _parse("variables.tf").blocks}
+    variables |= values
     scope = {
         "var": variables,
         "aws_cloudwatch_log_group": {"service": {s: {"name": f"/logs/{s}"} for s in SERVICES}},
@@ -304,11 +344,11 @@ def _resources(file_name: str, resource_type: str) -> dict[str, Body]:
     }
 
 
-def _containers(service: str, tracing: bool | None) -> tuple[dict, dict]:
+def _containers(service: str, tracing: bool | None, **values: object) -> tuple[dict, dict]:
     """(service container, sidecar) as rendered. Fails on any other list of containers."""
     definitions = _resources("ecs.tf", "aws_ecs_task_definition")
     assert sorted(definitions) == sorted(SERVICES)
-    containers = definitions[service].attrs["container_definitions"](_scope(tracing))
+    containers = definitions[service].attrs["container_definitions"](_scope(tracing, **values))
     assert [container["name"] for container in containers] == [service, "adot"]
     return tuple(containers)
 
@@ -341,6 +381,103 @@ def _policies(tracing: bool | None) -> dict[tuple[str, str], list[dict]]:
             assert name not in found, f"duplicate policy {name}"
             found[name] = body.attrs["policy"](scope)["Statement"]
     return found
+
+
+# ---------------------------------------------------------------------------
+# Service environments
+# ---------------------------------------------------------------------------
+
+# Every variable ecs.tf sets, whatever the service's own map holds.
+FIXED_ENV = {
+    "LAB_AWS_REGION": REGION,
+    "LAB_QUEUE_BACKEND": "sqs",
+    "LAB_JOB_QUEUE_URL": QUEUE_URL,
+}
+RESULTS_ENV = {"LAB_OBJECT_STORE_BACKEND": "s3", "LAB_RESULTS_BUCKET": BUCKET}
+FIXED_SERVICE_ENV = {
+    "admission": {**RESULTS_ENV, "LAB_HTTP_HOST": "0.0.0.0", "LAB_HTTP_PORT": "8080"},
+    "worker": RESULTS_ENV,
+    # No results bucket: the autoscaler has no permission on it.
+    "autoscaler": {},
+}
+FIXED_BACKEND_ENV = {
+    "vllm": {
+        "LAB_VLLM_BASE_URL": VLLM_URL,
+        "LAB_VLLM_MODEL": MODEL,
+        "LAB_VLLM_MAX_MODEL_LEN": "4096",
+    },
+    "bedrock": {},
+}
+ACTUATOR_ENV = {
+    "vllm": {
+        "LAB_AUTOSCALER_ACTUATOR": "asg",
+        "LAB_ASG_NAME": ASG,
+        "LAB_AUTOSCALER_MAX_REPLICAS": "2",
+    },
+    "bedrock": {"LAB_AUTOSCALER_ACTUATOR": "dry_run"},
+}
+# What the service's own map must add before the settings load.
+OWN_ENV = {"vllm": {}, "bedrock": {"LAB_BEDROCK_MODEL_ID": "example.text-model-v1:0"}}
+EACH_BACKEND = pytest.mark.parametrize("backend", ["vllm", "bedrock"])
+
+
+def _fixed_env(service: str, backend: str) -> dict[str, str]:
+    return {
+        "LAB_SERVICE_NAME": service,
+        "LAB_INFERENCE_BACKEND": backend,
+        **FIXED_ENV,
+        **FIXED_SERVICE_ENV[service],
+        **FIXED_BACKEND_ENV[backend],
+        **(ACTUATOR_ENV[backend] if service == "autoscaler" else {}),
+    }
+
+
+def _environment(service: str, backend: str, own: dict[str, str]) -> dict[str, str]:
+    """The service container's environment when its own map is `own`."""
+    values = {"inference_backend": backend, f"{service}_env": own}
+    container, _ = _containers(service, None, **values)
+    environment = {entry["name"]: entry["value"] for entry in container["environment"]}
+    assert len(environment) == len(container["environment"])
+    return environment
+
+
+@EACH_BACKEND
+@pytest.mark.parametrize("service", SERVICES)
+def test_environment_is_exactly_the_fixed_values_plus_the_services_own_map(service, backend):
+    own = {"LAB_LOG_LEVEL": "DEBUG", "LAB_EXAMPLE": service}
+    assert _environment(service, backend, own) == _fixed_env(service, backend) | own
+    assert _environment(service, backend, {}) == _fixed_env(service, backend)
+
+
+@EACH_BACKEND
+@pytest.mark.parametrize("service", SERVICES)
+def test_the_services_own_map_cannot_override_a_fixed_value(service, backend):
+    fixed = _fixed_env(service, backend)
+    assert _environment(service, backend, dict.fromkeys(fixed, "wrong")) == fixed
+
+
+@EACH_BACKEND
+@pytest.mark.parametrize("service", SERVICES)
+def test_serving_settings_load_from_the_environment(service, backend, monkeypatch):
+    for name in list(os.environ):
+        if name.startswith("LAB_") or name in ("QUEUE_ENDPOINT", "S3_ENDPOINT"):
+            monkeypatch.delenv(name)
+    for name, value in _environment(service, backend, OWN_ENV[backend]).items():
+        monkeypatch.setenv(name, value)
+    settings = load_settings(ServingSettings)
+    assert settings.service_name == service
+    assert settings.aws_region == REGION
+    assert settings.inference_backend == backend
+    assert (settings.queue_backend, settings.job_queue_url) == ("sqs", QUEUE_URL)
+    if service != "autoscaler":
+        assert (settings.object_store_backend, settings.results_bucket) == ("s3", BUCKET)
+    if backend == "vllm":
+        assert (settings.vllm_base_url, settings.vllm_model) == (VLLM_URL, MODEL)
+        assert settings.vllm_max_model_len == 4096
+    if service == "autoscaler" and backend == "vllm":
+        assert (settings.autoscaler_actuator, settings.asg_name) == ("asg", ASG)
+    else:
+        assert settings.autoscaler_actuator == "dry_run"
 
 
 # ---------------------------------------------------------------------------

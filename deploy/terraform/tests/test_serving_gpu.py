@@ -142,7 +142,7 @@ def _stage_source() -> str:
     """Every .tf file in every 01-* root."""
     paths = sorted(TERRAFORM.glob("01-*/*.tf"))
     roots = {path.parent.name for path in paths}
-    assert {"01-data", "01-platform", "01-serving"} <= roots, roots
+    assert {"01-data", "01-platform", "01-app"} <= roots, roots
     return "\n".join(_source(path) for path in paths)
 
 

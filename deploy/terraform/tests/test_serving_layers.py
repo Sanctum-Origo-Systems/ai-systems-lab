@@ -16,25 +16,38 @@ REPO = TERRAFORM.parent.parent
 ROOTS = sorted({path.parent for path in TERRAFORM.glob("01-*/*.tf")})
 DATA = TERRAFORM / "01-data"
 PLATFORM = TERRAFORM / "01-platform"
-SERVING = TERRAFORM / "01-serving"
+APP = TERRAFORM / "01-app"
 # (from, to) -> every name that passes between the two layers.
 HANDED_OVER = {
     (DATA, PLATFORM): {"aws_region"},
-    (DATA, SERVING): {
+    (DATA, APP): {
         "aws_region",
         "jobs_queue_arn",
+        "jobs_queue_url",
         "results_bucket_arn",
+        "results_bucket_name",
         "prometheus_workspace_arn",
         "prometheus_endpoint",
     },
-    (PLATFORM, SERVING): {
+    (PLATFORM, APP): {
         "inference_backend",
         "private_subnet_ids",
         "ecs_cluster_arn",
         "service_security_group_id",
         "admission_target_group_arn",
         "gpu_asg_arn",
+        "gpu_asg_name",
+        "gpu_max_size",
+        "vllm_base_url",
+        "served_model_name",
+        "vllm_max_model_len",
     },
+}
+# The type of each handed-over variable that isn't a string.
+TYPES = {
+    "private_subnet_ids": r"list\(string\)",
+    "gpu_max_size": "number",
+    "vllm_max_model_len": "number",
 }
 HANDOFFS = [
     pytest.param(source, target, name, id=f"{source.name}-{target.name}-{name}")
@@ -78,7 +91,7 @@ def test_layers_toml_lists_exactly_the_roots_that_exist():
     layers = tomllib.loads((TERRAFORM / "layers.toml").read_text())
     assert list(layers) == ["workstreams"]
     # Apply order: each layer takes variables from the outputs of the layers before it.
-    assert layers["workstreams"] == {"01": ["data", "platform", "serving"]}
+    assert layers["workstreams"] == {"01": ["data", "platform", "app"]}
     assert sorted(f"01-{layer}" for layer in layers["workstreams"]["01"]) == [
         root.name for root in ROOTS
     ]
@@ -89,7 +102,7 @@ def test_every_root_has_the_same_pins_backend_provider_and_default_tags(header):
     # The terraform block holds the version pins and the backend block, the provider block
     # the region and the default tags.
     blocks = {root.name: _top_level_block(root, header) for root in ROOTS}
-    assert set(blocks.values()) == {blocks[SERVING.name]}
+    assert set(blocks.values()) == {blocks[APP.name]}
 
 
 def test_every_root_names_its_resources_the_same_way():
@@ -138,7 +151,7 @@ def test_every_root_refers_only_to_what_it_declares():
 def test_the_cluster_and_network_are_in_platform_and_the_services_in_serving():
     types = {root.name: {kind for kind, _ in _resource_addresses(root)} for root in ROOTS}
     moved = r"aws_(lb|security_group|vpc_security_group|launch_template|autoscaling|ecs_cluster)"
-    for kind in types["01-data"] | types["01-serving"]:
+    for kind in types["01-data"] | types["01-app"]:
         assert not re.match(moved, kind), kind
     for kind in types["01-data"] | types["01-platform"]:
         assert kind not in ("aws_ecs_service", "aws_ecs_task_definition"), kind
@@ -182,8 +195,7 @@ def test_handed_over_names_are_not_in_the_example(source, target, name):
 @pytest.mark.parametrize(("source", "target", "name"), HANDOFFS)
 def test_handed_over_variables_are_required_and_name_their_source(source, target, name):
     variable = _top_level_block(target, rf'variable\s+"{name}"')
-    kind = r"list\(string\)" if name == "private_subnet_ids" else "string"
-    assert re.search(rf"(?m)^  type\s*=\s*{kind}$", variable)
+    assert re.search(rf"(?m)^  type\s*=\s*{TYPES.get(name, 'string')}$", variable)
     # aws_region alone keeps a default: terraform test and validate run without the handoff.
     has_default = re.search(r"(?m)^\s*default\s*=", variable) is not None
     assert has_default == (name == "aws_region")
@@ -203,7 +215,29 @@ TARGETS = f"{BALANCING}:targetgroup/ai-systems-lab-01-admission/0123456789abcdef
 SCALING = "arn:aws:autoscaling:us-east-1:111111111111:autoScalingGroup"
 ASG_ID = "0a1b2c3d-0000-4000-8000-000000000000"
 ASG = f"{SCALING}:{ASG_ID}:autoScalingGroupName/ai-systems-lab-01-gpu"
+QUEUE_URL = "https://sqs.us-east-1.amazonaws.com/111111111111/ai-systems-lab-01-jobs"
+VLLM_URL = "http://internal-ai-systems-lab-01-admission.example.com:8000"
 VALUES = {
+    "gpu_asg_name": (
+        ["ai-systems-lab-01-gpu"],
+        ["", "*", ASG, "ai-systems-lab-01-*", "ai-systems-lab-01 gpu"],
+    ),
+    "vllm_base_url": (
+        [VLLM_URL],
+        ["", "http://", f"{VLLM_URL}/", f"{VLLM_URL}/v1", VLLM_URL.removesuffix(":8000")],
+    ),
+    "served_model_name": (
+        ["lab-fictional-chat-7b", "lab/Fictional_Chat-1.5"],
+        ["", "*", "lab chat", "lab:latest"],
+    ),
+    "jobs_queue_url": (
+        [QUEUE_URL],
+        ["", "*", QUEUE, f"{QUEUE_URL}*", f"{QUEUE_URL}/", QUEUE_URL.replace("https", "http")],
+    ),
+    "results_bucket_name": (
+        ["ai-systems-lab-01-results-example"],
+        ["", "*", "ab", BUCKET, "s3://ai-systems-lab-01-results-example", "example-results/jobs"],
+    ),
     "ecs_cluster_arn": (
         [CLUSTER, CLUSTER.replace("arn:aws:", "arn:aws-us-gov:")],
         [
@@ -267,7 +301,7 @@ VALUES = {
 
 @pytest.mark.parametrize("name", VALUES)
 def test_handed_over_variables_accept_only_one_value_of_the_right_kind(name):
-    variable = _top_level_block(SERVING, rf'variable\s+"{name}"')
+    variable = _top_level_block(APP, rf'variable\s+"{name}"')
     (pattern,) = re.findall(rf'condition\s*= can\(regex\("\^(.*)\$", var\.{name}\)\)', variable)
     # Undo HCL's escaping. Terraform's ^ and $ match only at the ends of the value.
     pattern = re.compile(pattern.replace("\\\\", "\\"))
@@ -280,8 +314,87 @@ def test_handed_over_variables_accept_only_one_value_of_the_right_kind(name):
         assert not pattern.fullmatch(value), repr(value)
 
 
+@pytest.mark.parametrize("name", ["gpu_max_size", "vllm_max_model_len"])
+def test_handed_over_numbers_must_be_whole_and_at_least_1(name):
+    variable = _top_level_block(APP, rf'variable\s+"{name}"')
+    (condition,) = re.findall(r"(?m)^\s*condition\s*= (.*)$", variable)
+    assert condition == f"var.{name} >= 1 && floor(var.{name}) == var.{name}"
+
+
 def test_the_handoff_file_is_git_ignored():
     # It holds account-specific ARNs: upstream.auto.tfvars.json in each receiving root.
     patterns = (REPO / ".gitignore").read_text().splitlines()
     assert "*.tfvars.json" in patterns
     assert not [pattern for pattern in patterns if re.match(r"!.*tfvars\.json", pattern)]
+
+
+# ---------------------------------------------------------------------------
+# The stage README's "Deploying to AWS" section
+# ---------------------------------------------------------------------------
+
+
+def _layers() -> list[str]:
+    return tomllib.loads((TERRAFORM / "layers.toml").read_text())["workstreams"]["01"]
+
+
+def _deploy_section() -> str:
+    readme = (REPO / "01-inference-serving" / "README.md").read_text()
+    sections = re.split(r"(?m)^## ", readme)
+    assert sections[-1].startswith("Deploying to AWS\n"), "it must be the last ## section"
+    return sections[-1]
+
+
+def _commands(heading: str) -> list[str]:
+    """The make commands in the bash blocks under one ### heading, in order."""
+    (part,) = re.findall(rf"(?ms)^### {heading}\n(.*?)(?=^### |\Z)", _deploy_section())
+    blocks = re.findall(r"(?ms)^```bash\n(.*?)^```$", part)
+    return [line for block in blocks for line in block.splitlines() if line.startswith("make ")]
+
+
+def _plan_and_apply(root: str) -> list[str]:
+    return [f"make tf-plan {root}", f"make tf-apply {root}"]
+
+
+def test_readme_table_lists_base_then_every_layer_in_apply_order():
+    rows = re.findall(r"(?m)^\| `([\w-]+)` \| `(deploy/terraform/[\w-]+)` \|", _deploy_section())
+    stage = [(layer, f"deploy/terraform/01-{layer}") for layer in _layers()]
+    assert rows == [("base", "deploy/terraform/base"), *stage]
+    assert all((REPO / root).is_dir() for _, root in rows)
+
+
+def test_readme_applies_base_and_the_image_then_every_layer_in_order():
+    stage = [line for layer in _layers() for line in _plan_and_apply(f"WS=01 LAYER={layer}")]
+    assert _commands("Applying") == [*_plan_and_apply("WS=base"), "make push WS=01", *stage]
+
+
+def test_readme_releases_only_the_last_layer():
+    last = f"WS=01 LAYER={_layers()[-1]}"
+    assert _commands("Releasing the services") == ["make push WS=01", *_plan_and_apply(last)]
+
+
+def test_readme_destroys_in_reverse_and_empties_the_bucket_before_its_layer():
+    stage = [f"make tf-destroy WS=01 LAYER={layer}" for layer in reversed(_layers())]
+    assert _commands("Teardown") == [*stage, "make tf-destroy WS=base"]
+    section = _deploy_section()
+    emptied = section.index('aws s3 rm "s3://$bucket" --recursive')
+    assert section.index("make tf-destroy WS=01 LAYER=platform") < emptied
+    assert emptied < section.index("make tf-destroy WS=01 LAYER=data")
+    (root, output) = re.findall(r"-chdir=(\S+) output -raw (\w+)", section)[0]
+    assert output in _names(REPO / root, "output")
+
+
+def test_readme_names_only_make_targets_that_exist():
+    targets = set(re.findall(r"(?m)^([a-z][a-z0-9-]*):", (REPO / "Makefile").read_text()))
+    named = set(re.findall(r"\bmake ([a-z][a-z0-9-]*)", _deploy_section()))
+    assert {"push", "tf-plan", "tf-apply", "tf-destroy"} <= named <= targets
+
+
+def test_readme_and_the_examples_name_the_same_image_repositories():
+    (value,) = re.findall(r"(?m)^ecr_repositories\s*= \[(.*)\]$", _deploy_section())
+    serving, vllm = re.findall(r'"([^"]+)"', value)
+    assert f"$(PUSH_REGISTRY)/{serving}:" in (REPO / "Makefile").read_text()
+    for root, prefix, name in ((APP, "", serving), (PLATFORM, "vllm_", vllm)):
+        example = (root / "terraform.tfvars.example").read_text()
+        for setting, before in (("url", "[^/]+/"), ("arn", "[^/]+:repository/")):
+            line = rf'(?m)^{prefix}ecr_repository_{setting}\s*= "{before}{name}"$'
+            assert re.search(line, example), (root.name, setting)

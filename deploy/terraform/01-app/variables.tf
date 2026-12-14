@@ -1,5 +1,5 @@
 variable "aws_region" {
-  description = "AWS region for the 01-serving stack. Comes from 01-data's output of the same name, so every layer uses one region."
+  description = "AWS region for the 01-app stack. Comes from 01-data's output of the same name, so every layer uses one region."
   type        = string
   default     = "us-east-1"
 }
@@ -74,6 +74,56 @@ variable "gpu_asg_arn" {
   }
 }
 
+variable "gpu_asg_name" {
+  description = "Name of the same group, for LAB_ASG_NAME. Comes from 01-platform's output of the same name."
+  type        = string
+
+  validation {
+    condition     = can(regex("^[A-Za-z0-9_-]+$", var.gpu_asg_name))
+    error_message = "gpu_asg_name must be an Auto Scaling group name, not an ARN."
+  }
+}
+
+variable "gpu_max_size" {
+  description = "The most GPU instances the group allows, for LAB_AUTOSCALER_MAX_REPLICAS. Comes from 01-platform's output of the same name."
+  type        = number
+
+  validation {
+    condition     = var.gpu_max_size >= 1 && floor(var.gpu_max_size) == var.gpu_max_size
+    error_message = "gpu_max_size must be a whole number of at least 1."
+  }
+}
+
+variable "vllm_base_url" {
+  description = "Base URL of vLLM behind the internal load balancer, for LAB_VLLM_BASE_URL. Comes from 01-platform's output of the same name."
+  type        = string
+
+  validation {
+    condition     = can(regex("^http://[A-Za-z0-9.-]+:[0-9]+$", var.vllm_base_url))
+    error_message = "vllm_base_url must be http://<host>:<port> with no path."
+  }
+}
+
+variable "served_model_name" {
+  description = "Model name vLLM answers to, for LAB_VLLM_MODEL. Comes from 01-platform's output of the same name."
+  type        = string
+
+  validation {
+    condition     = can(regex("^[A-Za-z0-9._/-]+$", var.served_model_name))
+    error_message = "served_model_name may hold only letters, digits, dots, underscores, slashes and hyphens."
+  }
+}
+
+variable "vllm_max_model_len" {
+  description = "Longest sequence vLLM accepts, in tokens, for LAB_VLLM_MAX_MODEL_LEN. Comes from 01-platform's output of the same name."
+  type        = number
+
+  validation {
+    condition     = var.vllm_max_model_len >= 1 && floor(var.vllm_max_model_len) == var.vllm_max_model_len
+    error_message = "vllm_max_model_len must be a whole number of at least 1."
+  }
+}
+
 # ---------------------------------------------------------------------------
 # From 01-data
 # ---------------------------------------------------------------------------
@@ -88,6 +138,16 @@ variable "jobs_queue_arn" {
   }
 }
 
+variable "jobs_queue_url" {
+  description = "URL of the same queue, for LAB_JOB_QUEUE_URL. Comes from 01-data's output of the same name."
+  type        = string
+
+  validation {
+    condition     = can(regex("^https://[a-z0-9.-]+/[0-9]{12}/[A-Za-z0-9_.-]+$", var.jobs_queue_url))
+    error_message = "jobs_queue_url must be a single SQS queue URL: https://<host>/<account-id>/<name>."
+  }
+}
+
 variable "results_bucket_arn" {
   description = "ARN of the results bucket, with no object path. Comes from 01-data's output of the same name."
   type        = string
@@ -95,6 +155,16 @@ variable "results_bucket_arn" {
   validation {
     condition     = can(regex("^arn:aws[a-z-]*:s3:::[a-z0-9.-]+$", var.results_bucket_arn))
     error_message = "results_bucket_arn must be a single S3 bucket ARN with no object path or wildcards."
+  }
+}
+
+variable "results_bucket_name" {
+  description = "Name of the same bucket, for LAB_RESULTS_BUCKET. Comes from 01-data's output of the same name."
+  type        = string
+
+  validation {
+    condition     = can(regex("^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$", var.results_bucket_name))
+    error_message = "results_bucket_name must be a bucket name (3 to 63 lowercase letters, digits, dots and hyphens), not a URI or ARN."
   }
 }
 
@@ -165,19 +235,19 @@ variable "admission_exec_enabled" {
 }
 
 variable "admission_env" {
-  description = "Environment for admission containers: the deploy/env/aws-admission.env values. LAB_HTTP_HOST and LAB_HTTP_PORT are fixed and override any value given here."
+  description = "Environment for admission containers: the deploy/env/aws-admission.env values. ecs.tf sets the service's name, address, region, backend, queue and results bucket itself, and its values override any given here. With bedrock it must hold LAB_BEDROCK_MODEL_ID."
   type        = map(string)
   default     = {}
 }
 
 variable "worker_env" {
-  description = "Environment for worker containers: the deploy/env/aws-worker.env values."
+  description = "Environment for worker containers: the deploy/env/aws-worker.env values. ecs.tf sets the service's name, region, backend, queue and results bucket itself, and its values override any given here. With bedrock it must hold LAB_BEDROCK_MODEL_ID."
   type        = map(string)
   default     = {}
 }
 
 variable "autoscaler_env" {
-  description = "Environment for autoscaler containers: the deploy/env/aws-autoscaler.env values."
+  description = "Environment for autoscaler containers: the deploy/env/aws-autoscaler.env values. ecs.tf sets the service's name, region, backend, queue and actuator itself, and its values override any given here. With bedrock it must hold LAB_BEDROCK_MODEL_ID, which the settings check for every service."
   type        = map(string)
   default     = {}
 }

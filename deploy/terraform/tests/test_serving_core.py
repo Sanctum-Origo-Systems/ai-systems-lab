@@ -1,4 +1,4 @@
-"""Offline guards on the 01-data, 01-platform and 01-serving roots' .tf source: no terraform
+"""Offline guards on the 01-data, 01-platform and 01-app roots' .tf source: no terraform
 binary needed.
 
 test_serving_layers.py checks what the roots share and what passes between them.
@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 
 TERRAFORM = Path(__file__).resolve().parent.parent
-ROOT = TERRAFORM / "01-serving"
+ROOT = TERRAFORM / "01-app"
 DATA = TERRAFORM / "01-data"
 PLATFORM = TERRAFORM / "01-platform"
 BASE = TERRAFORM / "base"
@@ -214,8 +214,9 @@ def test_data_outputs_are_exactly_the_expected_names_and_values():
 
 def test_platform_outputs_are_exactly_the_expected_names_and_values():
     outputs = _strip_comments((PLATFORM / "outputs.tf").read_text())
-    # 01-serving uses the first six in place of the resources themselves. What it does with
-    # them is checked in test_serving_network.py and test_serving_iam.py.
+    # 01-app uses the first six in place of the resources themselves and the rest in the
+    # services' environments. What it does with them is checked in test_serving_network.py,
+    # test_serving_iam.py and test_serving_observability.py.
     expected = {
         "inference_backend": "var.inference_backend",
         "private_subnet_ids": "var.private_subnet_ids",
@@ -225,6 +226,9 @@ def test_platform_outputs_are_exactly_the_expected_names_and_values():
         "gpu_asg_arn": "aws_autoscaling_group.gpu.arn",
         "gpu_asg_name": "aws_autoscaling_group.gpu.name",
         "vllm_base_url": '"http://${aws_lb.admission.dns_name}:8000"',
+        "served_model_name": "var.served_model_name",
+        "vllm_max_model_len": "var.vllm_max_model_len",
+        "gpu_max_size": "var.gpu_max_size",
     }
     for name, value in expected.items():
         assert _attr(_block_body(outputs, rf'output\s+"{name}"'), "value") == value, name

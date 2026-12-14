@@ -188,8 +188,8 @@ run "rejects_desired_above_max_size" {
 run "policy_and_outputs_name_the_group" {
   command = apply
 
-  # The scaling policy is in 01-serving and takes its one resource from this output. The
-  # vllm_backend run in 01-serving's serving_iam.tftest.hcl checks the policy itself.
+  # The scaling policy is in 01-app and takes its one resource from this output. The
+  # vllm_backend run in 01-app's serving_iam.tftest.hcl checks the policy itself.
   assert {
     condition     = output.gpu_asg_arn == "arn:aws:autoscaling:us-east-1:111111111111:autoScalingGroup:0a1b2c3d-0000-4000-8000-000000000000:autoScalingGroupName/ai-systems-lab-01-gpu"
     error_message = "gpu_asg_arn, the scaling policy's only resource, must be the GPU Auto Scaling group's ARN."
@@ -203,5 +203,10 @@ run "policy_and_outputs_name_the_group" {
   assert {
     condition     = output.vllm_base_url == "http://internal-ai-systems-lab-01-admission.example.com:8000"
     error_message = "vllm_base_url must be plain HTTP to port 8000 on the load balancer's DNS name."
+  }
+
+  assert {
+    condition     = output.gpu_max_size == aws_autoscaling_group.gpu.max_size
+    error_message = "With vllm, gpu_max_size must be the group's own maximum."
   }
 }

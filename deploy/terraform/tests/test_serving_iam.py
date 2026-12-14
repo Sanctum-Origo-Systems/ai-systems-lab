@@ -15,7 +15,7 @@ from pathlib import Path
 import pytest
 
 TERRAFORM = Path(__file__).resolve().parent.parent
-ROOT = TERRAFORM / "01-serving"
+ROOT = TERRAFORM / "01-app"
 DATA = TERRAFORM / "01-data"
 PLATFORM = TERRAFORM / "01-platform"
 IAM = ROOT / "iam.tf"
