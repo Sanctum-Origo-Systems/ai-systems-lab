@@ -58,8 +58,8 @@ isolation = "worktree"   # each run gets its own worktree under ~/.autoloop/<has
 # rerun the tests. Survivors go into the next attempt's prompt and the PR review comment.
 mode = "changed-lines"
 # Tests only. verify.sh also runs ruff, which fails on many mutants and would count them as
-# caught. The 01 tests go first because they take about a second; the full suite takes 19.
-test_cmd = "uv run --locked pytest -q -x 01-inference-serving/tests && uv run --locked pytest -q -x"
+# caught. The stages being built go first, newest first; the full suite runs after them.
+test_cmd = "uv run --locked pytest -q -x 02-evals/tests 01-inference-serving/tests && uv run --locked pytest -q -x"
 max_mutants = 160        # mutants run in file order, so a low cap leaves later files untested
 timeout = 60             # a mutant that loops forever counts as caught after this many seconds
 # The merged 01 PRs replayed at 81-99%. Below the threshold on every attempt, the run fails.
@@ -74,4 +74,4 @@ mode = "off"
 [eval]
 fixup_ignore = ["uv.lock", "**/RESULTS.md"]
 # Longest matching prefix wins; anything else counts as "other".
-module_prefixes = ["lib/", "01-inference-serving/", "deploy/"]
+module_prefixes = ["lib/", "01-inference-serving/", "02-evals/", "deploy/"]

@@ -10,6 +10,8 @@
 !01-inference-serving/pyproject.toml
 !01-inference-serving/README.md
 !01-inference-serving/src
+# uv checks the lockfile against every workspace member, so the build needs this one file of 02.
+!02-evals/pyproject.toml
 
 # The last match wins, so these stay out even inside an allowed src/. Keep them at the end.
 **/.env*

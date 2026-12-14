@@ -10,6 +10,7 @@ import json
 import os
 import re
 import subprocess
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -353,6 +354,23 @@ def test_build_stage_installs_the_locked_package_with_the_pinned_uv(stages):
     ]
 
 
+def test_build_stage_has_the_metadata_of_every_workspace_member(stages):
+    """`uv sync --locked` fails when a member's pyproject.toml is missing from the context."""
+    copies = [line.split()[1:] for line in stages[0] if re.match(r"COPY (?!--)", line)]
+    assert copies == [
+        ["pyproject.toml", "uv.lock", "./"],
+        ["lib/", "lib/"],
+        ["01-inference-serving/", "01-inference-serving/"],
+        ["02-evals/pyproject.toml", "02-evals/"],
+    ]
+    root = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text())
+    for member in root["tool"]["uv"]["workspace"]["members"]:
+        assert [f"{member}/", f"{member}/"] in copies or [
+            f"{member}/pyproject.toml",
+            f"{member}/",
+        ] in copies, f"{member}/pyproject.toml isn't copied into the build stage"
+
+
 def test_final_stage_is_only_the_virtual_environment(stages):
     assert stages[-1][1:] == [
         "COPY --from=build /app/.venv /app/.venv",
@@ -381,6 +399,7 @@ ALLOWED = [
     "01-inference-serving/pyproject.toml",
     "01-inference-serving/README.md",
     "01-inference-serving/src",
+    "02-evals/pyproject.toml",
 ]
 
 
@@ -431,6 +450,8 @@ def test_dockerignore_keeps_private_files_out(directory, name):
         "01-inference-serving/compose.yaml",
         "01-inference-serving/tests/test_smoke.py",
         "01-inference-serving/src/lab_serving/__pycache__/settings.cpython-313.pyc",
+        "02-evals/README.md",
+        "02-evals/src/lab_evals/__main__.py",
     ],
 )
 def test_dockerignore_keeps_out_what_the_build_does_not_need(path):
@@ -446,6 +467,7 @@ def test_dockerignore_keeps_out_what_the_build_does_not_need(path):
         "lib/src/labkit/settings.py",
         "01-inference-serving/pyproject.toml",
         "01-inference-serving/src/lab_serving/admission/__main__.py",
+        "02-evals/pyproject.toml",
     ],
 )
 def test_dockerignore_lets_the_build_inputs_through(path):
