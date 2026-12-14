@@ -1,17 +1,32 @@
+import asyncio
+import inspect
 import io
 import json
 import logging
 import os
 import re
+import threading
+import time
 
 import labkit
 import pytest
 from labkit import log, tracing
-from labkit.tracing import TraceIdFilter, configure_tracing, current_trace_id
+from labkit.tracing import (
+    TraceIdFilter,
+    configure_tracing,
+    current_trace_id,
+    shutdown_tracing,
+    start_span,
+)
 from opentelemetry import trace
+from opentelemetry.context import Context
+from opentelemetry.sdk.trace import TracerProvider
+from opentelemetry.sdk.trace.export import BatchSpanProcessor
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+from opentelemetry.trace import StatusCode
 
 TRACE_ID = re.compile(r"^[0-9a-f]{32}$")
+SECRET = "fictitious secret detail"
 
 
 @pytest.fixture(autouse=True)
@@ -249,3 +264,127 @@ def test_public_exports():
         "serve_from_settings",
     ]:
         assert hasattr(labkit, name), name
+
+
+# --- shutdown_tracing ---
+
+
+class StubProvider:
+    """Runs a function as its shutdown() and keeps the thread it ran on."""
+
+    def __init__(self, shutdown):
+        self._shutdown = shutdown
+        self.thread = None
+
+    def shutdown(self):
+        self.thread = threading.current_thread()
+        self._shutdown()
+
+
+def test_shutdown_sends_the_queued_spans():
+    exporter = InMemorySpanExporter()
+    provider = TracerProvider()
+    provider.add_span_processor(BatchSpanProcessor(exporter))
+    with provider.get_tracer("test").start_as_current_span("last"):
+        pass
+
+    shutdown_tracing(provider)
+
+    assert [span.name for span in exporter.get_finished_spans()] == ["last"]
+
+
+def test_shutdown_returns_once_its_timeout_has_passed(caplog):
+    release = threading.Event()
+    # The wait's own timeout only stops a broken test from hanging.
+    provider = StubProvider(lambda: release.wait(5))
+    started = time.monotonic()
+    try:
+        shutdown_tracing(provider, timeout_s=0.02)
+        elapsed = time.monotonic() - started
+        assert provider.thread.is_alive()
+        assert provider.thread.daemon  # So it can't keep the process alive.
+    finally:
+        release.set()
+    assert 0.01 < elapsed < 2
+    assert [record.getMessage() for record in caplog.records] == ["tracing shutdown timed out"]
+
+
+def test_shutdown_waits_5_seconds_by_default():
+    assert inspect.signature(shutdown_tracing).parameters["timeout_s"].default == 5.0
+
+
+def test_shutdown_swallows_an_exception_and_logs_only_its_type(caplog):
+    def fail():
+        raise RuntimeError(SECRET)
+
+    provider = StubProvider(fail)
+    shutdown_tracing(provider)
+    assert provider.thread is not None
+    [record] = caplog.records
+    assert record.error_type == "RuntimeError"
+    assert SECRET not in f"{vars(record)}"
+
+
+def test_shutdown_does_not_raise_if_no_thread_can_start(monkeypatch):
+    def refuse(thread):
+        raise RuntimeError("can't start new thread")
+
+    provider = StubProvider(lambda: None)
+    monkeypatch.setattr(threading.Thread, "start", refuse)
+    shutdown_tracing(provider)
+    assert provider.thread is None
+
+
+def test_shutdown_accepts_none_and_starts_no_thread(monkeypatch):
+    started = []
+    monkeypatch.setattr(threading.Thread, "start", started.append)
+    shutdown_tracing(None)
+    assert started == []
+
+
+def test_shutdown_tracing_is_public():
+    assert labkit.shutdown_tracing is shutdown_tracing
+    assert "shutdown_tracing" in labkit.__all__
+
+
+# --- start_span ---
+
+
+@pytest.mark.parametrize(
+    ("error", "status"),
+    [
+        (ValueError(SECRET), (StatusCode.ERROR, "ValueError")),
+        (KeyboardInterrupt(SECRET), (StatusCode.ERROR, "KeyboardInterrupt")),
+        (asyncio.CancelledError(SECRET), (StatusCode.UNSET, None)),
+    ],
+)
+def test_start_span_keeps_an_exceptions_type_and_never_its_message(error, status):
+    exporter = InMemorySpanExporter()
+    provider = configure_tracing("svc", exporter=exporter, set_global=False)
+
+    with pytest.raises(type(error)), start_span(provider.get_tracer("test"), "step"):
+        raise error
+
+    [span] = exporter.get_finished_spans()
+    assert (span.status.status_code, span.status.description) == status
+    assert span.events == ()
+    assert SECRET not in span.to_json()
+    provider.shutdown()
+
+
+def test_start_span_nests_unless_it_gets_an_empty_context():
+    exporter = InMemorySpanExporter()
+    provider = configure_tracing("svc", exporter=exporter, set_global=False)
+    tracer = provider.get_tracer("test")
+
+    with start_span(tracer, "outer", start_time=123) as outer:
+        with start_span(tracer, "child"):
+            pass
+        with start_span(tracer, "root", context=Context()):
+            pass
+
+    spans = {span.name: span for span in exporter.get_finished_spans()}
+    assert spans["child"].parent == outer.get_span_context()
+    assert spans["root"].parent is None
+    assert spans["outer"].start_time == 123
+    provider.shutdown()

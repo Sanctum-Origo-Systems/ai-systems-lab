@@ -18,6 +18,7 @@ from labkit.objectstore_s3 import S3ObjectStore, s3_client
 from labkit.queue import InMemoryQueue, Queue
 from labkit.queue_sqs import SqsQueue, sqs_client
 from labkit.settings import SettingsError
+from opentelemetry import trace
 from prometheus_client import CollectorRegistry
 
 from lab_serving.admission.app import create_app
@@ -174,7 +175,12 @@ def build_object_store(settings: ServingSettings) -> ObjectStore:
 
 
 def build_worker(
-    settings: ServingSettings, backend: InferenceBackend, clock: Clock, registry: CollectorRegistry
+    settings: ServingSettings,
+    backend: InferenceBackend,
+    clock: Clock,
+    registry: CollectorRegistry,
+    *,
+    tracer: trace.Tracer | None = None,
 ) -> Worker:
     """A worker on the configured queue and store. It registers its metric on registry."""
     return Worker(
@@ -183,6 +189,7 @@ def build_worker(
         backend,
         clock,
         registry,
+        tracer=tracer,
     )
 
 
