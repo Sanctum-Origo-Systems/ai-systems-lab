@@ -212,7 +212,7 @@ def growing(total: int, clients: int = 16, prompt: int = 800) -> Level:
             Load(
                 f"total-{total}",
                 t.engine,
-                count_prompts(clients, total - prompt, rng, filler=prompt - 48),
+                count_prompts(clients, total - prompt, rng, filler=max(1, prompt - 48)),
                 clients,
                 clients,
             )
@@ -355,6 +355,12 @@ def experiments() -> dict[str, list[Arm]]:
         "preemption": [
             Arm("seqs-16", [growing(2300), growing(3100)], engine={"max_num_seqs": "16"})
         ],
+        "cache-per-request": [
+            Arm(
+                "one-request",
+                [growing(total, clients=1, prompt=64) for total in (700, 1500, 2300, 3100)],
+            )
+        ],
         "batching": [
             Arm(
                 name,
@@ -362,10 +368,11 @@ def experiments() -> dict[str, list[Arm]]:
                 engine={"max_num_batched_tokens": tokens, "chunked": chunked},
             )
             for name, tokens, chunked in (
+                # No arm without chunking: with prefix caching on, vLLM 0.31.0 doesn't start
+                # for a model with fixed-state layers unless prompts can be chunked.
                 ("2048-chunked", "2048", "1"),
                 ("512-chunked", "512", "1"),
                 ("8192-chunked", "8192", "1"),
-                ("8192-unchunked", "8192", "0"),
             )
         ],
     }
