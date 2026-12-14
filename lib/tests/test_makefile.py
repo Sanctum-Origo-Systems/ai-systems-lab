@@ -270,6 +270,7 @@ def test_the_vllm_profile_follows_the_file_not_the_name(
         "*",
         "local-fake",
         "$(shell touch pwned)",
+        "$(WS:01=fake)",  # One word, which make would expand to "fake".
         "'; touch pwned; '",
     ],
 )

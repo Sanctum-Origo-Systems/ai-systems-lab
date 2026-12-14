@@ -143,7 +143,7 @@ make down WS=01
 
 That also stops the shared datastores. Their volumes stay, so stored results survive, but
 ElasticMQ keeps its messages in memory and loses them. `make clean WS=01` deletes the volumes
-too.
+too. Every workstream shares them, so that also deletes what is in the local Postgres.
 
 - **One image.** `services/serving/Dockerfile` installs the locked dependencies in a build
   stage and copies only the virtual environment into the final one, so the image has no uv and
