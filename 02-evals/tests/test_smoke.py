@@ -1,10 +1,13 @@
 import importlib
 import re
-from importlib.metadata import PackageNotFoundError, requires, version
+import tomllib
+from importlib.metadata import requires, version
+from pathlib import Path
 
 import lab_evals
 import pytest
 
+REPO_ROOT = Path(__file__).resolve().parents[2]
 SUBPACKAGES = ["commands", "scorers"]
 
 
@@ -24,12 +27,15 @@ def test_subpackage_imports(name):
     assert module.__file__ is not None, f"lab_evals/{name}/__init__.py is missing"
 
 
-def test_langfuse_is_an_extra_and_not_installed_by_default():
+def test_langfuse_is_an_extra_that_the_default_environment_leaves_out():
+    """Checks what is declared, not what is installed: uploading a run leaves the extra behind."""
     lines = [line for line in requires("lab-evals") or [] if line.startswith("langfuse")]
     assert len(lines) == 1
     assert re.search(r"extra == ['\"]langfuse['\"]", lines[0])
-    with pytest.raises(PackageNotFoundError):
-        version("langfuse")
+    root = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text())
+    everything = [*root["project"]["dependencies"], *root["dependency-groups"]["dev"]]
+    assert "lab-evals" in everything
+    assert not [line for line in everything if "langfuse" in line]
 
 
 @pytest.mark.anyio
