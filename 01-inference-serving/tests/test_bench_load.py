@@ -116,6 +116,11 @@ def test_filler_sets_the_number_of_words():
     assert prompt.size == "long"
 
 
+def test_spread_varies_the_length_of_the_answers_within_its_bounds():
+    lengths = {p.max_tokens for p in count_prompts(400, 128, random.Random(1), spread=96)}
+    assert (min(lengths), max(lengths)) == (32, 224)
+
+
 def test_shared_prefix_prompts_share_only_the_prefix():
     made = shared_prefix_prompts(5, 300, 20, 16, random.Random(1))
     assert len({p.system_prompt for p in made}) == 1

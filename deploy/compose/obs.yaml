@@ -131,6 +131,9 @@ services:
   dcgm-exporter:
     image: nvcr.io/nvidia/k8s/dcgm-exporter:4.8.0-4.10.0@sha256:6cb85cec88759cd5c71565db2dc9b77588ab3a43981bdc87ac5258589bdee1ed
     profiles: ["obs-gpu"]
+    environment:
+      # The image asks to watch every MIG slice, which needs a privileged container.
+      NVIDIA_MIG_MONITOR_DEVICES: ""
     user: "10001:10001"
     read_only: true
     cap_drop: [ALL]

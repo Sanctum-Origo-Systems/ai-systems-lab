@@ -45,16 +45,25 @@ def _count(rng: random.Random) -> str:
 
 
 def count_prompts(
-    n: int, max_tokens: int, rng: random.Random, filler: int = 12, name: str = "count"
+    n: int,
+    max_tokens: int,
+    rng: random.Random,
+    filler: int = 12,
+    name: str = "count",
+    spread: int = 0,
 ) -> list[Prompt]:
-    """n prompts, each with its own filler words and an answer that reaches max_tokens."""
+    """n prompts, each with its own filler words and an answer that reaches max_tokens.
+
+    Answers of one length end together, so the clients come back in waves. ``spread`` moves
+    each max_tokens by up to that much either way, which breaks the waves up.
+    """
     return [
         Prompt(
             id=f"{name}-{i}",
             size="short" if filler < 100 else "long",
             system_prompt=words(filler, rng),
             prompt=_count(rng),
-            max_tokens=max_tokens,
+            max_tokens=max_tokens + (rng.randint(-spread, spread) if spread else 0),
         )
         for i in range(n)
     ]

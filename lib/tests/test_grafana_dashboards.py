@@ -27,9 +27,9 @@ METRICS = {
     "vllm:kv_cache_usage_perc",
     "vllm:num_preemptions_total",
     "vllm:generation_tokens_total",
-    "DCGM_FI_DEV_POWER_USAGE",
-    "DCGM_FI_DEV_GPU_TEMP",
-    "DCGM_FI_DEV_GPU_UTIL",
+    "DCGM_FI_DEV_BOARD_POWER_WATTS",
+    "DCGM_FI_DEV_GPU_TEMP_CELSIUS",
+    "DCGM_FI_DEV_GPU_UTIL_RATIO",
 }
 
 
@@ -126,6 +126,9 @@ def test_the_gpu_exporter_has_its_own_profile_and_few_rights(obs):
     assert exporter["user"] == "10001:10001"
     assert exporter["read_only"] is True
     assert exporter["cap_drop"] == ["ALL"]
+    assert not exporter.get("privileged")
+    # With the image's own value the container doesn't start without privileges.
+    assert exporter["environment"]["NVIDIA_MIG_MONITOR_DEVICES"] == ""
     assert exporter["security_opt"] == ["no-new-privileges:true"]
     assert exporter.get("cpus") and exporter.get("mem_limit")
     [device] = exporter["deploy"]["resources"]["reservations"]["devices"]

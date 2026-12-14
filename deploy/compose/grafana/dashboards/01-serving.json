@@ -450,7 +450,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "max(DCGM_FI_DEV_POWER_USAGE)",
+          "expr": "max(DCGM_FI_DEV_BOARD_POWER_WATTS)",
           "legendFormat": "draw"
         }
       ],
@@ -483,7 +483,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "max(DCGM_FI_DEV_GPU_TEMP)",
+          "expr": "max(DCGM_FI_DEV_GPU_TEMP_CELSIUS)",
           "legendFormat": "core"
         }
       ],
@@ -516,13 +516,13 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "max(DCGM_FI_DEV_GPU_UTIL)",
+          "expr": "max(DCGM_FI_DEV_GPU_UTIL_RATIO)",
           "legendFormat": "busy"
         }
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "percent"
+          "unit": "percentunit"
         },
         "overrides": []
       },

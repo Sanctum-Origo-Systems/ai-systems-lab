@@ -68,8 +68,9 @@ class Level:
     duration_s: float | None = None
     drain: bool = False
     """Cut every request off at the end and time how long the engine keeps running them."""
-    diagnose: bool = False
-    """Ask the dashboard's "Likely cause" query what it saw. Needs ``make up WS=00 OBS=1``."""
+    diagnose_after_s: float | None = None
+    """Ask the dashboard's "Likely cause" query what it showed from then on. This needs
+    ``make up WS=00 OBS=1``. The query looks back a minute, so use at least 60."""
 
 
 @dataclass(frozen=True)
@@ -128,14 +129,14 @@ def direct(clients: int, requests: int, max_tokens: int, filler: int = 12) -> Le
     )
 
 
-def through(clients: int, requests: int, max_tokens: int, filler: int = 12) -> Level:
+def through(clients: int, requests: int, max_tokens: int, spread: int = 0) -> Level:
     return Level(
         clients,
         lambda t, rng: [
             Load(
                 "service",
                 t.service("demo-a", "interactive"),
-                count_prompts(requests, max_tokens, rng, filler),
+                count_prompts(requests, max_tokens, rng, spread=spread),
                 clients,
                 requests,
             )
@@ -157,7 +158,7 @@ def prompt_set(clients: int, via_service: bool) -> Level:
 def light_and_heavy(heavy: int) -> Level:
     def loads(t: Targets, rng: random.Random) -> list[Load]:
         light = Load(
-            "light", t.service("demo-light", "interactive"), count_prompts(40, 128, rng), 2, 40
+            "light", t.service("demo-light", "interactive"), count_prompts(12, 128, rng), 2, 12
         )
         other = Load(
             "heavy",
@@ -176,9 +177,9 @@ def interactive_over_batch(batch: int) -> Level:
             Load(
                 "interactive",
                 t.service("demo-a", "interactive"),
-                count_prompts(48, 128, rng),
+                count_prompts(24, 128, rng),
                 4,
-                48,
+                24,
             )
         ]
         if batch:
@@ -193,7 +194,8 @@ def streams_and_long_prompts(long_clients: int) -> Level:
     """4 clients that mostly decode, beside clients whose prompts are about 3,000 tokens."""
 
     def loads(t: Targets, rng: random.Random) -> list[Load]:
-        steady = Load("steady", t.engine, count_prompts(12, 512, rng), 4, 12)
+        # Short answers, because a stream gets only a few tokens per long prompt.
+        steady = Load("steady", t.engine, count_prompts(8, 96, rng), 4, 8)
         if not long_clients:
             return [steady]
         prompts = count_prompts(200, 32, rng, filler=2950, name="long")
@@ -225,9 +227,9 @@ def prefix_load(prefix: int, ending: int, name: str, clients: int = 1) -> Level:
             Load(
                 name,
                 t.engine,
-                shared_prefix_prompts(12, prefix, ending, 16, rng, name),
+                shared_prefix_prompts(8, prefix, ending, 16, rng, name),
                 clients,
-                12,
+                8,
             )
         ],
     )
@@ -250,17 +252,20 @@ def walk_away(clients: int) -> Level:
     )
 
 
-def fault(loads: Callable[[Targets, random.Random], list[Load]], clients: int) -> list[Level]:
-    """Three minutes of a fault after 90 quiet seconds, so no fault colours the next one."""
+def fault(
+    loads: Callable[[Targets, random.Random], list[Load]], clients: int, build_up_s: float = 60
+) -> list[Level]:
+    """A fault after 90 quiet seconds, so none colours the next one. Once it has built up,
+    the dashboard is read for two minutes."""
     return [
-        Level(0, lambda t, rng: [], duration_s=90, diagnose=True),
-        Level(clients, loads, duration_s=180, diagnose=True),
+        Level(0, lambda t, rng: [], duration_s=90, diagnose_after_s=60),
+        Level(clients, loads, duration_s=build_up_s + 120, diagnose_after_s=build_up_s),
     ]
 
 
 def faults() -> list[Arm]:
     def out_of_cache(t: Targets, rng: random.Random) -> list[Load]:
-        prompts = count_prompts(64, 800, rng, filler=6150, name="huge")
+        prompts = count_prompts(64, 1500, rng, filler=5400, name="huge")
         return [Load("huge", t.engine, prompts, 16)]
 
     def sequence_cap(t: Targets, rng: random.Random) -> list[Load]:
@@ -273,7 +278,8 @@ def faults() -> list[Arm]:
         ]
 
     return [
-        Arm("out-of-cache", fault(out_of_cache, 16)),
+        # 8 prompts of 5,600 tokens take minutes to read at the 276 tokens/s measured here.
+        Arm("out-of-cache", fault(out_of_cache, 16, build_up_s=240)),
         Arm("sequence-cap", fault(sequence_cap, 32)),
         Arm("long-prompts", fault(long_prompts, 5)),
     ]
@@ -285,6 +291,7 @@ CONTROL = {"LAB_DISPATCH_CONCURRENCY": "64", "LAB_ADMISSION_MAX_WAITING": "4"}
 def experiments() -> dict[str, list[Arm]]:
     overload = [through(c, 64, 128) for c in (8, 16, 32, 64)]
     sizes = {1: 8, 4: 16, 8: 32, 16: 48}
+    waves_broken_up = [through(32, 96, 128, spread=96)]
     prefix = [
         prefix_load(2950, 8, "3000-short-ending"),
         prefix_load(2950, 330, "3000-long-ending"),
@@ -313,6 +320,20 @@ def experiments() -> dict[str, list[Arm]]:
                 | {"LAB_ADMISSION_POLICY": "token_budget", "LAB_TOKEN_BUDGET_CONCURRENCY": "12"},
             ),
         ],
+        "overload-mixed-lengths": [
+            Arm("off", waves_broken_up, OPEN),
+            Arm(
+                "engine-metrics",
+                waves_broken_up,
+                CONTROL | {"LAB_ADMISSION_POLICY": "engine_metrics"},
+            ),
+            Arm(
+                "token-budget-12",
+                waves_broken_up,
+                CONTROL
+                | {"LAB_ADMISSION_POLICY": "token_budget", "LAB_TOKEN_BUDGET_CONCURRENCY": "12"},
+            ),
+        ],
         "fairness": [
             Arm("slots-8", [light_and_heavy(32)], OPEN | {"LAB_DISPATCH_CONCURRENCY": "8"}),
             Arm("slots-64", [light_and_heavy(32)], OPEN),
@@ -326,9 +347,9 @@ def experiments() -> dict[str, list[Arm]]:
         ],
         "disconnect": [Arm("slots-64", [walk_away(16)])],
         "diagnosis": faults(),
-        "prefix": [Arm("on", prefix), Arm("off", prefix, engine={"prefix": "0"})],
+        "prefix": [Arm("off", prefix, engine={"prefix": "0"}), Arm("on", prefix)],
         "max-num-seqs": [
-            Arm(f"seqs-{n}", [direct(32, 64, 256)], engine={"max_num_seqs": str(n)})
+            Arm(f"seqs-{n}", [direct(32, 48, 256)], engine={"max_num_seqs": str(n)})
             for n in (8, 4, 24, 16)
         ],
         "preemption": [
@@ -433,9 +454,10 @@ async def run_level(
         )
         if level.drain:
             seen["drained_s"] = await drain_time(url, clock)
-    if level.diagnose:
-        # The query looks back a minute, so the first minute still shows what came before.
-        seen["likely_cause"] = await ask_dashboard(started + 60, started + elapsed)
+    if level.diagnose_after_s is not None:
+        seen["likely_cause"] = await ask_dashboard(
+            started + level.diagnose_after_s, started + elapsed
+        )
     return [
         {"load": name, **level_stats(level.clients, found, elapsed), "monitor": seen}
         for name, found in (records or {"quiet": []}).items()
