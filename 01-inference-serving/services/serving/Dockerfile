@@ -13,6 +13,8 @@ COPY pyproject.toml uv.lock ./
 # .dockerignore reduces these two to pyproject.toml, README.md and src/.
 COPY lib/ lib/
 COPY 01-inference-serving/ 01-inference-serving/
+# Not installed: `uv sync --locked` fails if the metadata of a workspace member is missing.
+COPY 02-evals/pyproject.toml 02-evals/
 RUN uv sync --locked --package lab-serving --no-dev --no-editable
 
 # Same base, so the virtual environment's link to the interpreter still works.
