@@ -29,19 +29,19 @@ def all_loads(arm):
 
 def test_engine_args_come_after_the_model_s_own_and_name_every_setting():
     assert exp.engine_args(exp.ENGINE, "--own=1") == (
-        "--own=1 --max-num-batched-tokens=2048 --enable-chunked-prefill --enable-prefix-caching"
+        "--own=1 --enable-chunked-prefill --enable-prefix-caching"
     )
-    other = exp.ENGINE | {"max_num_batched_tokens": "8192", "chunked": "0", "prefix": "0"}
-    assert exp.engine_args(other, "") == (
-        "--max-num-batched-tokens=8192 --no-enable-chunked-prefill --no-enable-prefix-caching"
-    )
+    other = exp.ENGINE | {"chunked": "0", "prefix": "0"}
+    assert exp.engine_args(other, "") == ("--no-enable-chunked-prefill --no-enable-prefix-caching")
 
 
 def test_stack_env_sets_the_engine_and_the_admission_service(monkeypatch):
     monkeypatch.setenv("LAB_ENGINE_EXTRA_ARGS", "--own=1")
-    env = exp.stack_env(exp.Arm("a", [], {"LAB_X": "1"}, {"max_num_seqs": "16"}))
-    assert env["LAB_ENGINE_MAX_NUM_SEQS"] == "16"
-    assert env["LAB_ENGINE_EXTRA_ARGS"].startswith("--own=1 --max-num-batched-tokens=2048")
+    engine = {"max_num_seqs": "5", "max_num_batched_tokens": "512"}
+    env = exp.stack_env(exp.Arm("a", [], {"LAB_X": "1"}, engine))
+    assert env["LAB_ENGINE_MAX_NUM_SEQS"] == "5"
+    assert env["LAB_ENGINE_MAX_NUM_BATCHED_TOKENS"] == "512"
+    assert env["LAB_ENGINE_EXTRA_ARGS"].startswith("--own=1 --enable-chunked-prefill")
     assert env["LAB_X"] == "1"
 
 

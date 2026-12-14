@@ -1,7 +1,7 @@
-"""The vllm service of compose.yaml and its image: pinned, hardened and free of a model choice.
+"""The vllm service of compose.yaml, its preset and the model it serves: pinned and hardened.
 
-As in test_compose_serving.py, nothing here builds or runs a container. `docker compose
-config` only parses, and the Dockerfile is read as text.
+As in test_compose_serving.py, nothing here runs a container. `docker compose config` only
+parses.
 """
 
 import json
@@ -11,11 +11,13 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from lab_serving.bench import experiments
 from lab_serving.settings import ServingSettings
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 COMPOSE_FILE = "01-inference-serving/compose.yaml"
-DOCKERFILE = REPO_ROOT / "01-inference-serving" / "services" / "vllm" / "Dockerfile"
+MODEL_FILES = REPO_ROOT / "01-inference-serving" / "services" / "vllm" / "qwen3.5-9b.sha256"
+README = REPO_ROOT / "01-inference-serving" / "README.md"
 GPU_PRESET = "deploy/env/local-gpu.env"
 VLLM_IMAGE = (
     "vllm/vllm-openai@sha256:c1c9f6fd5c109ba7f0546a59f5b2f15fb87f64c77782e90a27b648b42a8e67c3"
@@ -80,8 +82,7 @@ def test_it_publishes_nothing_and_shares_only_the_lab_network(vllm):
 
 
 def test_it_is_hardened(vllm):
-    assert vllm["image"] == "ai-systems-lab/vllm:local"
-    assert vllm["pull_policy"] == "never"
+    assert vllm["image"] == VLLM_IMAGE
     assert vllm["user"] == "10001:10001"
     assert vllm["read_only"] is True
     assert vllm["cap_drop"] == ["ALL"]
@@ -113,56 +114,57 @@ def test_it_is_healthy_only_when_health_answers(vllm):
 
 
 def test_it_never_goes_online_for_a_model(vllm):
-    assert vllm["environment"] == {"HF_HUB_OFFLINE": "1", "VLLM_NO_USAGE_STATS": "1"}
-
-
-def test_every_mount_is_read_only_and_is_never_created(vllm):
-    assert set(mounts(vllm)) == {"/models/model.gguf", "/models/config", "/projector.gguf"}
-    for mount in vllm["volumes"]:
-        assert mount["type"] == "bind"
-        assert mount["read_only"] is True
-        assert not mount["bind"].get("create_host_path")
-
-
-def test_a_missing_path_names_its_variable(vllm):
-    # Not `:?`: that would fail the other backends too, which read the same file.
-    sources = {target: mount["source"] for target, mount in mounts(vllm).items()}
-    assert sources == {
-        "/models/model.gguf": "/set-LAB_ENGINE_WEIGHTS-in-.env",
-        "/models/config": "/set-LAB_ENGINE_CONFIG_DIR-in-.env",
-        "/projector.gguf": "/dev/null",
+    assert vllm["environment"] == {
+        "HF_HUB_OFFLINE": "1",
+        "HOME": "/tmp",
+        "VLLM_NO_USAGE_STATS": "1",
     }
 
 
-def test_the_model_comes_from_the_environment(tmp_path):
+def test_the_model_is_one_read_only_mount_that_is_never_created(vllm):
+    # Not `:?` for a missing path: that would fail the other backends too.
+    [(target, mount)] = mounts(vllm).items()
+    assert (target, mount["source"]) == ("/models/model", "/set-LAB_ENGINE_MODEL_DIR-in-.env")
+    assert mount["type"] == "bind"
+    assert mount["read_only"] is True
+    assert not mount["bind"].get("create_host_path")
+
+
+def test_the_preset_serves_text_without_thinking_at_the_measured_limits(vllm):
+    assert vllm["command"] == [
+        "/models/model",
+        "--served-model-name=qwen3.5-9b",
+        "--language-model-only",
+        "--default-chat-template-kwargs.enable_thinking=false",
+        "--max-model-len=8192",
+        "--max-num-seqs=16",
+        "--max-num-batched-tokens=2048",
+        "--gpu-memory-utilization=0.92",
+    ]
+
+
+def test_every_limit_can_be_changed_in_the_environment(tmp_path):
     env_file = with_lines(
         tmp_path,
         "LAB_VLLM_MODEL=lab-fictional-other",
         "LAB_VLLM_MAX_MODEL_LEN=4096",
-        "LAB_ENGINE_WEIGHTS=/example/weights.gguf",
-        "LAB_ENGINE_CONFIG_DIR=/example/config",
-        "LAB_ENGINE_PROJECTOR=/example/projector.gguf",
+        "LAB_ENGINE_MODEL_DIR=/example/model",
         "LAB_ENGINE_MAX_NUM_SEQS=3",
+        "LAB_ENGINE_MAX_NUM_BATCHED_TOKENS=512",
         "LAB_ENGINE_GPU_MEMORY_UTILIZATION=0.5",
-        "LAB_ENGINE_EXTRA_ARGS=--first --second.key=/projector.gguf",
+        "LAB_ENGINE_EXTRA_ARGS=--first --second.key=value",
     )
     vllm = render(GPU_PRESET, env_file)["vllm"]
-    assert vllm["command"] == [
-        "/models/model.gguf",
-        "--hf-config-path=/models/config",
-        "--tokenizer=/models/config",
-        "--served-model-name=lab-fictional-other",
-        "--max-model-len=4096",
-        "--max-num-seqs=3",
-        "--gpu-memory-utilization=0.5",
-        "--first",
-        "--second.key=/projector.gguf",
+    assert [flag(vllm, name) for name in ("served-model-name", "max-model-len")] == [
+        "lab-fictional-other",
+        "4096",
     ]
-    assert {target: mount["source"] for target, mount in mounts(vllm).items()} == {
-        "/models/model.gguf": "/example/weights.gguf",
-        "/models/config": "/example/config",
-        "/projector.gguf": "/example/projector.gguf",
-    }
+    assert flag(vllm, "max-num-seqs") == "3"
+    assert flag(vllm, "max-num-batched-tokens") == "512"
+    assert flag(vllm, "gpu-memory-utilization") == "0.5"
+    # Last, so they can override the arguments above.
+    assert vllm["command"][-2:] == ["--first", "--second.key=value"]
+    assert mounts(vllm)["/models/model"]["source"] == "/example/model"
 
 
 @pytest.mark.parametrize("name", ["admission", "worker"])
@@ -180,49 +182,32 @@ def test_the_preset_lets_vllms_own_queue_fill(services, vllm):
     assert slots >= int(flag(vllm, "max-num-seqs")) + max_waiting
 
 
-# --- Dockerfile -----------------------------------------------------------------------------
+def test_the_admission_cap_is_what_vllm_runs_plus_a_few_waiting(services, vllm):
+    """A cap far above it queues in vLLM, and one below it leaves the GPU idle (RESULTS.md)."""
+    cap = int(services["admission"]["environment"]["LAB_TOKEN_BUDGET_CONCURRENCY"])
+    max_waiting = ServingSettings.model_fields["admission_max_waiting"].default
+    assert cap == int(flag(vllm, "max-num-seqs")) + max_waiting == experiments.CAP
 
 
-@pytest.fixture(scope="module")
-def instructions() -> list[str]:
-    """The Dockerfile's instructions, one per line, without comments."""
-    text = re.sub(r"^\s*#.*\n", "", DOCKERFILE.read_text(), flags=re.M).replace("\\\n", " ")
-    return [" ".join(line.split()) for line in text.splitlines() if line.strip()]
+def test_the_experiments_start_from_the_preset(vllm):
+    assert flag(vllm, "max-num-seqs") == experiments.ENGINE["max_num_seqs"]
+    assert flag(vllm, "max-num-batched-tokens") == experiments.ENGINE["max_num_batched_tokens"]
 
 
-def test_both_stages_start_from_the_pinned_vllm(instructions):
-    assert instructions[0] == f"ARG VLLM_IMAGE={VLLM_IMAGE}"
-    assert [line for line in instructions if line.startswith("FROM ")] == [
-        "FROM ${VLLM_IMAGE} AS build",
-        "FROM ${VLLM_IMAGE}",
-    ]
+# --- the model ------------------------------------------------------------------------------
 
 
-def test_every_download_is_pinned_and_checked(instructions):
-    downloads = [line.split() for line in instructions if line.startswith("ADD ")]
-    assert len(downloads) == 2
-    [check] = [line for line in instructions if "sha256sum" in line]
-    assert "| sha256sum --check --strict &&" in check
-    for _, url, path in downloads:
-        assert url.startswith("https://")
-        assert re.search(rf'"[0-9a-f]{{64}} {re.escape(path)}"', check)
-    assert re.search(r"/vllm-gguf-plugin/tar\.gz/[0-9a-f]{40}$", downloads[0][1])
-    installs = " ".join(line for line in instructions if "uv pip install" in line)
-    assert re.findall(r'"([a-z]+)==[\d.]+"', installs) == ["setuptools", "wheel"]
+def test_the_readme_names_the_pinned_model():
+    [source] = re.findall(r"^# source: (\S+)$", MODEL_FILES.read_text(), re.M)
+    repository, revision = source.split("/resolve/")
+    assert repository == "https://huggingface.co/Qwen/Qwen3.5-9B"
+    assert re.fullmatch(r"[0-9a-f]{40}", revision)
+    assert revision in README.read_text()
 
 
-def test_the_final_stage_installs_offline_and_drops_root(instructions):
-    assert instructions[instructions.index("FROM ${VLLM_IMAGE}") + 1 :] == [
-        "COPY --from=build /wheels/ /wheels/",
-        "RUN uv pip install --system --break-system-packages --no-deps --no-index /wheels/*.whl",
-        "ENV HOME=/tmp",
-        "USER 10001:10001",
-    ]
-
-
-def test_dockerfile_needs_no_buildkit():
-    text = DOCKERFILE.read_text()
-    assert "--mount" not in text
-    assert "--checksum" not in text
-    assert "<<" not in text
-    assert not re.search(r"^#\s*syntax\s*=", text, re.M)
+def test_the_model_is_complete():
+    """Weights, config, tokenizer and chat template. Without the last, thinking stays on."""
+    names = {line.split()[1] for line in MODEL_FILES.read_text().splitlines() if line[0] != "#"}
+    shards = {f"model.safetensors-0000{n}-of-00004.safetensors" for n in range(1, 5)}
+    others = {"config.json", "tokenizer.json", "chat_template.jinja"}
+    assert shards | {"model.safetensors.index.json"} | others <= names

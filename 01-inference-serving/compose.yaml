@@ -129,45 +129,38 @@ services:
     cpus: 0.5
     mem_limit: 256m
 
-  # vLLM on this machine's GPU. `make up WS=01 BACKEND=gpu` adds this profile. Which model it
-  # serves is set in .env only; README.md lists the variables. Compose reads this block for the
-  # other backends too, so a missing path has a placeholder instead of failing them all. With
-  # create_host_path off, starting vLLM then fails with the variable's name in the message.
+  # vLLM on this machine's GPU. `make up WS=01 BACKEND=gpu` adds this profile. The preset
+  # deploy/env/local-gpu.env names the model and its limits, and .env says where its files are.
+  # Compose reads this block for the other backends too, so a missing path has a placeholder
+  # instead of failing them all. With create_host_path off, starting vLLM then fails with the
+  # variable's name in the message.
   vllm:
-    image: ai-systems-lab/vllm:local
-    pull_policy: never
+    # v0.31.0, built for CUDA 13.0, which driver 580 supports.
+    image: vllm/vllm-openai@sha256:c1c9f6fd5c109ba7f0546a59f5b2f15fb87f64c77782e90a27b648b42a8e67c3
     profiles: ["vllm"]
     # A string, because LAB_ENGINE_EXTRA_ARGS holds several arguments. Compose splits it like a
-    # shell would but runs no shell. The image's entrypoint is `vllm serve`.
+    # shell would but runs no shell. The image's entrypoint is `vllm serve`. Text only and no
+    # thinking: with thinking on, its text would count as the answer and use up max_tokens.
     command: >-
-      /models/model.gguf
-      --hf-config-path=/models/config
-      --tokenizer=/models/config
+      /models/model
       --served-model-name=${LAB_VLLM_MODEL:-unset}
+      --language-model-only
+      --default-chat-template-kwargs.enable_thinking=false
       --max-model-len=${LAB_VLLM_MAX_MODEL_LEN:-8192}
-      --max-num-seqs=${LAB_ENGINE_MAX_NUM_SEQS:-8}
+      --max-num-seqs=${LAB_ENGINE_MAX_NUM_SEQS:-16}
+      --max-num-batched-tokens=${LAB_ENGINE_MAX_NUM_BATCHED_TOKENS:-2048}
       --gpu-memory-utilization=${LAB_ENGINE_GPU_MEMORY_UTILIZATION:-0.92}
       ${LAB_ENGINE_EXTRA_ARGS:-}
     environment:
-      # Everything it needs is mounted. It never downloads a model or reports usage.
+      # The model is mounted. vLLM never downloads one or reports usage.
       HF_HUB_OFFLINE: "1"
       VLLM_NO_USAGE_STATS: "1"
+      # The root file system is read-only, so vLLM's caches go to /tmp.
+      HOME: /tmp
     volumes:
       - type: bind
-        source: ${LAB_ENGINE_WEIGHTS:-/set-LAB_ENGINE_WEIGHTS-in-.env}
-        target: /models/model.gguf
-        read_only: true
-        bind: {create_host_path: false}
-      - type: bind
-        source: ${LAB_ENGINE_CONFIG_DIR:-/set-LAB_ENGINE_CONFIG_DIR-in-.env}
-        target: /models/config
-        read_only: true
-        bind: {create_host_path: false}
-      # Only some models have a projector, and those name it in LAB_ENGINE_EXTRA_ARGS. It sits
-      # outside /models, where the plugin would otherwise pick up the empty default by its name.
-      - type: bind
-        source: ${LAB_ENGINE_PROJECTOR:-/dev/null}
-        target: /projector.gguf
+        source: ${LAB_ENGINE_MODEL_DIR:-/set-LAB_ENGINE_MODEL_DIR-in-.env}
+        target: /models/model
         read_only: true
         bind: {create_host_path: false}
     user: "10001:10001"
