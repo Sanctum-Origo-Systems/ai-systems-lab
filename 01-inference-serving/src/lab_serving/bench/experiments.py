@@ -211,7 +211,7 @@ def growing(total: int, clients: int = 16, prompt: int = 800) -> Level:
         clients,
         lambda t, rng: [
             Load(
-                f"total-{total}",
+                f"total-{total}-prompt-{prompt}",
                 t.engine,
                 count_prompts(clients, total - prompt, rng, filler=max(1, prompt - 48)),
                 clients,
@@ -286,7 +286,13 @@ def faults() -> list[Arm]:
     ]
 
 
-CONTROL = {"LAB_DISPATCH_CONCURRENCY": "64", "LAB_ADMISSION_MAX_WAITING": "4"}
+# Every setting an arm depends on is in the arm, because the preset fills in the rest.
+CONTROL = {
+    "LAB_DISPATCH_CONCURRENCY": "64",
+    "LAB_ADMISSION_MAX_WAITING": "4",
+    "LAB_ADMISSION_MAX_KV_USAGE": "0.9",
+    "LAB_TOKEN_BUDGET_TOKENS": "32768",
+}
 
 
 def experiments() -> dict[str, list[Arm]]:
@@ -294,7 +300,13 @@ def experiments() -> dict[str, list[Arm]]:
     overload = [through(c, 128, 128) for c in (SEQS, 2 * SEQS, 4 * SEQS)]
     sizes = {1: 4, 8: 32, 16: 64, 32: 96}
     waves_broken_up = [through(32, 96, 128, spread=96)]
-    capped = {"LAB_ADMISSION_POLICY": "token_budget", "LAB_TOKEN_BUDGET_CONCURRENCY": str(CAP)}
+
+    def budget(cap: int) -> dict[str, str]:
+        return CONTROL | {
+            "LAB_ADMISSION_POLICY": "token_budget",
+            "LAB_TOKEN_BUDGET_CONCURRENCY": str(cap),
+        }
+
     prefix = [
         prefix_load(2950, 8, "3000-short-ending"),
         prefix_load(2950, 330, "3000-long-ending"),
@@ -313,10 +325,8 @@ def experiments() -> dict[str, list[Arm]]:
         "overload": [
             Arm("off", overload, OPEN),
             Arm("engine-metrics", overload, CONTROL | {"LAB_ADMISSION_POLICY": "engine_metrics"}),
-            Arm(
-                "token-budget-default", overload, CONTROL | {"LAB_ADMISSION_POLICY": "token_budget"}
-            ),
-            Arm(f"token-budget-{CAP}", overload, CONTROL | capped),
+            # 32 is the default in settings.py. It is set here, or the preset's value would apply.
+            *[Arm(f"token-budget-{cap}", overload, budget(cap)) for cap in (32, CAP)],
         ],
         "overload-mixed-lengths": [
             Arm("off", waves_broken_up, OPEN),
@@ -325,7 +335,7 @@ def experiments() -> dict[str, list[Arm]]:
                 waves_broken_up,
                 CONTROL | {"LAB_ADMISSION_POLICY": "engine_metrics"},
             ),
-            Arm(f"token-budget-{CAP}", waves_broken_up, CONTROL | capped),
+            Arm(f"token-budget-{CAP}", waves_broken_up, budget(CAP)),
         ],
         "fairness": [
             Arm(
@@ -352,9 +362,12 @@ def experiments() -> dict[str, list[Arm]]:
         "preemption": [
             Arm(
                 f"seqs-{SEQS}",
-                # Together these hold 32,768, 36,800 and 49,600 tokens. The first is the default
-                # token budget.
-                [growing(total, clients=SEQS, prompt=1000) for total in (2048, 2300, 3100)],
+                # Together 32,768 tokens, which is the default token budget, or 49,600. Mostly
+                # answer first, then mostly prompt: long prompts take more cache.
+                [
+                    growing(total, clients=SEQS, prompt=prompt)
+                    for total, prompt in ((2048, 1000), (3100, 1000), (2048, 1900), (3100, 2950))
+                ],
             )
         ],
         "cache-per-request": [

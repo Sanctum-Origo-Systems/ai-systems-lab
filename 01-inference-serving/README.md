@@ -1180,19 +1180,18 @@ takes.
 [RESULTS.md](RESULTS.md) has the local experiments: what each one asked, what we expected, what
 happened and how far to trust it. The AWS ones, cost and cold start, haven't run (#108).
 
-What they mean for running this on a 4090 with the GGUF plugin:
+What they mean for running Qwen3.5-9B on a 4090, and what the preset is based on:
 
-- **Keep prompts short.** The engine reads about 275 prompt tokens a second, and every prompt
-  stalls the answers being written. A 3,000-token prompt takes 11 s.
-- **Run up to 16 short requests at once.** That gives 182 tokens/s instead of 146 at 8. At 24 there
-  is 2% more and the cache is full.
-- **Consider `--max-num-batched-tokens=512`.** A 3,000-token prompt then freezes running answers
-  for 1.6 s at a time instead of 3.9 s, at almost no cost. The compose file keeps vLLM's default.
-- **Plan cache in blocks, not tokens.** This model's cache comes in blocks of 784 tokens, plus a
-  fixed share per request. With prefix caching on, prompts longer than a block take more still:
-  16 requests of 2,300 tokens overflowed it.
-- **Put long shared text first.** Prefix caching cuts a shared 3,000-token start from 11 s to under
-  3 s, and does nothing for a start shorter than one block.
+- **Run 16 requests at once, and admit 20.** The first word then comes in 0.1 s even with more
+  clients than that. The price is that the rest are refused.
+- **Raise both for short requests.** 32 at once give 1,340 tokens/s instead of 770, and each
+  answer takes only 14% longer. They fit while a request stays under about 500 tokens.
+- **Keep the token budget at 32,768.** 16 requests of 2,048 tokens fit in the cache. 16 of 3,100
+  don't quite.
+- **Plan cache in blocks, not tokens.** It comes in blocks of 528 tokens, plus a fixed share of at
+  least 3 blocks per request.
+- **Another model needs its own numbers.** The 27B model measured first was best at a cap of 12
+  and 512 batched tokens. It also read prompts 35 times slower, because of its file format.
 
 ### Benchmark harness
 

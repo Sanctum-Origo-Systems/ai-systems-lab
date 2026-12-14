@@ -189,6 +189,11 @@ def test_the_admission_cap_is_what_vllm_runs_plus_a_few_waiting(services, vllm):
     assert cap == int(flag(vllm, "max-num-seqs")) + max_waiting == experiments.CAP
 
 
+def test_the_token_budget_is_what_was_measured_to_fit_the_cache(services, vllm):
+    budget = int(services["admission"]["environment"]["LAB_TOKEN_BUDGET_TOKENS"])
+    assert budget == int(flag(vllm, "max-num-seqs")) * 2048
+
+
 def test_the_experiments_start_from_the_preset(vllm):
     assert flag(vllm, "max-num-seqs") == experiments.ENGINE["max_num_seqs"]
     assert flag(vllm, "max-num-batched-tokens") == experiments.ENGINE["max_num_batched_tokens"]

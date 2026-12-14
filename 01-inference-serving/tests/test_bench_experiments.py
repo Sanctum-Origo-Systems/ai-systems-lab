@@ -80,24 +80,43 @@ def test_every_arm_can_run(name, arm):
             assert words * 1.05 + 60 + prompt.max_tokens < exp.MAX_MODEL_LEN
 
 
-def test_the_capped_arm_admits_what_the_engine_runs_and_a_few_more():
-    """Named after its cap, so the tables in RESULTS.md say what was measured."""
-    for name in ("overload", "overload-mixed-lengths"):
-        [arm] = [a for a in exp.experiments()[name] if a.name == f"token-budget-{exp.CAP}"]
-        assert arm.admission["LAB_TOKEN_BUDGET_CONCURRENCY"] == str(exp.CAP)
-        assert int(arm.admission["LAB_DISPATCH_CONCURRENCY"]) >= exp.CAP
+def test_every_arm_sets_what_its_policy_reads():
+    """The preset fills in what an arm leaves out, so an arm could measure something else."""
+    reads = {
+        "off": set(),
+        "engine_metrics": {"LAB_ADMISSION_MAX_WAITING", "LAB_ADMISSION_MAX_KV_USAGE"},
+        "token_budget": {"LAB_TOKEN_BUDGET_CONCURRENCY", "LAB_TOKEN_BUDGET_TOKENS"},
+    }
+    for name, arm in ARMS:
+        policy = arm.admission["LAB_ADMISSION_POLICY"]
+        missing = reads[policy] - arm.admission.keys()
+        assert not missing, f"{name} {arm.name}"
+
+
+def test_the_capped_arms_are_named_after_their_cap():
+    """So the tables in RESULTS.md say what was measured."""
+    caps = {
+        name: [a for a in exp.experiments()[name] if a.name.startswith("token-budget-")]
+        for name in ("overload", "overload-mixed-lengths")
+    }
+    assert [arm.name for arm in caps["overload"]] == ["token-budget-32", f"token-budget-{exp.CAP}"]
+    for arm in caps["overload"] + caps["overload-mixed-lengths"]:
+        cap = arm.admission["LAB_TOKEN_BUDGET_CONCURRENCY"]
+        assert arm.name == f"token-budget-{cap}"
+        assert int(arm.admission["LAB_DISPATCH_CONCURRENCY"]) >= int(cap)
 
 
 def test_preemption_starts_from_requests_that_exactly_use_up_the_token_budget():
     [arm] = exp.experiments()["preemption"]
-    loads = all_loads(arm)
-    for load, total in zip(loads, (2048, 2300, 3100), strict=True):
-        assert (load.name, load.clients, load.requests) == (f"total-{total}", exp.SEQS, exp.SEQS)
+    for load, total, prompt_tokens in zip(
+        all_loads(arm), (2048, 3100, 2048, 3100), (1000, 1000, 1900, 2950), strict=True
+    ):
+        assert load.name == f"total-{total}-prompt-{prompt_tokens}"
+        assert (load.clients, load.requests) == (exp.SEQS, exp.SEQS)
         for prompt in load.prompts:
-            # About 1,000 tokens: the filler's words and about 48 for the instruction.
-            words = len(prompt.system_prompt.split())
-            assert words == 952
-            assert words + 48 + prompt.max_tokens == total
+            # The filler's words, one token each, and about 48 tokens of instruction.
+            assert len(prompt.system_prompt.split()) + 48 == prompt_tokens
+            assert prompt.max_tokens == total - prompt_tokens
     assert exp.SEQS * 2048 == ServingSettings.model_fields["token_budget_tokens"].default
 
 

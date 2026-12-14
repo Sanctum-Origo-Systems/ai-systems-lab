@@ -1,6 +1,15 @@
 # 01: Inference serving results
 
-Local experiments on one RTX 4090, run on 13 and 14 December 2026. The AWS experiments, 5 and 6, haven't run (#108). The plan, with a prediction for each experiment and what would prove it wrong, was posted on [#107](https://github.com/Sanctum-Origo-Systems/ai-systems-lab/issues/107) before measuring, and so was every change to it.
+Local experiments on one RTX 4090, with two models. The AWS experiments, 5 and 6, haven't run (#108).
+
+- **[Part 1](#part-1-the-27b-model-as-a-gguf-file):** every experiment, on 13 and 14 December 2026, with a 4-bit 27B model through vLLM's GGUF plugin.
+- **[Part 2](#part-2-qwen35-9b-the-local-model-now):** the main measurements again, on 14 December 2026, with Qwen3.5-9B at 16-bit on plain vLLM. It is the model that `make up WS=01 BACKEND=gpu` serves now.
+
+The two parts differ in model, size, format and engine setup. Never read a number of one against a number of the other as if only one of those had changed.
+
+# Part 1: the 27B model as a GGUF file
+
+The plan, with a prediction for each experiment and what would prove it wrong, was posted on [#107](https://github.com/Sanctum-Origo-Systems/ai-systems-lab/issues/107) before measuring, and so was every change to it.
 
 ## What we learned
 
@@ -254,14 +263,162 @@ With this engine, ordinary prompts of 300 tokens already stall other streams for
 
 At 8 requests at once the card draws 388 W and writes 146 tokens/s: **0.74 kWh per million output tokens**. One request at a time takes 2.2 kWh. That is the GPU alone, with short prompts.
 
-## Reproduce it
+## Reproduce part 1
 
-The raw files are in [results/](results/), one per repeat. Experiments, loads and settings are in `bench/experiments.py`.
+The raw files are in [results/](results/), in the folders named after the experiments. They come from commit `4e31b95`, the last one that has the GGUF plugin and these loads: the current runner's loads and baselines are those of part 2.
 
 ```bash
+git switch --detach 4e31b95
 uv run python -m lab_serving.bench.experiments overhead overload --model "<what the model is>"
 uv run python -m lab_serving.bench.report --pool 01-inference-serving/results/overload/*.json
 uv run python -m lab_serving.bench.replay 01-inference-serving/bench/traces/burst.jsonl
 ```
 
-`diagnosis` needs the monitoring stack first: `make up WS=00 OBS=gpu`. For a quick look at one running configuration, `make bench WS=01` runs the mixed prompt set. All experiments together took 3.5 hours of load, plus engine restarts.
+`diagnosis` needs the monitoring stack first: `make up WS=00 OBS=gpu`. All experiments together took 3.5 hours of load, plus engine restarts.
+
+# Part 2: Qwen3.5-9B, the local model now
+
+The predictions were posted on [#264](https://github.com/Sanctum-Origo-Systems/ai-systems-lab/issues/264) before these runs.
+
+## What we learned from it
+
+1. **The admission service still costs nothing measurable,** now at 766 tokens/s instead of 146.
+2. **A cap of 20, 16 running and 4 waiting, gives accepted requests their first word in 0.1 s.** Without a cap it takes 2.8 s at 32 clients and 8.2 s at 64. The slowest 1 in 100 takes 4 to 5 s, because it was refused first and tried again. A third to three fifths of the requests give up, and output drops by 11 to 17%.
+3. **The old cap of 32 does nothing for 32 clients,** and at 64 it still leaves 16 requests waiting in the engine.
+4. **Prompts are no longer the bottleneck.** A 3,000-token prompt starts after 0.4 s instead of 11 s.
+5. **More requests at once costs each of them little here,** because writing is limited by reading the weights, which all requests share. 32 at once write 1.7 times as much as 16. The limit is the cache.
+
+## Setup of part 2
+
+| | |
+|---|---|
+| GPU | the same RTX 4090, nothing else on it |
+| Engine | vLLM 0.31.0, unchanged image |
+| Model | Qwen/Qwen3.5-9B at revision `c202236`, 16-bit, text only, thinking off |
+| Context | 8,192 tokens per request |
+| Baseline | 16 requests at once, 2,048 batched tokens, chunked prefill and prefix caching on |
+| Cache | 160 blocks of 528 tokens |
+
+The tables read as in part 1, with 3 repeats per row. The same limits apply: clients start together, the repeats are close to copies of each other, and steady traffic wasn't tested.
+
+## Does admission cost throughput?
+
+**No.** The same requests straight to vLLM and through admission with the policy `off`:
+
+| arm | load | clients | requests | ok % | first token p50 (s) | first token p99 (s) | TPOT p50 (ms) | longest gap p50 (s) | output tok/s | goodput tok/s | waiting in engine, max | cache used, max % | preemptions |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| direct | direct | 1 | 12 | 100.0 | 0.05 | n/a | 17.6 | 0.03 | 56 (56 to 57) | 56 (56 to 57) | 0 | 3 | 0 |
+| direct | direct | 8 | 96 | 100.0 | 0.08 | n/a | 19.4 | 0.04 | 407 (407 to 407) | 407 (407 to 407) | 0 | 20 | 0 |
+| direct | direct | 16 | 192 | 100.0 | 0.12 | 0.16 | 20.5 | 0.03 | 766 (766 to 767) | 766 (766 to 767) | 0 | 40 | 0 |
+| direct | direct | 32 | 288 | 100.0 | 5.42 | 5.47 | 20.5 | 0.04 | 768 (768 to 768) | 128 (128 to 128) | 16 | 40 | 0 |
+| through-admission | service | 1 | 12 | 100.0 | 0.05 | n/a | 17.6 | 0.04 | 56 (56 to 56) | 56 (56 to 56) | 0 | 3 | 0 |
+| through-admission | service | 8 | 96 | 100.0 | 0.08 | n/a | 19.4 | 0.04 | 407 (407 to 407) | 407 (407 to 407) | 0 | 20 | 0 |
+| through-admission | service | 16 | 192 | 100.0 | 0.13 | 0.15 | 20.5 | 0.04 | 765 (765 to 766) | 765 (765 to 766) | 0 | 40 | 0 |
+| through-admission | service | 32 | 288 | 100.0 | 5.43 | 5.47 | 20.5 | 0.04 | 769 (768 to 769) | 128 (128 to 128) | 16 | 40 | 0 |
+
+| Prediction | Result |
+|---|---|
+| Less than 3% | Right: 0.1% or less |
+
+## Which admission cap?
+
+**20: what the engine runs at once, plus 4.** 128-token answers, so one wave takes 2.7 s:
+
+| arm | load | clients | requests | ok % | first token p50 (s) | first token p99 (s) | TPOT p50 (ms) | longest gap p50 (s) | output tok/s | goodput tok/s | waiting in engine, max | cache used, max % | preemptions |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| engine-metrics | service | 16 | 384 | 100.0 | 0.12 | 0.27 | 20.6 | 0.04 | 743 (741 to 745) | 743 (741 to 745) | 0 | 40 | 0 |
+| engine-metrics | service | 32 | 384 | 90.4 | 2.49 | 5.54 | 20.7 | 0.04 | 707 (702 to 733) | 312 (306 to 347) | 16 | 40 | 0 |
+| engine-metrics | service | 64 | 384 | 66.7 | 5.27 | 8.50 | 20.6 | 0.04 | 671 (669 to 698) | 127 (127 to 128) | 48 | 40 | 0 |
+| off | service | 16 | 384 | 100.0 | 0.13 | 0.18 | 20.5 | 0.04 | 751 (751 to 751) | 751 (751 to 751) | 0 | 40 | 0 |
+| off | service | 32 | 384 | 100.0 | 2.80 | 2.84 | 20.5 | 0.04 | 757 (756 to 758) | 95 (95 to 95) | 16 | 40 | 0 |
+| off | service | 64 | 384 | 100.0 | 8.15 | 8.25 | 20.6 | 0.04 | 757 (757 to 759) | 95 (95 to 95) | 48 | 40 | 0 |
+| token-budget-20 | service | 16 | 384 | 100.0 | 0.12 | 0.17 | 20.5 | 0.04 | 751 (751 to 753) | 751 (751 to 753) | 0 | 40 | 0 |
+| token-budget-20 | service | 32 | 384 | 65.6 | 0.12 | 4.25 | 20.6 | 0.04 | 675 (675 to 675) | 514 (514 to 515) | 4 | 40 | 0 |
+| token-budget-20 | service | 64 | 384 | 40.6 | 0.15 | 4.97 | 20.5 | 0.04 | 630 (629 to 630) | 387 (387 to 388) | 4 | 40 | 0 |
+| token-budget-32 | service | 16 | 384 | 100.0 | 0.13 | 0.20 | 20.4 | 0.04 | 751 (750 to 752) | 751 (750 to 752) | 0 | 40 | 0 |
+| token-budget-32 | service | 32 | 384 | 100.0 | 2.80 | 2.85 | 20.5 | 0.04 | 757 (757 to 759) | 95 (95 to 95) | 16 | 40 | 0 |
+| token-budget-32 | service | 64 | 384 | 50.0 | 2.80 | 2.86 | 20.5 | 0.04 | 754 (753 to 755) | 189 (188 to 189) | 16 | 40 | 0 |
+
+- **`token-budget-20`** has 5.4 times the goodput of `off` at 32 clients and 4.1 times at 64.
+- **`token-budget-32`** is the same as `off` at 32 clients: 16 run and 16 wait.
+- **`engine-metrics`** lets the first burst through, as in part 1 (#261).
+
+| Prediction | Result |
+|---|---|
+| 20 has the shortest wait for the first token | Right |
+| It loses less than 10% of the output | **Wrong.** 11% at 32 clients and 17% at 64. Clients that were refused wait before they try again, and slots stay empty meanwhile |
+
+An early version of this table had an arm called "default" that was meant to use a cap of 32. It used 20, because the new preset fills in what an arm doesn't set. Its files were deleted and the arm ran again as `token-budget-32`. Every arm now sets all the values its policy reads.
+
+## How many requests at once?
+
+**16, so that longer requests fit as well.** 48 clients, 256 tokens out, straight to the engine:
+
+| arm | load | clients | requests | ok % | first token p50 (s) | first token p99 (s) | TPOT p50 (ms) | longest gap p50 (s) | output tok/s | goodput tok/s | waiting in engine, max | cache used, max % | preemptions |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| seqs-16 | direct | 48 | 288 | 100.0 | 10.72 | 10.79 | 20.5 | 0.04 | 769 (769 to 770) | 128 (128 to 128) | 32 | 40 | 0 |
+| seqs-24 | direct | 48 | 288 | 100.0 | 5.90 | 5.97 | 22.0 | 0.04 | 1064 (1062 to 1065) | 266 (265 to 266) | 24 | 60 | 0 |
+| seqs-32 | direct | 48 | 288 | 100.0 | 0.23 | 6.27 | 23.3 | 0.06 | 1341 (1341 to 1343) | 894 (894 to 895) | 16 | 82 | 0 |
+| seqs-8 | direct | 48 | 288 | 100.0 | 25.11 | 25.15 | 19.4 | 0.04 | 408 (408 to 408) | 34 (34 to 34) | 40 | 20 | 0 |
+
+With requests this short, 32 at once is better in every way. They use about 300 tokens each. The cache is what decides for longer ones:
+
+| arm | load | clients | requests | ok % | first token p50 (s) | first token p99 (s) | TPOT p50 (ms) | longest gap p50 (s) | output tok/s | goodput tok/s | waiting in engine, max | cache used, max % | preemptions |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| seqs-16 | total-2048-prompt-1000 | 16 | 48 | 100.0 | 0.98 | n/a | 21.8 | 0.16 | 703 (703 to 703) | 703 (703 to 703) | 10 | 70 | 0 |
+| seqs-16 | total-3100-prompt-1000 | 16 | 48 | 100.0 | 0.99 | n/a | 21.8 | 0.16 | 718 (718 to 718) | 718 (718 to 718) | 10 | 90 | 0 |
+| seqs-16 | total-2048-prompt-1900 | 16 | 48 | 100.0 | 1.71 | n/a | 28.8 | 0.20 | 377 (377 to 377) | 212 (212 to 212) | 13 | 73 | 0 |
+| seqs-16 | total-3100-prompt-2950 | 16 | 48 | 100.0 | 2.71 | n/a | 35.1 | 0.21 | 290 (279 to 293) | 109 (105 to 110) | 14 | 96 | 4 |
+
+16 requests of 2,048 tokens fit, whether most of that is prompt or answer. At 3,100 tokens they fit with short prompts, and with long ones the engine had to preempt 4 times in 3 runs. With 24 at once each request would have a third less room. **For a load known to be short, such as an eval with 250-token answers, `LAB_ENGINE_MAX_NUM_SEQS=32` is the better setting,** with the cap and the dispatch slots raised to match.
+
+| Prediction | Result |
+|---|---|
+| 16 gives at least 1.7 times the output of 8 | Right: 1.9 times |
+| Output still grows at 32, and so does the time per token | Right, but that time grows by only 14% from 16 to 32 |
+
+**The token budget stays at 32,768.** That is exactly 16 requests of 2,048 tokens, the case that fits with room to spare.
+
+| Prediction | Result |
+|---|---|
+| 16 requests of 2,048 tokens fit without preemption | Right |
+| 16 of 3,100 don't | **Only with long prompts,** and then barely |
+
+## Which batch size?
+
+**vLLM's default of 2,048.** 4 steady streams alone, then beside a client that keeps sending prompts of about 3,000 tokens. The clients column counts the second kind:
+
+| arm | load | clients | requests | ok % | first token p50 (s) | first token p99 (s) | TPOT p50 (ms) | longest gap p50 (s) | output tok/s | goodput tok/s | waiting in engine, max | cache used, max % | preemptions |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 2048-chunked | steady | 0 | 48 | 100.0 | 0.06 | n/a | 19.2 | 0.04 | 206 (206 to 206) | 206 (206 to 206) | 0 | 10 | 0 |
+| 2048-chunked | steady | 1 | 48 | 100.0 | 0.20 | n/a | 25.8 | 0.15 | 151 (150 to 151) | 151 (150 to 151) | 0 | 19 | 0 |
+| 2048-chunked | long | 1 | 84 | 100.0 | 0.38 | n/a | 19.1 | 0.03 | 33 (33 to 33) | 33 (33 to 33) | 0 | 19 | 0 |
+| 512-chunked | steady | 0 | 48 | 100.0 | 0.06 | n/a | 19.2 | 0.04 | 206 (206 to 206) | 206 (206 to 206) | 0 | 10 | 0 |
+| 512-chunked | steady | 1 | 48 | 100.0 | 0.07 | n/a | 23.9 | 0.06 | 167 (165 to 167) | 167 (165 to 167) | 0 | 17 | 0 |
+| 512-chunked | long | 1 | 69 | 100.0 | 0.48 | n/a | 19.1 | 0.03 | 30 (30 to 30) | 30 (30 to 30) | 0 | 17 | 0 |
+| 8192-chunked | steady | 0 | 48 | 100.0 | 0.06 | n/a | 19.2 | 0.04 | 206 (206 to 206) | 206 (206 to 206) | 0 | 10 | 0 |
+| 8192-chunked | steady | 1 | 48 | 100.0 | 0.07 | n/a | 26.6 | 0.25 | 148 (148 to 148) | 148 (148 to 148) | 0 | 18 | 0 |
+| 8192-chunked | long | 1 | 85 | 100.0 | 0.37 | n/a | 19.1 | 0.03 | 32 (32 to 34) | 32 (32 to 34) | 0 | 18 | 0 |
+
+A long prompt holds up running answers for 0.06 s with 512, 0.15 s with 2,048 and 0.25 s with 8,192. In part 1 that was 1.6 to 5.5 s, and 512 was clearly better. Here nobody would notice any of them, and with 512 the long prompt itself waits 0.48 s instead of 0.38 s.
+
+| Prediction | Result |
+|---|---|
+| The longest freeze stays under 0.5 s with 2,048 | Right |
+| 512 delays the long prompt | Right, by a quarter |
+
+## Power in part 2
+
+At 16 requests at once the card draws 298 W and writes 766 tokens/s: **0.11 kWh per million output tokens**. One request at a time takes 1.5 kWh. That is the GPU alone, with short prompts.
+
+## Reproduce part 2
+
+The raw files are in [results/qwen3.5-9b/](results/qwen3.5-9b/). The runner's baseline is the preset.
+
+```bash
+uv run python -m lab_serving.bench.experiments overhead overload preemption batching max-num-seqs \
+  --model "Qwen3.5-9B, 16-bit" --out 01-inference-serving/results/qwen3.5-9b
+uv run python -m lab_serving.bench.report --pool 01-inference-serving/results/qwen3.5-9b/overload/*.json
+```
+
+For a quick look at one running configuration, `make bench WS=01` runs the mixed prompt set.
