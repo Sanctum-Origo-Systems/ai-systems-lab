@@ -121,7 +121,12 @@ def test_a_bad_line_stops_everything_before_any_download(tmp_path, served, line)
 
 
 @pytest.mark.parametrize(
-    "source", ["# no source", "# source: http://plain.example.com/" + "a" * 40]
+    "source",
+    [
+        "# no source",
+        "# source: http://plain.example.com/" + "a" * 40,
+        "# source: https://models.example.com/resolve/main",
+    ],
 )
 def test_the_source_must_be_https_at_a_full_commit(tmp_path, served, source):
     assert fm.main([str(write_manifest(tmp_path, source=source)), str(tmp_path / "m")]) == 1

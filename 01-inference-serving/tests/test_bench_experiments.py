@@ -8,6 +8,7 @@ import pytest
 from lab_serving.bench import experiments as exp
 from lab_serving.bench.harness import TargetResult, TimedEvent
 from lab_serving.clock import VirtualClock
+from lab_serving.settings import ServingSettings
 
 ARMS = [(name, arm) for name, arms in exp.experiments().items() for arm in arms]
 IDS = [f"{name}-{arm.name}" for name, arm in ARMS]
@@ -77,6 +78,27 @@ def test_every_arm_can_run(name, arm):
             # under 60 for the instruction and the chat template.
             words = len(f"{prompt.system_prompt} {prompt.prompt}".split())
             assert words * 1.05 + 60 + prompt.max_tokens < exp.MAX_MODEL_LEN
+
+
+def test_the_capped_arm_admits_what_the_engine_runs_and_a_few_more():
+    """Named after its cap, so the tables in RESULTS.md say what was measured."""
+    for name in ("overload", "overload-mixed-lengths"):
+        [arm] = [a for a in exp.experiments()[name] if a.name == f"token-budget-{exp.CAP}"]
+        assert arm.admission["LAB_TOKEN_BUDGET_CONCURRENCY"] == str(exp.CAP)
+        assert int(arm.admission["LAB_DISPATCH_CONCURRENCY"]) >= exp.CAP
+
+
+def test_preemption_starts_from_requests_that_exactly_use_up_the_token_budget():
+    [arm] = exp.experiments()["preemption"]
+    loads = all_loads(arm)
+    for load, total in zip(loads, (2048, 2300, 3100), strict=True):
+        assert (load.name, load.clients, load.requests) == (f"total-{total}", exp.SEQS, exp.SEQS)
+        for prompt in load.prompts:
+            # About 1,000 tokens: the filler's words and about 48 for the instruction.
+            words = len(prompt.system_prompt.split())
+            assert words == 952
+            assert words + 48 + prompt.max_tokens == total
+    assert exp.SEQS * 2048 == ServingSettings.model_fields["token_budget_tokens"].default
 
 
 def test_arms_have_unique_names_within_an_experiment():
