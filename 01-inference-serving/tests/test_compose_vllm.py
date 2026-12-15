@@ -175,6 +175,15 @@ def test_the_services_ask_for_the_model_and_context_that_vllm_serves(services, v
     assert environment["LAB_VLLM_MAX_MODEL_LEN"] == flag(vllm, "max-model-len")
 
 
+def test_admission_reads_the_number_of_requests_that_vllm_runs(services, vllm, tmp_path):
+    """engine_metrics admits what vLLM runs plus the waiting limit, so both read one value."""
+    environment = services["admission"]["environment"]
+    assert environment["LAB_ENGINE_MAX_NUM_SEQS"] == flag(vllm, "max-num-seqs") == "16"
+    changed = render(GPU_PRESET, with_lines(tmp_path, "LAB_ENGINE_MAX_NUM_SEQS=3"))
+    assert changed["admission"]["environment"]["LAB_ENGINE_MAX_NUM_SEQS"] == "3"
+    assert flag(changed["vllm"], "max-num-seqs") == "3"
+
+
 def test_the_preset_lets_vllms_own_queue_fill(services, vllm):
     """Or engine_metrics never sees a waiting request, and never rejects one."""
     slots = int(services["admission"]["environment"]["LAB_DISPATCH_CONCURRENCY"])

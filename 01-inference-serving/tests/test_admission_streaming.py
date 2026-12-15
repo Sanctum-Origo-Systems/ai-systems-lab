@@ -8,7 +8,7 @@ import httpx
 import pytest
 from lab_serving.admission import streaming
 from lab_serving.admission.estimate import estimate_tokens
-from lab_serving.admission.policy import OffPolicy, TokenBudgetPolicy
+from lab_serving.admission.policy import EngineMetricsPolicy, OffPolicy, TokenBudgetPolicy
 from lab_serving.admission.streaming import (
     AdmittedStreamResponse,
     StreamOutcome,
@@ -17,6 +17,7 @@ from lab_serving.admission.streaming import (
 from lab_serving.backends.base import (
     BackendError,
     BackendThrottled,
+    EngineMetrics,
     GenerateRequest,
     StreamEvent,
     check_stream_contract,
@@ -84,6 +85,13 @@ class JournalPolicy:
 
     def __init__(self, journal):
         self._journal = journal
+        self.first_tokens_at = []
+        """How many messages had been sent at each on_first_token call."""
+        self.lab = None
+
+    def on_first_token(self, request):
+        assert request is REQUEST
+        self.first_tokens_at.append(len(self.lab.messages) if self.lab else None)
 
     def release(self, request):
         assert request is REQUEST
@@ -109,9 +117,12 @@ class Lab:
         self.error_on_cancel = None
         self.before_send = None
         self._script = script
+        self.policy = policy_type(self.journal)
+        if isinstance(self.policy, JournalPolicy):
+            self.policy.lab = self
         self.response = AdmittedStreamResponse(
             SimpleNamespace(stream=self._stream),
-            policy_type(self.journal),
+            self.policy,
             REQUEST,
             self.clock,
             self._on_finish,
@@ -615,3 +626,97 @@ def test_on_finish_still_runs_when_release_raises():
     with pytest.raises(ValueError, match="without a matching"):
         lab.run()
     assert lab.journal == CLEANUP
+
+
+# The first token
+
+
+def test_the_policy_hears_of_the_first_token_once_before_it_is_sent():
+    lab = Lab(1, token("a"), token("b"), token("c"), USAGE, DONE)
+    lab.run()
+    # Only the status line had been sent.
+    assert lab.policy.first_tokens_at == [1]
+
+
+@pytest.mark.parametrize(
+    "script",
+    [(USAGE, DONE), (BackendError("down"),), (BackendThrottled(),), (StreamEvent(kind="error"),)],
+    ids=["no-tokens", "fails", "throttled", "error-event"],
+)
+def test_a_stream_without_tokens_never_reports_a_first_token(script):
+    lab = Lab(*script)
+    lab.run()
+    assert lab.policy.first_tokens_at == []
+    assert lab.journal[-2:] == ["release", "on_finish"]
+
+
+# One place back for an engine_metrics request, however it ends
+
+ONE_PLACE_LEFT = EngineMetrics(
+    num_requests_running=8, num_requests_waiting=3, kv_cache_usage=0.0, num_preemptions=0
+)
+OTHER = GenerateRequest(request_id="r2", prompt="fictitious other", max_tokens=8, prompt_tokens=3)
+THIRD = GenerateRequest(request_id="r3", prompt="fictitious third", max_tokens=8, prompt_tokens=3)
+
+
+class MetricsBackend:
+    async def engine_metrics(self):
+        return ONE_PLACE_LEFT
+
+
+def engine_lab(*script):
+    """A Lab whose policy is engine_metrics with room for one more request, which it took."""
+    policy = EngineMetricsPolicy(
+        MetricsBackend(), max_num_seqs=8, max_waiting=4, max_kv_usage=0.9, retry_after_s=1
+    )
+    lab = Lab(*script, policy_type=lambda journal: policy)
+    assert asyncio.run(policy.decide(REQUEST)).admit
+    assert asyncio.run(policy.decide(OTHER)).reason == "engine_queue_full"
+    assert policy.pending == 1
+    return lab
+
+
+def assert_one_place_came_back(policy):
+    assert policy.pending == 0
+    assert asyncio.run(policy.decide(OTHER)).admit
+    assert asyncio.run(policy.decide(THIRD)).reason == "engine_queue_full"
+
+
+def test_the_first_token_gives_back_the_place_before_the_stream_ends():
+    lab = engine_lab(token("a"), HANG)
+    pending_when_sent = []
+
+    async def note_tokens(message):
+        if message.get("body", b"").startswith(b"data: "):
+            pending_when_sent.append(lab.policy.pending)
+
+    lab.before_send = note_tokens
+    lab.run(disconnect_after=1)
+    assert pending_when_sent == [0]
+    assert_one_place_came_back(lab.policy)
+
+
+@pytest.mark.parametrize(
+    ("script", "run", "status"),
+    [
+        ((token("a"), token("b"), USAGE, DONE), {}, "ok"),
+        ((USAGE, DONE), {}, "ok"),
+        ((BackendError("down"),), {}, "error"),
+        ((token("a"), BackendError("down")), {}, "error"),
+        ((HANG,), {"disconnect_after": 1}, "cancelled"),
+        ((token("a"), HANG), {"disconnect_after": 1}, "cancelled"),
+    ],
+    ids=["done", "done-without-tokens", "fails", "fails-after-a-token", "leaves", "leaves-late"],
+)
+def test_however_a_request_ends_exactly_one_place_comes_back(script, run, status):
+    lab = engine_lab(*script)
+    assert lab.run(**run).status == status
+    assert_one_place_came_back(lab.policy)
+
+
+@pytest.mark.parametrize("script", [(HANG,), (token("a"), HANG)], ids=["before", "after-a-token"])
+def test_a_cancelled_handler_gives_back_exactly_one_place(script):
+    lab = engine_lab(*script)
+    asyncio.run(start_and_cancel(lab))
+    assert lab.outcome.status == "cancelled"
+    assert_one_place_came_back(lab.policy)

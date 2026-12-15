@@ -143,6 +143,9 @@ class StubPolicy:
             await self._answer()
         return self._answer
 
+    def on_first_token(self, request):
+        pass
+
     def release(self, request):
         pass
 

@@ -95,6 +95,7 @@ def test_defaults_with_no_lab_variables():
     assert settings.admission_max_waiting == 4
     assert settings.admission_max_kv_usage == 0.9
     assert settings.admission_retry_after_s == 1
+    assert settings.engine_max_num_seqs == 8
     assert settings.token_budget_tokens == 32768
     assert settings.token_budget_concurrency == 32
     assert settings.dispatch_concurrency == 16
@@ -123,6 +124,7 @@ def test_every_admission_policy_is_a_valid_choice(monkeypatch, policy):
         ("LAB_ADMISSION_MAX_KV_USAGE", "0"),
         ("LAB_ADMISSION_MAX_KV_USAGE", "1.5"),
         ("LAB_ADMISSION_RETRY_AFTER_S", "-1"),
+        ("LAB_ENGINE_MAX_NUM_SEQS", "0"),
         ("LAB_TOKEN_BUDGET_TOKENS", "0"),
         ("LAB_TOKEN_BUDGET_CONCURRENCY", "0"),
         ("LAB_DISPATCH_CONCURRENCY", "0"),
@@ -143,6 +145,7 @@ def test_tuning_values_come_from_env(monkeypatch):
     monkeypatch.setenv("LAB_ADMISSION_MAX_WAITING", "9")
     monkeypatch.setenv("LAB_ADMISSION_MAX_KV_USAGE", "0.75")
     monkeypatch.setenv("LAB_DISPATCH_CONCURRENCY", "3")
+    monkeypatch.setenv("LAB_ENGINE_MAX_NUM_SEQS", "16")
     monkeypatch.setenv("LAB_QUOTA_FILE", "/etc/lab/quotas.json")
     monkeypatch.setenv("LAB_LOG_PAYLOADS", "true")
 
@@ -151,6 +154,7 @@ def test_tuning_values_come_from_env(monkeypatch):
     assert settings.admission_max_waiting == 9
     assert settings.admission_max_kv_usage == 0.75
     assert settings.dispatch_concurrency == 3
+    assert settings.engine_max_num_seqs == 16
     assert settings.quota_file == "/etc/lab/quotas.json"
     assert settings.log_payloads is True
 

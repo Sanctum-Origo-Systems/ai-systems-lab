@@ -49,6 +49,14 @@ class ServingSettings(LabSettings):
     admission_max_waiting: int = Field(default=4, ge=1)
     admission_max_kv_usage: float = Field(default=0.9, gt=0, le=1)
     admission_retry_after_s: int = Field(default=1, ge=0)
+    engine_max_num_seqs: int = Field(
+        default=8,
+        ge=1,
+        description=(
+            "Requests the engine runs at once, which engine_metrics admits on top of "
+            "admission_max_waiting. Must match vLLM's --max-num-seqs."
+        ),
+    )
     token_budget_tokens: int = Field(default=32_768, ge=1)
     token_budget_concurrency: int = Field(default=32, ge=1)
     dispatch_concurrency: int = Field(default=16, ge=1)
