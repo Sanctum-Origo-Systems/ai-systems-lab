@@ -25,6 +25,7 @@ from labkit.settings import SettingsError, load_settings
 # One sequence runs at a time, so every other added sequence waits.
 ONE_AT_A_TIME = SimConfig(kv_bytes_per_token=1, kv_budget_bytes=160, block_size=16, max_num_seqs=1)
 
+MAX_NUM_SEQS = 8
 MAX_WAITING = 4
 MAX_KV = 0.9
 RETRY_AFTER = 3
@@ -40,9 +41,13 @@ def fake_backend():
     return FakeBackend(ONE_AT_A_TIME, VirtualClock(start=0.0))
 
 
-def engine_policy(backend, max_waiting=MAX_WAITING, max_kv_usage=MAX_KV):
+def engine_policy(backend, max_waiting=MAX_WAITING, max_kv_usage=MAX_KV, max_num_seqs=None):
     return EngineMetricsPolicy(
-        backend, max_waiting=max_waiting, max_kv_usage=max_kv_usage, retry_after_s=RETRY_AFTER
+        backend,
+        max_num_seqs=MAX_NUM_SEQS if max_num_seqs is None else max_num_seqs,
+        max_waiting=max_waiting,
+        max_kv_usage=max_kv_usage,
+        retry_after_s=RETRY_AFTER,
     )
 
 
@@ -56,9 +61,29 @@ class StubBackend:
         return self.metrics
 
 
-def metrics(waiting=0, kv=0.0):
+class GatedBackend(StubBackend):
+    """Answers no metrics request until `count` have been asked, so they are decided together."""
+
+    def __init__(self, metrics, count):
+        super().__init__(metrics)
+        self._count = count
+        self.asked = 0
+        self._all_asked = asyncio.Event()
+
+    async def engine_metrics(self):
+        self.asked += 1
+        if self.asked % self._count == 0:
+            self._all_asked.set()
+        await self._all_asked.wait()
+        return self.metrics
+
+
+def metrics(waiting=0, kv=0.0, running=1):
     return EngineMetrics(
-        num_requests_running=1, num_requests_waiting=waiting, kv_cache_usage=kv, num_preemptions=0
+        num_requests_running=running,
+        num_requests_waiting=waiting,
+        kv_cache_usage=kv,
+        num_preemptions=0,
     )
 
 
@@ -197,9 +222,18 @@ def test_capacity_rejections_use_503_never_429(engine):
     assert decision.status == 503
 
 
+ENGINE_ARGS = {
+    "max_num_seqs": MAX_NUM_SEQS,
+    "max_waiting": MAX_WAITING,
+    "max_kv_usage": MAX_KV,
+    "retry_after_s": RETRY_AFTER,
+}
+
+
 @pytest.mark.parametrize(
     "kwargs",
     [
+        {"max_num_seqs": 0},
         {"max_waiting": 0},
         {"max_kv_usage": 0.0},
         {"max_kv_usage": 1.5},
@@ -207,24 +241,182 @@ def test_capacity_rejections_use_503_never_429(engine):
     ],
 )
 def test_engine_metrics_policy_rejects_bad_config(kwargs):
-    args = {"max_waiting": MAX_WAITING, "max_kv_usage": MAX_KV, "retry_after_s": RETRY_AFTER}
     with pytest.raises(ValueError):
-        EngineMetricsPolicy(StubBackend(metrics()), **(args | kwargs))
+        EngineMetricsPolicy(StubBackend(metrics()), **(ENGINE_ARGS | kwargs))
 
 
 @pytest.mark.parametrize(
     "kwargs",
     [
+        {"max_num_seqs": 1},
         {"max_waiting": 1},
         {"max_kv_usage": 1.0},
         {"retry_after_s": 0},
     ],
 )
 def test_engine_metrics_policy_accepts_edge_config(kwargs):
-    # The same edges ServingSettings allows: max_waiting >= 1, 0 < max_kv_usage <= 1,
-    # retry_after_s >= 0.
-    args = {"max_waiting": MAX_WAITING, "max_kv_usage": MAX_KV, "retry_after_s": RETRY_AFTER}
-    EngineMetricsPolicy(StubBackend(metrics()), **(args | kwargs))
+    # The same edges ServingSettings allows: max_num_seqs >= 1, max_waiting >= 1,
+    # 0 < max_kv_usage <= 1, retry_after_s >= 0.
+    EngineMetricsPolicy(StubBackend(metrics()), **(ENGINE_ARGS | kwargs))
+
+
+# --- EngineMetricsPolicy: requests decided together ---
+
+
+def decide_together(policy, requests):
+    """Decide every request concurrently, as simultaneous HTTP requests are."""
+
+    async def main():
+        return await asyncio.gather(*(policy.decide(r) for r in requests))
+
+    return asyncio.run(main())
+
+
+def burst(size, prefix="b"):
+    return [req(f"{prefix}{i}") for i in range(size)]
+
+
+IDLE = metrics(running=0, waiting=0)
+QUEUE_FULL = Decision(
+    admit=False, status=503, reason="engine_queue_full", retry_after_s=RETRY_AFTER
+)
+
+
+@pytest.mark.parametrize(("max_num_seqs", "admitted"), [(8, 12), (16, 20)])
+def test_a_burst_on_an_idle_engine_admits_what_it_runs_plus_the_waiting_limit(
+    max_num_seqs, admitted
+):
+    backend = GatedBackend(IDLE, count=64)
+    policy = engine_policy(backend, max_num_seqs=max_num_seqs)
+
+    decisions = decide_together(policy, burst(64))
+
+    # Every decision read the same idle metrics.
+    assert backend.asked == 64
+    assert [d.admit for d in decisions].count(True) == admitted
+    assert all(d == QUEUE_FULL for d in decisions if not d.admit)
+    assert policy.pending == admitted
+
+
+def test_two_bursts_before_the_metrics_change_admit_no_more_than_one():
+    backend = GatedBackend(IDLE, count=32)
+    policy = engine_policy(backend)
+
+    first = decide_together(policy, burst(32, "a"))
+    # The second burst comes after the first was decided, but the engine still reports idle.
+    second = decide_together(policy, burst(32, "b"))
+
+    assert backend.asked == 64
+    assert [d.admit for d in first].count(True) == MAX_NUM_SEQS + MAX_WAITING
+    assert not any(d.admit for d in second)
+    assert policy.pending == MAX_NUM_SEQS + MAX_WAITING
+
+
+def test_a_busy_engine_admits_only_what_is_left_of_its_room():
+    backend = GatedBackend(metrics(running=8, waiting=2), count=5)
+    policy = engine_policy(backend)
+
+    decisions = decide_together(policy, burst(5))
+
+    assert [d.admit for d in decisions].count(True) == 2
+    assert policy.pending == 2
+
+
+def test_the_waiting_check_comes_before_the_room_check_and_kv_after_it():
+    # Room is full and the waiting limit is hit: the waiting check answers first.
+    policy = engine_policy(StubBackend(metrics(running=8, waiting=MAX_WAITING, kv=1.0)))
+    assert decide(policy) == QUEUE_FULL
+    # Room is full and the cache is full: the room check answers before the cache.
+    policy = engine_policy(StubBackend(metrics(running=9, waiting=3, kv=1.0)))
+    assert decide(policy) == QUEUE_FULL
+    # Room is left and the cache is full: the cache check rejects, and nothing is counted.
+    policy = engine_policy(StubBackend(metrics(running=0, waiting=0, kv=1.0)))
+    assert decide(policy).reason == "kv_cache_full"
+    assert policy.pending == 0
+
+
+@pytest.mark.parametrize("ends", ["first_token", "release", "first_token_then_release"])
+def test_each_admitted_request_gives_back_exactly_one_place(ends):
+    policy = engine_policy(StubBackend(metrics(running=8, waiting=3)))
+    first, second, third = req("x1"), req("x2"), req("x3")
+    assert decide(policy, first).admit
+    assert decide(policy, second) == QUEUE_FULL
+
+    for step in ends.split("_then_"):
+        getattr(policy, f"on_{step}" if step == "first_token" else step)(first)
+
+    assert policy.pending == 0
+    assert decide(policy, second).admit
+    assert decide(policy, third) == QUEUE_FULL
+
+
+def test_ending_a_request_that_was_never_admitted_gives_back_nothing():
+    policy = engine_policy(StubBackend(metrics(running=8, waiting=3)))
+    admitted, rejected = req("y1"), req("y2")
+    assert decide(policy, admitted).admit
+    assert not decide(policy, rejected).admit
+
+    policy.on_first_token(rejected)
+    policy.release(rejected)
+
+    assert policy.pending == 1
+
+
+def test_equal_requests_are_counted_apart():
+    policy = engine_policy(StubBackend(IDLE))
+    one, two = req("same"), req("same")
+    assert one == two
+    assert decide(policy, one).admit and decide(policy, two).admit
+
+    policy.release(one)
+    policy.release(one)
+
+    assert policy.pending == 1
+
+
+@pytest.mark.parametrize(
+    "engine",
+    [
+        metrics(running=0, waiting=0),
+        metrics(running=8, waiting=0),
+        metrics(running=8, waiting=3),
+        metrics(running=8, waiting=MAX_WAITING),
+        metrics(running=5, waiting=3, kv=0.5),
+        metrics(running=8, waiting=1, kv=MAX_KV),
+        None,
+    ],
+)
+def test_one_request_at_a_time_decides_as_the_engine_metrics_alone(engine):
+    """With each first token before the next decision, pending is 0 at every decision."""
+    policy = engine_policy(StubBackend(engine))
+    for i in range(3):
+        request = req(f"one-{i}")
+        decision = decide(policy, request)
+        if engine is None:
+            assert decision.reason == "engine_metrics_unavailable"
+        elif engine.num_requests_waiting >= MAX_WAITING:
+            assert decision == QUEUE_FULL
+        elif engine.kv_cache_usage >= MAX_KV:
+            assert decision.reason == "kv_cache_full"
+        else:
+            assert decision == Decision(admit=True)
+        policy.on_first_token(request)
+        assert policy.pending == 0
+
+
+@pytest.mark.parametrize("name", ["off", "token_budget"])
+def test_on_first_token_changes_nothing_in_the_other_policies(name):
+    # budget_policy: a budget of 100 tokens and 3 at once, so the fourth is refused.
+    policy = OffPolicy() if name == "off" else budget_policy()
+    requests = [sized(30, f"f{i}") for i in range(5)]
+    decisions = []
+    for request in requests:
+        decisions.append(decide(policy, request))
+        before = (policy.inflight_tokens, getattr(policy, "inflight_count", 0))
+        policy.on_first_token(request)
+        assert (policy.inflight_tokens, getattr(policy, "inflight_count", 0)) == before
+    expected = [True] * 5 if isinstance(policy, OffPolicy) else [True, True, True, False, False]
+    assert [d.admit for d in decisions] == expected
 
 
 # --- the protocol and inflight_tokens ---
@@ -601,6 +793,21 @@ def test_policy_from_settings_passes_engine_metrics_settings_through(settings_en
     assert decide(policy) == Decision(
         admit=False, status=503, reason="engine_queue_full", retry_after_s=7
     )
+
+
+@pytest.mark.parametrize(("env", "admitted"), [({}, 12), ({"LAB_ENGINE_MAX_NUM_SEQS": "16"}, 20)])
+def test_policy_from_settings_admits_what_the_engine_runs_plus_the_waiting_limit(
+    settings_env, env, admitted
+):
+    settings = settings_env(LAB_ADMISSION_POLICY="engine_metrics", **env)
+    backend = GatedBackend(IDLE, count=64)
+    backend.name = "stub"
+    backend.capabilities = fake_backend().capabilities
+    policy = policy_from_settings(settings, backend, VirtualClock(start=0.0))
+
+    decisions = decide_together(policy, burst(64))
+
+    assert [d.admit for d in decisions].count(True) == admitted
 
 
 def test_policy_from_settings_refuses_engine_metrics_without_backend_support(settings_env):

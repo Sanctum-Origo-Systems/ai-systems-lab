@@ -105,6 +105,9 @@ class StubPolicy:
             raise self._answer
         return self._answer
 
+    def on_first_token(self, request):
+        pass
+
     def release(self, request):
         self.released.append(request)
 
@@ -327,7 +330,9 @@ def test_a_saturated_engine_rejects_with_503_and_retry_after():
     backend = fake_backend(clock, max_num_seqs=1)
     for n in range(2):
         backend.sim.add(f"queued-{n}", prompt_tokens=4, max_tokens=4)
-    policy = EngineMetricsPolicy(backend, max_waiting=2, max_kv_usage=1.0, retry_after_s=3)
+    policy = EngineMetricsPolicy(
+        backend, max_num_seqs=1, max_waiting=2, max_kv_usage=1.0, retry_after_s=3
+    )
 
     reply = Lab(backend=backend, policy=policy).generate()
 

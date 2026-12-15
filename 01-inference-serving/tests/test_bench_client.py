@@ -156,6 +156,9 @@ class RejectOnce:
             return Decision(admit=False, status=503, retry_after_s=self._retry_after_s)
         return Decision(admit=True)
 
+    def on_first_token(self, request):
+        pass
+
     def release(self, request):
         pass
 

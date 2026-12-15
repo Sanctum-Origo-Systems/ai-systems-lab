@@ -4,15 +4,20 @@ A policy answers each request with a Decision. A capacity rejection uses status
 503 with a Retry-After hint: the server is out of room for now. 429 is never used
 for capacity. It tells a client that it sent too much, not that the server is full.
 
-The gateway calls ``await decide(request)`` before streaming, and ``release(request)``
-once an admitted request ends, however it ends. ``inflight_tokens`` is the number
-of tokens the policy has reserved for admitted requests that are not yet released.
+The gateway calls ``await decide(request)`` before streaming,
+``on_first_token(request)`` when an admitted request's first token arrives from the
+backend, and ``release(request)`` once an admitted request ends, however it ends.
+``inflight_tokens`` is the number of tokens the policy has reserved for admitted
+requests that are not yet released.
 
 - OffPolicy admits everything. It is the baseline the other policies are measured
   against.
 - EngineMetricsPolicy reads the engine's own state. The primary signal is
   num_requests_waiting: a request that would only join a long engine queue is
-  rejected at once instead of waiting there. The secondary signal is
+  rejected at once instead of waiting there. The engine's counts move only once a
+  request reaches it, so the policy also counts the requests it has admitted that
+  have had neither a first token nor a release, and holds running + waiting + those
+  below what the engine runs plus max_waiting. The secondary signal is
   kv_cache_usage: a nearly full cache means new work will preempt running work.
   If the backend can't report metrics, the policy fails closed and rejects.
 - TokenBudgetPolicy reserves estimate_tokens(request) for each admitted request.
@@ -21,7 +26,8 @@ of tokens the policy has reserved for admitted requests that are not yet release
   the budget for a cooldown.
 
 OffPolicy and EngineMetricsPolicy reserve no tokens, so their inflight_tokens is
-always 0 and their release does nothing.
+always 0. OffPolicy's release, and the on_first_token of OffPolicy and
+TokenBudgetPolicy, do nothing.
 
 policy_from_settings builds the policy that LAB_ADMISSION_POLICY names.
 """
@@ -59,6 +65,8 @@ class AdmissionPolicy(Protocol):
 
     async def decide(self, request: GenerateRequest) -> Decision: ...
 
+    def on_first_token(self, request: GenerateRequest) -> None: ...
+
     def release(self, request: GenerateRequest) -> None: ...
 
 
@@ -71,20 +79,44 @@ class OffPolicy:
     async def decide(self, request: GenerateRequest) -> Decision:
         return Decision(admit=True)
 
+    def on_first_token(self, request: GenerateRequest) -> None:
+        pass
+
     def release(self, request: GenerateRequest) -> None:
         pass
 
 
 class EngineMetricsPolicy:
-    """Reject with 503 when the engine's waiting queue or KV cache is at its threshold."""
+    """Reject with 503 when the engine's queue or KV cache is at its threshold.
+
+    The checks run in this order, and the first match wins:
+
+    1. engine_metrics_unavailable: the backend reported no metrics.
+    2. engine_queue_full: num_requests_waiting is at least max_waiting.
+    3. engine_queue_full: running + waiting + pending is at least max_num_seqs +
+       max_waiting. pending is the number of requests this policy admitted that have
+       had neither a first token nor a release. The engine's counts don't show them
+       yet, so without this check every request decided on the same metrics would be
+       admitted.
+    4. kv_cache_full: kv_cache_usage is at least max_kv_usage.
+
+    An admitted request counts as pending until on_first_token or release, whichever
+    comes first, and only once. The checks and the count happen with nothing awaited
+    between them, so requests decided together see each other. Until its first token
+    a request may be counted both by the engine and in pending, which makes the policy
+    a little stricter while prompts are read.
+    """
 
     def __init__(
         self,
         backend: InferenceBackend,
+        max_num_seqs: int,
         max_waiting: int,
         max_kv_usage: float,
         retry_after_s: int,
     ) -> None:
+        if max_num_seqs < 1:
+            raise ValueError("max_num_seqs must be at least 1")
         if max_waiting < 1:
             raise ValueError("max_waiting must be at least 1")
         if not 0 < max_kv_usage <= 1:
@@ -92,23 +124,41 @@ class EngineMetricsPolicy:
         if retry_after_s < 0:
             raise ValueError("retry_after_s must not be negative")
         self._backend = backend
+        self._max_num_seqs = max_num_seqs
         self._max_waiting = max_waiting
         self._max_kv_usage = max_kv_usage
         self._retry_after_s = retry_after_s
+        # Keyed by id() and holding the request, so an id can't be reused while counted.
+        self._pending: dict[int, GenerateRequest] = {}
         self.inflight_tokens = 0
+
+    @property
+    def pending(self) -> int:
+        """Admitted requests that have had neither a first token nor a release."""
+        return len(self._pending)
 
     async def decide(self, request: GenerateRequest) -> Decision:
         metrics = await self._backend.engine_metrics()
+        # Nothing is awaited from here on, so the checks and the count are one step.
         if metrics is None:
             return self._reject("engine_metrics_unavailable")
         if metrics.num_requests_waiting >= self._max_waiting:
             return self._reject("engine_queue_full")
+        in_engine = metrics.num_requests_running + metrics.num_requests_waiting
+        if in_engine + self.pending >= self._max_num_seqs + self._max_waiting:
+            return self._reject("engine_queue_full")
         if metrics.kv_cache_usage >= self._max_kv_usage:
             return self._reject("kv_cache_full")
+        self._pending[id(request)] = request
         return Decision(admit=True)
 
+    def on_first_token(self, request: GenerateRequest) -> None:
+        """Stop counting the request: the engine's metrics show it from now on."""
+        self._pending.pop(id(request), None)
+
     def release(self, request: GenerateRequest) -> None:
-        pass
+        """Stop counting the request, unless its first token already did."""
+        self._pending.pop(id(request), None)
 
     def _reject(self, reason: str) -> Decision:
         return Decision(
@@ -189,6 +239,9 @@ class TokenBudgetPolicy:
         self.inflight_count += 1
         return Decision(admit=True)
 
+    def on_first_token(self, request: GenerateRequest) -> None:
+        pass
+
     def release(self, request: GenerateRequest) -> None:
         """Return an admitted request's tokens. A release with nothing to return raises."""
         cost = estimate_tokens(request)
@@ -238,6 +291,7 @@ def policy_from_settings(
                 )
             return EngineMetricsPolicy(
                 backend,
+                settings.engine_max_num_seqs,
                 settings.admission_max_waiting,
                 settings.admission_max_kv_usage,
                 settings.admission_retry_after_s,

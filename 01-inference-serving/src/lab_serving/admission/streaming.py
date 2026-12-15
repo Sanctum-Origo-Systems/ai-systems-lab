@@ -3,7 +3,9 @@
 encode_event turns one StreamEvent into one SSE message. AdmittedStreamResponse
 streams a backend's events to the client and gives the policy's reservation back
 however the response ends: done, a backend failure, a passed deadline, a client that
-leaves, a failed send, or a cancelled handler task. Cleanup always runs in this order:
+leaves, a failed send, or a cancelled handler task. When the backend's first token
+arrives, before it is sent, the response calls ``policy.on_first_token(request)``,
+once. Cleanup always runs in this order:
 
 1. close the backend stream if it was opened, so the engine stops working on the request;
 2. release the dispatch slot if one is held;
@@ -136,6 +138,7 @@ class AdmittedStreamResponse(Response):
         self._disconnected = False
         self._closed = False
         self._output_tokens = 0
+        self._told_first_token = False
         self._first_token_at: float | None = None
         self._last_token_at: float | None = None
         self._error_type: str | None = None
@@ -242,6 +245,10 @@ class AdmittedStreamResponse(Response):
         """
         while self._status == "cancelled" and not self._expire_if_due():
             event = await self._next_event(stream)
+            if event.kind == "token" and not self._told_first_token:
+                # The engine has the request now, so its metrics count it from here on.
+                self._told_first_token = True
+                self._policy.on_first_token(self._request)
             if self._expire_if_due():
                 return
             await _send_event(send, event)

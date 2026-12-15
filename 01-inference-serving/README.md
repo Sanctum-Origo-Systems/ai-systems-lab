@@ -193,7 +193,7 @@ changed in `.env` or the shell:
 
 | Variable | Preset | Value |
 |---|---|---|
-| `LAB_ENGINE_MAX_NUM_SEQS` | 16 | requests that run at once |
+| `LAB_ENGINE_MAX_NUM_SEQS` | 16 | requests that run at once. The services read it too, for `engine_metrics` |
 | `LAB_ENGINE_MAX_NUM_BATCHED_TOKENS` | 2048 | tokens per engine step, shared by prompts being read and answers being written |
 | `LAB_ENGINE_GPU_MEMORY_UTILIZATION` | 0.92 | share of the GPU's memory vLLM may take |
 | `LAB_ENGINE_EXTRA_ARGS` | none | more `vllm serve` arguments, separated by spaces. They come last, so they win |
@@ -238,6 +238,7 @@ environment.
 | `LAB_MAX_REQUEST_BYTES` | `1048576` | at least 1 | |
 | `LAB_SERVICE_NAME` | `lab-serving` | | |
 | `LAB_ADMISSION_MAX_WAITING`, `LAB_ADMISSION_MAX_KV_USAGE`, `LAB_ADMISSION_RETRY_AFTER_S` | `4`, `0.9`, `1` | | |
+| `LAB_ENGINE_MAX_NUM_SEQS` | `8` | at least 1 | must match vLLM's `--max-num-seqs`. Compose passes the one value to both |
 | `LAB_TOKEN_BUDGET_TOKENS`, `LAB_TOKEN_BUDGET_CONCURRENCY` | `32768`, `32` | | |
 | `LAB_DISPATCH_CONCURRENCY` | `16` | | |
 | `LAB_QUOTA_FILE` | unset, so no quotas | path of a TOML file, see [Caller quotas](#caller-quotas) | |
@@ -290,7 +291,7 @@ refusals. The layer itself costs nothing measurable.
 | Policy | Use it | Watch out |
 |---|---|---|
 | `token_budget` | by default, with any engine. Set `LAB_TOKEN_BUDGET_CONCURRENCY` to the engine's `max_num_seqs` plus the few requests you accept to have waiting | The default of 32 is far too high for an engine that runs 8: it was as slow as no admission |
-| `engine_metrics` | not under bursts until #261 is fixed | It reads the engine's queue before a burst shows up in it. 64 simultaneous requests were all admitted with a limit of 4 |
+| `engine_metrics` | with an engine that reports metrics, with `LAB_ENGINE_MAX_NUM_SEQS` set to what it runs at once | Before it counted the requests it had admitted, 64 simultaneous requests were all admitted with a limit of 4. It hasn't been measured since |
 | `off` | as the baseline | The queue builds in the engine, where callers don't take turns |
 
 Keep `LAB_DISPATCH_CONCURRENCY` at the engine's `max_num_seqs` if callers must be treated
@@ -447,18 +448,32 @@ rejected.
 ### Policies
 
 `admission/policy.py` defines the `AdmissionPolicy` protocol: `async decide(request)`
-returns a `Decision(admit, status, reason, retry_after_s)`, `release(request)` is called
-once an admitted request ends, and `inflight_tokens` is the number of tokens reserved for
-admitted requests that have not been released. A capacity rejection is always `503` with
-the configured `retry_after_s`. `429` is never used for capacity.
+returns a `Decision(admit, status, reason, retry_after_s)`, `on_first_token(request)` is
+called when an admitted request's first token arrives from the backend,
+`release(request)` is called once an admitted request ends, and `inflight_tokens` is the
+number of tokens reserved for admitted requests that have not been released. A capacity
+rejection is always `503` with the configured `retry_after_s`. `429` is never used for
+capacity.
 
 - **`OffPolicy`** admits everything. It is the baseline.
-- **`EngineMetricsPolicy(backend, max_waiting, max_kv_usage, retry_after_s)`** reads
-  `backend.engine_metrics()` on every decision. It rejects with `engine_queue_full` when
-  `num_requests_waiting >= max_waiting` (the primary signal), and otherwise with
-  `kv_cache_full` when `kv_cache_usage >= max_kv_usage`. If the backend returns no
-  metrics it fails closed with `engine_metrics_unavailable`: a layer that can't see the
-  engine doesn't admit blindly.
+- **`EngineMetricsPolicy(backend, max_num_seqs, max_waiting, max_kv_usage, retry_after_s)`**
+  reads `backend.engine_metrics()` on every decision. The checks run in order, and the
+  first match is the reason. With no metrics it fails closed with
+  `engine_metrics_unavailable`: a layer that can't see the engine doesn't admit blindly.
+  It rejects with `engine_queue_full` when `num_requests_waiting >= max_waiting` (the
+  primary signal), and again with `engine_queue_full` when `num_requests_running +
+  num_requests_waiting + pending >= max_num_seqs + max_waiting`. Last, it rejects with
+  `kv_cache_full` when `kv_cache_usage >= max_kv_usage`.
+
+  `pending` is the number of requests the policy has admitted that have had neither a
+  first token nor a release. The engine's counts move only once a request reaches it,
+  so without `pending` every request decided on the same metrics would pass. With an
+  idle engine that runs 8 and a waiting limit of 4, 64 requests decided together admit
+  12. `max_num_seqs` is in the sum because counting `pending` against the waiting limit
+  alone would admit only 4 to an idle engine that runs 8. A request stops counting at
+  its first token or its release, whichever comes first, and only once. The checks and
+  the count happen with nothing awaited between them, and no lock is held while the
+  metrics are read.
 - **`TokenBudgetPolicy(budget_tokens, max_concurrency, clock, retry_after_s,
   throttle_factor=0.5, throttle_cooldown_s=10)`** reserves `estimate_tokens(request)`
   for each admitted request and returns it on `release`. A request is admitted when
@@ -475,12 +490,12 @@ the configured `retry_after_s`. `429` is never used for capacity.
   flight.
 
 `OffPolicy` and `EngineMetricsPolicy` reserve no tokens, so both keep `inflight_tokens`
-at 0.
+at 0. `on_first_token` does nothing in `OffPolicy` and `TokenBudgetPolicy`.
 
 `policy_from_settings(settings, backend, clock)` builds the policy that
 `LAB_ADMISSION_POLICY` names. It feeds `TokenBudgetPolicy` from `LAB_TOKEN_BUDGET_*`
 and `LAB_ADMISSION_RETRY_AFTER_S`, and feeds `EngineMetricsPolicy` from
-`LAB_ADMISSION_*`. If `engine_metrics` is selected on a backend whose
+`LAB_ENGINE_MAX_NUM_SEQS` and `LAB_ADMISSION_*`. If `engine_metrics` is selected on a backend whose
 `capabilities.engine_metrics` is False, it raises `SettingsError` at construction, and
 the message names `LAB_ADMISSION_POLICY`, `LAB_INFERENCE_BACKEND` and the backend.
 Without that check, every request would be rejected as `engine_metrics_unavailable`.
@@ -491,9 +506,11 @@ bytes, not characters, so CJK and emoji text is charged more per character.
 `estimate_tokens(request)` adds `max_tokens`, so a request is charged for its longest
 possible output.
 
-Trade-offs: `EngineMetricsPolicy` sees the engine only as fresh as its last metrics read,
-so a burst of requests decided at once can all pass before the waiting count rises.
-Failing closed turns a metrics outage into a full outage. The byte estimate is wrong by
+Trade-offs: `EngineMetricsPolicy` counts a request twice, in the engine's metrics and in
+`pending`, from when the engine takes it until its first token. So it is a little too
+strict while prompts are being read. It needs `LAB_ENGINE_MAX_NUM_SEQS` to match the
+engine: set lower, the engine runs less than it could, and set higher, more requests wait
+in it. Failing closed turns a metrics outage into a full outage. The byte estimate is wrong by
 a model-dependent factor, and its error is systematic, not random.
 `TokenBudgetPolicy` needs no engine signal, but it charges every request its full
 `max_tokens` up front. Requests that stop early leave the budget under-used until they
@@ -514,6 +531,8 @@ server-sent events and returns its reservation exactly once, however the respons
   fixed code: `throttled` for `BackendThrottled`, which also calls `policy.on_throttled()`
   if the policy has it, and `backend_error` for anything else, including a stream that
   ends early. The backend's own message is never sent, because it may quote the prompt.
+- **First token.** When the backend's first token arrives, before it is sent, the response
+  calls `policy.on_first_token(request)`, once.
 - **Expiry.** If `request.deadline` passes on the injected clock before `done` or `error`
   was sent, the read or send in progress is cancelled and the backend stream is closed,
   which aborts the request upstream. Then an `error` event with the text
@@ -594,7 +613,9 @@ once, and the others wait in the order `FairScheduler` picks. The app uses
 
 **The admission policy bounds the queue**, not the dispatcher. `token_budget` admits at most
 `LAB_TOKEN_BUDGET_CONCURRENCY` requests, so at the defaults (32 and 16) up to 16 run and 16
-wait. `off` and `engine_metrics` put no limit on how many wait.
+wait. `engine_metrics` counts the requests that wait for a slot as `pending`, so it admits
+no more than `LAB_ENGINE_MAX_NUM_SEQS` plus `LAB_ADMISSION_MAX_WAITING` that haven't had a
+first token. `off` puts no limit on how many wait.
 
 **Slots for `engine_metrics` and `off`.** `engine_metrics` rejects on the engine's own
 waiting queue, which can't form if there are fewer slots than the engine runs at once. With

@@ -39,6 +39,8 @@ x-environment: &environment
   LAB_ADMISSION_POLICY:
   LAB_ADMISSION_MAX_WAITING:
   LAB_ADMISSION_MAX_KV_USAGE:
+  # Also vLLM's --max-num-seqs, so engine_metrics knows how many requests the engine runs.
+  LAB_ENGINE_MAX_NUM_SEQS:
   LAB_TOKEN_BUDGET_TOKENS:
   LAB_TOKEN_BUDGET_CONCURRENCY:
   LAB_DISPATCH_CONCURRENCY:
