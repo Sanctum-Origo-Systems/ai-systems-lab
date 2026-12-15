@@ -8,6 +8,7 @@ import pytest
 from lab_serving.bench import experiments as exp
 from lab_serving.bench.harness import TargetResult, TimedEvent
 from lab_serving.clock import VirtualClock
+from lab_serving.settings import ServingSettings
 
 ARMS = [(name, arm) for name, arms in exp.experiments().items() for arm in arms]
 IDS = [f"{name}-{arm.name}" for name, arm in ARMS]
@@ -29,19 +30,19 @@ def all_loads(arm):
 
 def test_engine_args_come_after_the_model_s_own_and_name_every_setting():
     assert exp.engine_args(exp.ENGINE, "--own=1") == (
-        "--own=1 --max-num-batched-tokens=2048 --enable-chunked-prefill --enable-prefix-caching"
+        "--own=1 --enable-chunked-prefill --enable-prefix-caching"
     )
-    other = exp.ENGINE | {"max_num_batched_tokens": "8192", "chunked": "0", "prefix": "0"}
-    assert exp.engine_args(other, "") == (
-        "--max-num-batched-tokens=8192 --no-enable-chunked-prefill --no-enable-prefix-caching"
-    )
+    other = exp.ENGINE | {"chunked": "0", "prefix": "0"}
+    assert exp.engine_args(other, "") == ("--no-enable-chunked-prefill --no-enable-prefix-caching")
 
 
 def test_stack_env_sets_the_engine_and_the_admission_service(monkeypatch):
     monkeypatch.setenv("LAB_ENGINE_EXTRA_ARGS", "--own=1")
-    env = exp.stack_env(exp.Arm("a", [], {"LAB_X": "1"}, {"max_num_seqs": "16"}))
-    assert env["LAB_ENGINE_MAX_NUM_SEQS"] == "16"
-    assert env["LAB_ENGINE_EXTRA_ARGS"].startswith("--own=1 --max-num-batched-tokens=2048")
+    engine = {"max_num_seqs": "5", "max_num_batched_tokens": "512"}
+    env = exp.stack_env(exp.Arm("a", [], {"LAB_X": "1"}, engine))
+    assert env["LAB_ENGINE_MAX_NUM_SEQS"] == "5"
+    assert env["LAB_ENGINE_MAX_NUM_BATCHED_TOKENS"] == "512"
+    assert env["LAB_ENGINE_EXTRA_ARGS"].startswith("--own=1 --enable-chunked-prefill")
     assert env["LAB_X"] == "1"
 
 
@@ -77,6 +78,47 @@ def test_every_arm_can_run(name, arm):
             # under 60 for the instruction and the chat template.
             words = len(f"{prompt.system_prompt} {prompt.prompt}".split())
             assert words * 1.05 + 60 + prompt.max_tokens < exp.MAX_MODEL_LEN
+
+
+def test_every_arm_sets_what_its_policy_reads():
+    """The preset fills in what an arm leaves out, so an arm could measure something else."""
+    reads = {
+        "off": set(),
+        "engine_metrics": {"LAB_ADMISSION_MAX_WAITING", "LAB_ADMISSION_MAX_KV_USAGE"},
+        "token_budget": {"LAB_TOKEN_BUDGET_CONCURRENCY", "LAB_TOKEN_BUDGET_TOKENS"},
+    }
+    for name, arm in ARMS:
+        policy = arm.admission["LAB_ADMISSION_POLICY"]
+        missing = reads[policy] - arm.admission.keys()
+        assert not missing, f"{name} {arm.name}"
+
+
+def test_the_capped_arms_are_named_after_their_cap():
+    """So the tables in RESULTS.md say what was measured."""
+    caps = {
+        name: [a for a in exp.experiments()[name] if a.name.startswith("token-budget-")]
+        for name in ("overload", "overload-mixed-lengths")
+    }
+    assert [arm.name for arm in caps["overload"]] == ["token-budget-32", f"token-budget-{exp.CAP}"]
+    for arm in caps["overload"] + caps["overload-mixed-lengths"]:
+        cap = arm.admission["LAB_TOKEN_BUDGET_CONCURRENCY"]
+        assert arm.name == f"token-budget-{cap}"
+        assert arm.admission["LAB_ADMISSION_POLICY"] == "token_budget"
+        assert int(arm.admission["LAB_DISPATCH_CONCURRENCY"]) >= int(cap)
+
+
+def test_preemption_starts_from_requests_that_exactly_use_up_the_token_budget():
+    [arm] = exp.experiments()["preemption"]
+    for load, total, prompt_tokens in zip(
+        all_loads(arm), (2048, 3100, 2048, 3100), (1000, 1000, 1900, 2950), strict=True
+    ):
+        assert load.name == f"total-{total}-prompt-{prompt_tokens}"
+        assert (load.clients, load.requests) == (exp.SEQS, exp.SEQS)
+        for prompt in load.prompts:
+            # The filler's words, one token each, and about 48 tokens of instruction.
+            assert len(prompt.system_prompt.split()) + 48 == prompt_tokens
+            assert prompt.max_tokens == total - prompt_tokens
+    assert exp.SEQS * 2048 == ServingSettings.model_fields["token_budget_tokens"].default
 
 
 def test_arms_have_unique_names_within_an_experiment():

@@ -54,7 +54,10 @@ DASHBOARD = ROOT / "deploy" / "compose" / "grafana" / "dashboards" / "01-serving
 MAX_MODEL_LEN = 8192
 
 # Baselines, written out so every results file records them.
-ENGINE = {"max_num_seqs": "8", "max_num_batched_tokens": "2048", "chunked": "1", "prefix": "1"}
+ENGINE = {"max_num_seqs": "16", "max_num_batched_tokens": "2048", "chunked": "1", "prefix": "1"}
+SEQS = int(ENGINE["max_num_seqs"])
+# What the engine runs at once plus a few waiting: the admission cap of deploy/env/local-gpu.env.
+CAP = SEQS + 4
 # Enough slots that nothing waits in the dispatcher: the queue forms in the engine.
 OPEN = {"LAB_ADMISSION_POLICY": "off", "LAB_DISPATCH_CONCURRENCY": "64"}
 
@@ -89,12 +92,11 @@ class Targets:
 
 
 def engine_args(engine: dict[str, str], base: str) -> str:
-    """vLLM's arguments for the settings in ``engine``, after the model's own."""
+    """vLLM's arguments for the settings that have no variable, after the model's own."""
     flag = {"1": "", "0": "no-"}
     return " ".join(
         [
             base,
-            f"--max-num-batched-tokens={engine['max_num_batched_tokens']}",
             f"--{flag[engine['chunked']]}enable-chunked-prefill",
             f"--{flag[engine['prefix']]}enable-prefix-caching",
         ]
@@ -194,8 +196,7 @@ def streams_and_long_prompts(long_clients: int) -> Level:
     """4 clients that mostly decode, beside clients whose prompts are about 3,000 tokens."""
 
     def loads(t: Targets, rng: random.Random) -> list[Load]:
-        # Short answers, because a stream gets only a few tokens per long prompt.
-        steady = Load("steady", t.engine, count_prompts(8, 96, rng), 4, 8)
+        steady = Load("steady", t.engine, count_prompts(16, 256, rng), 4, 16)
         if not long_clients:
             return [steady]
         prompts = count_prompts(200, 32, rng, filler=2950, name="long")
@@ -210,7 +211,7 @@ def growing(total: int, clients: int = 16, prompt: int = 800) -> Level:
         clients,
         lambda t, rng: [
             Load(
-                f"total-{total}",
+                f"total-{total}-prompt-{prompt}",
                 t.engine,
                 count_prompts(clients, total - prompt, rng, filler=max(1, prompt - 48)),
                 clients,
@@ -278,20 +279,34 @@ def faults() -> list[Arm]:
         ]
 
     return [
-        # 8 prompts of 5,600 tokens take minutes to read at the 276 tokens/s measured here.
+        # Long enough for an engine that reads prompts slowly to fill its cache.
         Arm("out-of-cache", fault(out_of_cache, 16, build_up_s=240)),
         Arm("sequence-cap", fault(sequence_cap, 32)),
         Arm("long-prompts", fault(long_prompts, 5)),
     ]
 
 
-CONTROL = {"LAB_DISPATCH_CONCURRENCY": "64", "LAB_ADMISSION_MAX_WAITING": "4"}
+# Every setting an arm depends on is in the arm, because the preset fills in the rest.
+CONTROL = {
+    "LAB_DISPATCH_CONCURRENCY": "64",
+    "LAB_ADMISSION_MAX_WAITING": "4",
+    "LAB_ADMISSION_MAX_KV_USAGE": "0.9",
+    "LAB_TOKEN_BUDGET_TOKENS": "32768",
+}
 
 
 def experiments() -> dict[str, list[Arm]]:
-    overload = [through(c, 64, 128) for c in (8, 16, 32, 64)]
-    sizes = {1: 8, 4: 16, 8: 32, 16: 48}
+    # From what the engine runs at once to four times as much.
+    overload = [through(c, 128, 128) for c in (SEQS, 2 * SEQS, 4 * SEQS)]
+    sizes = {1: 4, 8: 32, 16: 64, 32: 96}
     waves_broken_up = [through(32, 96, 128, spread=96)]
+
+    def budget(cap: int) -> dict[str, str]:
+        return CONTROL | {
+            "LAB_ADMISSION_POLICY": "token_budget",
+            "LAB_TOKEN_BUDGET_CONCURRENCY": str(cap),
+        }
+
     prefix = [
         prefix_load(2950, 8, "3000-short-ending"),
         prefix_load(2950, 330, "3000-long-ending"),
@@ -310,15 +325,8 @@ def experiments() -> dict[str, list[Arm]]:
         "overload": [
             Arm("off", overload, OPEN),
             Arm("engine-metrics", overload, CONTROL | {"LAB_ADMISSION_POLICY": "engine_metrics"}),
-            Arm(
-                "token-budget-default", overload, CONTROL | {"LAB_ADMISSION_POLICY": "token_budget"}
-            ),
-            Arm(
-                "token-budget-12",
-                overload,
-                CONTROL
-                | {"LAB_ADMISSION_POLICY": "token_budget", "LAB_TOKEN_BUDGET_CONCURRENCY": "12"},
-            ),
+            # 32 is the default in settings.py. It is set here, or the preset's value would apply.
+            *[Arm(f"token-budget-{cap}", overload, budget(cap)) for cap in (32, CAP)],
         ],
         "overload-mixed-lengths": [
             Arm("off", waves_broken_up, OPEN),
@@ -327,33 +335,40 @@ def experiments() -> dict[str, list[Arm]]:
                 waves_broken_up,
                 CONTROL | {"LAB_ADMISSION_POLICY": "engine_metrics"},
             ),
-            Arm(
-                "token-budget-12",
-                waves_broken_up,
-                CONTROL
-                | {"LAB_ADMISSION_POLICY": "token_budget", "LAB_TOKEN_BUDGET_CONCURRENCY": "12"},
-            ),
+            Arm(f"token-budget-{CAP}", waves_broken_up, budget(CAP)),
         ],
         "fairness": [
-            Arm("slots-8", [light_and_heavy(32)], OPEN | {"LAB_DISPATCH_CONCURRENCY": "8"}),
+            Arm(
+                f"slots-{SEQS}",
+                [light_and_heavy(32)],
+                OPEN | {"LAB_DISPATCH_CONCURRENCY": str(SEQS)},
+            ),
             Arm("slots-64", [light_and_heavy(32)], OPEN),
         ],
         "batch-tier": [
             Arm(
-                "slots-8",
+                f"slots-{SEQS}",
                 [interactive_over_batch(0), interactive_over_batch(32)],
-                OPEN | {"LAB_DISPATCH_CONCURRENCY": "8"},
+                OPEN | {"LAB_DISPATCH_CONCURRENCY": str(SEQS)},
             ),
         ],
         "disconnect": [Arm("slots-64", [walk_away(16)])],
         "diagnosis": faults(),
         "prefix": [Arm("off", prefix, engine={"prefix": "0"}), Arm("on", prefix)],
         "max-num-seqs": [
-            Arm(f"seqs-{n}", [direct(32, 48, 256)], engine={"max_num_seqs": str(n)})
-            for n in (8, 4, 24, 16)
+            Arm(f"seqs-{n}", [direct(48, 96, 256)], engine={"max_num_seqs": str(n)})
+            for n in (16, 8, 24, 32)
         ],
         "preemption": [
-            Arm("seqs-16", [growing(2300), growing(3100)], engine={"max_num_seqs": "16"})
+            Arm(
+                f"seqs-{SEQS}",
+                # Together 32,768 tokens, which is the default token budget, or 49,600. Mostly
+                # answer first, then mostly prompt: long prompts take more cache.
+                [
+                    growing(total, clients=SEQS, prompt=prompt)
+                    for total, prompt in ((2048, 1000), (3100, 1000), (2048, 1900), (3100, 2950))
+                ],
+            )
         ],
         "cache-per-request": [
             Arm(
@@ -385,6 +400,7 @@ def stack_env(arm: Arm) -> dict[str, str]:
     engine = ENGINE | arm.engine
     return {
         "LAB_ENGINE_MAX_NUM_SEQS": engine["max_num_seqs"],
+        "LAB_ENGINE_MAX_NUM_BATCHED_TOKENS": engine["max_num_batched_tokens"],
         "LAB_ENGINE_EXTRA_ARGS": engine_args(engine, model_args()),
     } | arm.admission
 

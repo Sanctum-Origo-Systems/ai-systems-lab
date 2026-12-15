@@ -190,7 +190,8 @@ def test_keys_and_backend_come_from_the_environment(tmp_path):
 
 @pytest.mark.parametrize("preset", PRESETS)
 def test_preset_reaches_the_three_services_and_loads(monkeypatch, preset):
-    expected = variables(preset)
+    # LAB_ENGINE_* are the vllm container's own, see test_compose_vllm.py.
+    expected = {k: v for k, v in variables(preset).items() if not k.startswith("LAB_ENGINE_")}
     assert expected["LAB_INFERENCE_BACKEND"]
     services = rendered(preset, ".env.example")["services"]
     for name in SERVICES:

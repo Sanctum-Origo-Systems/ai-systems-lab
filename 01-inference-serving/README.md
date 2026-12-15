@@ -117,7 +117,7 @@ make up WS=01   # the same as make up WS=01 BACKEND=fake
 | `BACKEND` | Runs against | Before it works |
 |---|---|---|
 | `fake` (default) | the simulated engine | nothing |
-| `gpu` | vLLM in a container on this machine's GPU | a model and the vLLM image, see [below](#vllm-on-this-machines-gpu) |
+| `gpu` | vLLM in a container on this machine's GPU | the model, see [below](#vllm-on-this-machines-gpu) |
 | `ec2` | vLLM on another machine | `LAB_VLLM_BASE_URL` and `LAB_VLLM_MODEL` in `.env` |
 | `bedrock` | a model on Amazon Bedrock | doesn't answer from these containers yet, see below |
 
@@ -165,58 +165,58 @@ and streams never compete for capacity the way they would on one real server.
 
 ### vLLM on this machine's GPU
 
-`make up WS=01 BACKEND=gpu` also starts `vllm`, which serves one GGUF file from this machine.
-It needs an NVIDIA GPU, a driver from the 580 series or later and the NVIDIA Container
-Toolkit. Build its image once. That downloads about 10 GB:
+`make up WS=01 BACKEND=gpu` also starts `vllm`, which serves the official
+[Qwen3.5-9B](https://huggingface.co/Qwen/Qwen3.5-9B) at 16-bit. It needs an NVIDIA GPU with
+24 GB, a driver from the 580 series or later and the NVIDIA Container Toolkit.
+
+Get the model once, 19 GB, into any folder outside the repository:
 
 ```bash
-docker build -t ai-systems-lab/vllm:local 01-inference-serving/services/vllm
+uv run --locked python scripts/fetch_model.py \
+  01-inference-serving/services/vllm/qwen3.5-9b.sha256 <model folder>
 ```
 
-Nothing is downloaded at run time, so put the model's config and tokenizer files in a
-directory first. They come from the original model's repository, not the GGUF one, and
-`--revision` pins them. This skips the weights:
+The list pins revision `c202236235762e1c871ad0ccb60c8ee5ba337b9a` and a SHA-256 for every file.
+Run the command again to check the folder, or to go on after an interruption. Then put the
+folder into `.env`. User 10001 must be able to read it:
 
 ```bash
-uvx --from huggingface_hub hf download <owner>/<original model> --revision <commit> \
-  --exclude '*.safetensors' --local-dir <config directory>
+LAB_ENGINE_MODEL_DIR=<model folder, as an absolute path>
 ```
 
-Then name the model in `.env`:
+The first `make up` pulls the vLLM image, about 9 GB. `make up` never downloads a model, and
+vLLM runs offline. Loading takes about 2 minutes, and `make up` waits for it. If it fails,
+`docker logs ai-systems-lab-vllm-1` says why. `make down WS=01` frees the GPU.
 
-| Variable | Value |
-|---|---|
-| `LAB_ENGINE_WEIGHTS` | path of the GGUF file. Any file name works |
-| `LAB_ENGINE_CONFIG_DIR` | the config directory. User 10001 must be able to read both |
-| `LAB_ENGINE_PROJECTOR` | path of the image projector, for a model that can also read images. The plugin needs the file even when only text is served |
-| `LAB_ENGINE_EXTRA_ARGS` | more `vllm serve` arguments, separated by spaces |
-| `LAB_ENGINE_MAX_NUM_SEQS` | requests that run at once. Default 8 |
-| `LAB_ENGINE_GPU_MEMORY_UTILIZATION` | share of the GPU's memory vLLM may take. Default 0.92 |
+The preset, `deploy/env/local-gpu.env`, holds the limits measured on an RTX 4090. They can be
+changed in `.env` or the shell:
 
-A thinking model that also reads images, serving text only and answering directly:
+| Variable | Preset | Value |
+|---|---|---|
+| `LAB_ENGINE_MAX_NUM_SEQS` | 16 | requests that run at once |
+| `LAB_ENGINE_MAX_NUM_BATCHED_TOKENS` | 2048 | tokens per engine step, shared by prompts being read and answers being written |
+| `LAB_ENGINE_GPU_MEMORY_UTILIZATION` | 0.92 | share of the GPU's memory vLLM may take |
+| `LAB_ENGINE_EXTRA_ARGS` | none | more `vllm serve` arguments, separated by spaces. They come last, so they win |
 
-```bash
-LAB_ENGINE_EXTRA_ARGS=--language-model-only --model-loader-extra-config.mm_proj=/projector.gguf --default-chat-template-kwargs.enable_thinking=false
-```
-
-With thinking left on, its text arrives as part of the answer and uses up `max_tokens`.
-
-Loading takes a few minutes, and `make up` waits for it. If it fails, `docker logs
-ai-systems-lab-vllm-1` says why. `make down WS=01` frees the GPU.
-
+- **Text only, without thinking.** The model can also read images and think before it answers.
+  Both are off: the image part would take memory, and thinking would arrive as part of the
+  answer and use up `max_tokens`.
 - **Keep the limits in step.** `LAB_VLLM_MODEL` and `LAB_VLLM_MAX_MODEL_LEN` set both what vLLM
-  serves and what the services ask for. With `LAB_ADMISSION_POLICY=engine_metrics` or `off`,
-  `LAB_DISPATCH_CONCURRENCY` must be at least `LAB_ENGINE_MAX_NUM_SEQS` plus
-  `LAB_ADMISSION_MAX_WAITING`, or vLLM's own queue never fills. The preset's 16 covers the
-  defaults, 8 and 4.
+  serves and what the services ask for. `LAB_TOKEN_BUDGET_CONCURRENCY` is
+  `LAB_ENGINE_MAX_NUM_SEQS` plus a few that wait. `LAB_DISPATCH_CONCURRENCY` must be at least
+  `LAB_ENGINE_MAX_NUM_SEQS`, or the engine never gets that many. With
+  `LAB_ADMISSION_POLICY=engine_metrics` or `off` it must be that plus
+  `LAB_ADMISSION_MAX_WAITING`, or vLLM's own queue never fills.
+- **Another model** needs its own folder, name and limits, and the two fixed arguments above may
+  not suit it. Any format that plain vLLM reads will do, which leaves GGUF out.
 - **Locked down like the rest,** with one exception: files in its `/tmp` may be executed,
   because vLLM compiles GPU code at startup. It publishes no port and never restarts by
   itself, so a reboot doesn't take the GPU.
 
-Trade-offs: GGUF fits a larger model on a small GPU, and one file can serve other local tools
-as well. But vLLM calls its GGUF support experimental. It comes from a plugin that holds vLLM
-at an older release, and a 4-bit model's answers and speed don't stand for the same model at
-fp16. The EC2 launch template runs the plain vLLM image and can't serve a GGUF file.
+Trade-offs: at 16-bit the weights fill three quarters of the card, so about 16 requests fit at
+once. A 4-bit model would leave more room or allow a larger one. But this is the same model,
+format and engine as on the EC2 GPU server, so the two can be compared. An earlier version served
+a 4-bit GGUF file of a 27B model through a vLLM plugin. [RESULTS.md](RESULTS.md) has its numbers.
 
 ## Configuration
 
@@ -1180,19 +1180,21 @@ takes.
 [RESULTS.md](RESULTS.md) has the local experiments: what each one asked, what we expected, what
 happened and how far to trust it. The AWS ones, cost and cold start, haven't run (#108).
 
-What they mean for running this on a 4090 with the GGUF plugin:
+What they mean for running Qwen3.5-9B on a 4090, and what the preset is based on:
 
-- **Keep prompts short.** The engine reads about 275 prompt tokens a second, and every prompt
-  stalls the answers being written. A 3,000-token prompt takes 11 s.
-- **Run up to 16 short requests at once.** That gives 182 tokens/s instead of 146 at 8. At 24 there
-  is 2% more and the cache is full.
-- **Consider `--max-num-batched-tokens=512`.** A 3,000-token prompt then freezes running answers
-  for 1.6 s at a time instead of 3.9 s, at almost no cost. The compose file keeps vLLM's default.
-- **Plan cache in blocks, not tokens.** This model's cache comes in blocks of 784 tokens, plus a
-  fixed share per request. With prefix caching on, prompts longer than a block take more still:
-  16 requests of 2,300 tokens overflowed it.
-- **Put long shared text first.** Prefix caching cuts a shared 3,000-token start from 11 s to under
-  3 s, and does nothing for a start shorter than one block.
+- **Run 16 requests at once, and admit 20.** The first word then comes in 0.1 s even with more
+  clients than that. The price is that the rest are refused.
+- **Raise the limits together for short requests:** `LAB_ENGINE_MAX_NUM_SEQS=32`, and 36 for
+  both `LAB_TOKEN_BUDGET_CONCURRENCY` and `LAB_DISPATCH_CONCURRENCY`. 32 at once wrote 1,340
+  tokens/s instead of 770, and each answer took only 14% longer. They fit while a request stays
+  under about 500 tokens.
+- **Keep the token budget at 32,768.** 16 requests of 2,048 tokens fit in the cache. 16 of 3,100
+  don't quite.
+- **Plan cache in blocks, not tokens.** It comes in blocks of 528 tokens, plus a fixed share of at
+  least 3 blocks per request.
+- **Another model needs its own numbers.** The 27B model measured first was best at a cap of 12
+  and 512 batched tokens. It also read prompts far more slowly, mostly because of the plugin
+  that its file format needed.
 
 ### Benchmark harness
 
@@ -1328,7 +1330,7 @@ uv run python -m lab_serving.bench.report --pool 01-inference-serving/results/ov
   use and preemptions, and the GPU's power, temperature, clock and throttle reasons.
 - **Files.** One JSON file per arm and repeat, in `results/<experiment>/`. A file that exists is
   kept and its run skipped, so an interrupted session continues where it stopped. `--model` is
-  required, because the files are public and the model's real name is only in `.env`.
+  required: it says in the public files what was served, and `--out` keeps models apart.
 - **Diagnosis.** `diagnosis` also asks Prometheus what the dashboard showed, so start the
   monitoring first with `make up WS=00 OBS=gpu`.
 
@@ -1444,8 +1446,7 @@ make tf-apply WS=base
 # LAB_ECR_REGISTRY and AWS_PROFILE must be set. Prints the digest for serving_image_digest.
 make push WS=01
 
-# Run in a directory that holds only the model's files.
-find * -type f ! -name SHA256SUMS -exec sha256sum {} + > SHA256SUMS
+# In the model folder. scripts/fetch_model.py wrote its SHA256SUMS.
 aws s3 sync . "s3://<weights_bucket_name>/<weights_prefix>/<model_revision>/" --exclude '.*'
 
 make tf-plan WS=01 LAYER=data
