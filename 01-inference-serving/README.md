@@ -1431,6 +1431,8 @@ and the Auto Scaling group's name are never copied by hand. Values in `admission
 `worker_env` and `autoscaler_env` can't override them.
 
 These steps haven't been run against AWS yet (#108).
+[AWS-RUN.md](AWS-RUN.md) has the run step by step: a read-only preflight, a round on Bedrock and
+one on a GPU server, the check after each step, the teardown and a cost estimate.
 
 ### Before the first apply
 
