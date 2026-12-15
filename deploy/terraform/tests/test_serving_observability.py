@@ -74,6 +74,8 @@ FUNCTIONS = {
     "toset": list,
     "regex": _regex,
     "can": bool,
+    "concat": lambda *lists: [item for items in lists for item in items],
+    "trimprefix": str.removeprefix,
     "trimsuffix": str.removesuffix,
     "tostring": str,
     "floor": math.floor,
@@ -353,9 +355,9 @@ def _containers(service: str, tracing: bool | None, **values: object) -> tuple[d
     return tuple(containers)
 
 
-def _config(service: str, tracing: bool | None) -> dict:
+def _config(service: str, tracing: bool | None, **values: object) -> dict:
     """The collector config in the sidecar's environment."""
-    _, sidecar = _containers(service, tracing)
+    _, sidecar = _containers(service, tracing, **values)
     (variable,) = sidecar["environment"]
     assert variable["name"] == "AOT_CONFIG_CONTENT"
     return variable["value"]
@@ -551,21 +553,57 @@ def test_adot_image_digest_is_required_and_accepts_only_a_sha256_digest():
 # ---------------------------------------------------------------------------
 
 
-@TRACING
-@pytest.mark.parametrize("service", SERVICES)
-def test_sidecar_scrapes_its_own_service_every_60_s(service, tracing):
-    assert _config(service, tracing)["receivers"]["prometheus"] == {
-        "config": {
-            "scrape_configs": [
-                {
-                    "job_name": service,
-                    "metrics_path": "/metrics",
-                    "scrape_interval": "60s",
-                    "static_configs": [{"targets": [SCRAPE_TARGETS[service]]}],
-                }
-            ]
-        }
+def _own_job(service: str) -> dict:
+    return {
+        "job_name": service,
+        "metrics_path": "/metrics",
+        "scrape_interval": "60s",
+        "static_configs": [{"targets": [SCRAPE_TARGETS[service]]}],
     }
+
+
+@TRACING
+@EACH_BACKEND
+@pytest.mark.parametrize("service", SERVICES)
+def test_sidecar_scrapes_its_own_service_every_60_s(service, backend, tracing):
+    receiver = _config(service, tracing, inference_backend=backend)["receivers"]["prometheus"]
+    assert sorted(receiver) == ["config"]
+    assert sorted(receiver["config"]) == ["scrape_configs"]
+    jobs = receiver["config"]["scrape_configs"]
+    assert jobs[0] == _own_job(service)
+    # Only one autoscaler task runs, so only its collector also scrapes vLLM.
+    others = ["vllm"] if (service, backend) == ("autoscaler", "vllm") else []
+    assert [job["job_name"] for job in jobs[1:]] == others
+
+
+@TRACING
+@pytest.mark.parametrize(
+    ("url", "target"),
+    [
+        (VLLM_URL, "internal-example.example.com:8000"),
+        ("http://other-example.example.com:9001", "other-example.example.com:9001"),
+    ],
+)
+def test_autoscalers_sidecar_scrapes_vllm_at_the_services_address_every_15_s(url, target, tracing):
+    config = _config("autoscaler", tracing, inference_backend="vllm", vllm_base_url=url)
+    assert config["receivers"]["prometheus"]["config"]["scrape_configs"][1:] == [
+        {
+            "job_name": "vllm",
+            "metrics_path": "/metrics",
+            "scrape_interval": "15s",
+            "static_configs": [{"targets": [target]}],
+        }
+    ]
+
+
+@pytest.mark.parametrize("service", SERVICES)
+def test_backend_changes_only_the_scrape_jobs_of_the_sidecar(service):
+    def without_scrape_jobs(backend: str) -> dict:
+        _, sidecar = _containers(service, None, inference_backend=backend)
+        sidecar["environment"][0]["value"]["receivers"]["prometheus"]["config"].clear()
+        return sidecar
+
+    assert without_scrape_jobs("vllm") == without_scrape_jobs("bedrock")
 
 
 @TRACING

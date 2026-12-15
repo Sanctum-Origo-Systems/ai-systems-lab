@@ -1503,6 +1503,25 @@ make tf-plan WS=01 LAYER=app
 make tf-apply WS=01 LAYER=app
 ```
 
+### Metrics
+
+A collector in every task scrapes its own service every 60 s and writes to the Prometheus
+workspace in `data`. With `inference_backend = "vllm"`, the collector beside the autoscaler also
+scrapes vLLM's `/metrics` every 15 s, through the internal load balancer like every other call
+to vLLM. The job is called `vllm`, as in the local Prometheus, so the dashboard's queries work
+on both.
+
+- **Why the autoscaler's.** Exactly one autoscaler task runs. Beside the admission service, every
+  further task would write vLLM's series again. Keep `autoscaler_desired_count` at 1.
+- **No GPU server running.** The scrape fails and `up{job="vllm"}` is 0. That is the normal
+  resting state, so nothing alerts on it.
+- **Limit: one GPU server.** Behind the load balancer two servers would answer in turn, and
+  their counters would jump. `gpu_max_size` is 1 by default. More than one needs a collector on
+  each server.
+- **Not collected:** the GPU's own metrics, such as power and temperature. They would need an
+  exporter and a collector on the GPU server, and permission for its role to write metrics.
+  `nvidia-smi` shows them on the server itself.
+
 ### Teardown
 
 Last layer first:
