@@ -21,6 +21,7 @@ All Python lives in `src/lab_evals/`. `python -m lab_evals <command>` is the onl
 | `compare` | Pairs two runs question by question and decides pass, fail or can't tell |
 | `report` | Turns one or more run files into Markdown tables, one column per run |
 | `commands` | The commands, one module each. A new file here is a new command |
+| `templates` | Makes questions from seeded templates, one module per category |
 | `scorers` | The scorers that grade answers in code, one module each |
 
 Tests live in `tests/` and run offline, without a model.
@@ -32,7 +33,36 @@ and `test`, for decisions only. Each line is checked when it is loaded, a prompt
 in both splits, and `python -m lab_evals check-cases` lists every problem at once. The format,
 the rules, the hash and the size of a complete set are in [cases/README.md](cases/README.md).
 
-TODO: where the questions come from, and what they don't cover.
+### Questions from templates
+
+Some categories are generated, not typed. `lab_evals.templates.<category>` holds a tuple
+`TEMPLATES` of functions `(rng: random.Random) -> Draft`, and a new module there is a new
+generated category. `generate(category, split, count, seed)` takes question `n` from template
+`n mod len(TEMPLATES)`, so every template appears in every run of that many questions, and it
+draws a repeated prompt again, up to 1,000 times. The right answer is computed from the same
+values the text is built from. Nothing but the seeded `random.Random` decides anything, so the
+same seed gives the same bytes in any process. If the published questions leak into a model's
+training data, another seed gives a fresh set of the same difficulty.
+
+```bash
+uv run python -m lab_evals generate-cases   # writes <split>/<category>.jsonl for each one
+```
+
+It writes as many questions as `COMPOSITION` asks, with seed 2 for `test` and 1 for `dev`. `dev`
+avoids `test`'s prompts. A test runs it again and compares the committed files byte for byte.
+
+`extract` has six kinds of made-up text: an order confirmation, a booking change, a delivery
+note, a meeting note, a repair ticket and a library notice. Each question asks for four to six
+named fields as one JSON object, graded by `json_match`, and states each field's JSON type, with
+dates as `YYYY-MM-DD`. Every text also holds a wrong candidate of the same type for at least one
+field, such as the old date next to the new one or the subtotal next to the total. The
+instruction says which one is meant, so copying the first match fails. Some texts write dates
+in words, so the answer must also convert them. Names, streets, towns and companies come from
+short invented lists, so the texts vary in their numbers, dates and order of names more than in
+their wording. That is the trade-off: answers are exact and the set can be regenerated, but a
+model that learns the six layouts has learnt most of the category.
+
+TODO: what the questions don't cover.
 
 ## Asking and scoring
 
