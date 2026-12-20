@@ -16,6 +16,7 @@ All Python lives in `src/lab_evals/`. `python -m lab_evals <command>` is the onl
 | `cases` | Loads and checks the questions, and hashes a split so runs can prove they asked the same ones |
 | `runfile` | Reads and writes a run as one JSON file |
 | `client` | Asks stage 01's `/v1/generate` one question over HTTP, with retries. A request that fails still gives an answer, with a failed status |
+| `runner` | Asks every question of a split, a few at a time, and returns every answer, sorted |
 | `commands` | The commands, one module each. A new file here is a new command |
 | `scorers` | The scorers that grade answers in code, one module each |
 
@@ -32,8 +33,39 @@ TODO: where the questions come from, and what they don't cover.
 
 ## Asking and scoring
 
-TODO: how the questions reach the model, what counts as a failed answer, and which answers code
-can grade.
+`python -m lab_evals run` asks every question of one split through stage 01's admission
+service and writes one run file to `results/`. It only asks. Scoring and judging are later
+steps over the same file, because the judge and the model under test can't share one GPU.
+
+```bash
+uv run python -m lab_evals run --split dev --label small-model-16bit \
+  --model example/tiny-model --model-revision rev-0001 --quantization 16bit \
+  --engine vllm --engine-version 0.0.0 --sampling temperature=0
+```
+
+The service doesn't say which model or sampling it uses, so the person running it states
+both, and `--sampling` is required. `--setting KEY=VALUE` records anything else, such as
+`where=aws`. The command adds two settings itself: `backend`, the backend the service names
+in `/metrics`, so runs from different backends are never compared, and `categories`, when
+`--category` asks only some. `dataset_sha256` is always the hash of the whole split.
+
+Everything that can be refused is checked before the first question, and then the command
+exits 2 and writes nothing: a malformed or repeated `KEY=VALUE`, a label that breaks the run
+id rule, a service that isn't ready or names no backend, and a URL that isn't this machine
+without `--allow-remote`. A URL with a user name or password is always refused. The client
+ignores proxy variables and the URL isn't recorded. An AWS run goes through the SSM tunnel,
+which ends on `127.0.0.1`, so it needs no `--allow-remote`.
+
+`--concurrency` questions (default 4) are in flight at once, and each is asked `--samples`
+times. A failed answer, such as a 503 after every retry, is data: it is in the file with its
+status, and the command still returns 0. If every answer failed it writes the file and returns
+1. If any request raises, or on Ctrl-C, the others are cancelled and nothing is written. The
+timeouts are 5 s to connect, 10 s to send and 300 s to read.
+
+On success the command prints only the file's path to stdout, and to stderr how many answers
+failed, by status.
+
+TODO: which answers code can grade.
 
 ### Scorers in code
 
