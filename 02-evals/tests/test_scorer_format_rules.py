@@ -119,6 +119,8 @@ NEAR_MISSES = [
     ("- one\n- two", bullets(3), "bullets: expected 3 bullets, got 2"),
     (THREE + "\nThat's all.", bullets(3), 'bullets: line 4 is not a bullet: "That\'s all."'),
     ("-one\n-two\n-three", bullets(3), 'bullets: line 1 is not a bullet: "-one"'),
+    ("+ one\n+ two", bullets(2), 'bullets: line 1 is not a bullet: "+ one"'),
+    ("1: one\n2: two", bullets(2), 'bullets: line 1 is not a bullet: "1: one"'),
     ("**one**\n**two**", bullets(2), 'bullets: line 1 is not a bullet: "**one**"'),
     ("1.5 crowns\n2.5 crowns", bullets(2), 'bullets: line 1 is not a bullet: "1.5 crowns"'),
     ("a. one\nb. two", bullets(2), 'bullets: line 1 is not a bullet: "a. one"'),
@@ -158,6 +160,7 @@ NEAR_MISSES = [
     ),
     ("A cat sat", forbidden_words("cat"), 'forbidden_words: found forbidden word "cat"'),
     ("A VERY big boat", forbidden_words("very"), 'forbidden_words: found forbidden word "very"'),
+    ("A very big boat", forbidden_words("Very"), 'forbidden_words: found forbidden word "very"'),
     ("**very** big", forbidden_words("very"), 'forbidden_words: found forbidden word "very"'),
     (
         "the harbour opens at Six",
