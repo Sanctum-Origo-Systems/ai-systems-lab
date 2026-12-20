@@ -29,8 +29,9 @@ returns 1 and lists every problem, each with its file, line and id. It never quo
 | `must_pass` | `true` or `false`. The only field that may be left out, and then it is `false` |
 
 Category `open` is graded by the judge, and no other category is. Unknown fields, `split`
-included, wrong JSON types, a key twice in one object, `NaN`, `Infinity` and empty lines are
-problems. The split comes from the directory only, so a question can't claim to be in the
+included, wrong JSON types, a key twice in one object, `NaN`, `Infinity`, a number too large
+for a float, such as `1e400`, and empty lines are problems. Only a newline ends a line, so a
+prompt may hold any other character, such as U+2028. The split comes from the directory only, so a question can't claim to be in the
 other split.
 
 Loading one split also reads the other split's prompts. A question in both would let tuning on

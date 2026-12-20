@@ -437,6 +437,16 @@ def test_the_hash_ignores_the_order_of_its_argument_and_the_mapping_type(tmp_pat
     assert re.fullmatch(r"[0-9a-f]{64}", dataset_sha256(cases))
 
 
+def test_the_hash_ignores_the_key_order_inside_expected(tmp_path):
+    one, two = tmp_path / "one", tmp_path / "two"
+    put(one, "dev/a.jsonl", line(1, expected={"value": {"b": 1, "a": {"y": 2, "x": 3}}}))
+    put(two, "dev/a.jsonl", line(1, expected={"value": {"a": {"x": 3, "y": 2}, "b": 1}}))
+
+    assert dataset_sha256(load_cases(one, "dev", SCORERS)) == dataset_sha256(
+        load_cases(two, "dev", SCORERS)
+    )
+
+
 def test_changing_one_number_inside_expected_changes_the_hash(tmp_path):
     put(tmp_path / "one", "dev/a.jsonl", line(1, expected={"value": {"total": 12}}))
     put(tmp_path / "two", "dev/a.jsonl", line(1, expected={"value": {"total": 13}}))
@@ -600,6 +610,22 @@ def test_check_cases_complete_returns_1_and_names_each_short_category(judged_set
             has = held.get((split, category), 0)
             assert f"{split}: category {category} has {has} cases, not {count}" in err
     assert "12 problem(s):" in err
+
+
+@pytest.mark.parametrize(
+    ("dev_open", "result"), [(2, 0), (3, 1), (1, 1)], ids=["exact", "one short", "one over"]
+)
+def test_check_cases_complete_wants_exactly_the_composition(
+    judged_set, capsys, monkeypatch, dev_open, result
+):
+    composition = {split: dict.fromkeys(wanted, 0) for split, wanted in COMPOSITION.items()}
+    composition["dev"]["open"] = dev_open
+    composition["test"]["open"] = 1
+    monkeypatch.setattr("lab_evals.commands.check_cases.COMPOSITION", composition)
+
+    assert main(["check-cases", "--root", str(judged_set), "--complete"]) == result
+    if result:
+        assert f"dev: category open has 2 cases, not {dev_open}" in capsys.readouterr().err
 
 
 def test_check_cases_returns_1_with_every_problem_listed(judged_set, capsys):
