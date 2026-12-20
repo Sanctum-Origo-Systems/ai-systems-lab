@@ -28,6 +28,28 @@ TODO: where the questions come from, how they are split, and what they don't cov
 TODO: how the questions reach the model, what counts as a failed answer, and which answers code
 can grade.
 
+### Scorers in code
+
+A scorer with a bug is worse than none, so both scorers are strict. An answer that is
+right but badly formatted fails. They never raise on answer text, and an answer whose status
+isn't `ok` fails.
+
+| Scorer | `expected` | Passes when |
+|---|---|---|
+| `json_match@1` | `{"value": <object>}` | The whole answer is one JSON object equal to `value`. One code fence around it is allowed |
+| `number_match@1` | `{"value": "<decimal>", "tolerance": "<decimal>"}` | The number on the last `Answer:` line is within `tolerance` of `value` |
+
+`json_match` compares by JSON type: `"12"` isn't `12`, `true` isn't `1`, and `null` isn't a
+missing field. Numbers compare as `Decimal`, so `3` equals `3.0`. Strings compare after Unicode
+NFC. Extra, missing and duplicate fields fail at any depth. Answers nested deeper than 100
+levels fail before they are parsed.
+
+`number_match` reads only the last line that starts with `Answer:`. Case, leading spaces and
+Markdown `*`, `_` and backticks don't matter. A right number that appears only in the working
+fails. After the colon there must be exactly one number. It may have a currency sign, a sign,
+correct thousands commas, and one `%` or unit word after it. Exponents, fractions and a second
+number all fail. The comparison runs in `Decimal` with enough digits that it never rounds.
+
 ## The run file
 
 One run is one JSON file, `<run_id>.json`, with the run's info, its answers and its scores.
