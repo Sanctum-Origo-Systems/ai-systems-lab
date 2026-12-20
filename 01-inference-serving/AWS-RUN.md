@@ -36,6 +36,13 @@ tf_out() { terraform -chdir="deploy/terraform/$1" output -raw "$2"; }
 `us-east-1` is the default of every root. Another region needs `region` and `azs` in `base`,
 `aws_region` in `01-data`, and the region in every `backend.hcl`.
 
+**Use a profile whose credentials renew themselves.** The run takes hours, and the teardown
+comes last. Keys exported from an assumed role usually last an hour, and when they expire in
+the middle of a destroy, the destroy stops halfway. An IAM Identity Center profile (run
+`aws sso login --profile <profile>` before you start) lasts as long as its sign-in session, and
+a profile with a `credential_process` asks for new keys whenever it needs them. Run
+`aws sts get-caller-identity` before the teardown: if it fails, sign in again first.
+
 ## 0. Preflight: read-only
 
 Nothing in this section changes the account or costs money.
@@ -47,12 +54,28 @@ terraform version          # 1.17.x: every root requires ~> 1.17.0
 aws --version              # aws-cli/2.x
 session-manager-plugin --version
 docker buildx version
+docker info --format '{{.ServerVersion}}'   # the daemon runs: make push builds with it
 make --version | head -1   # GNU Make
 uv --version
 git status --porcelain     # nothing: make push refuses a dirty tree
+df -Pk . | awk 'NR==2 {printf "%.0f GB free\n", $4 * 1024 / 1e9}'
 ```
 
-Expect each to print a version, and the last to print nothing.
+Expect each to print a version, `git status` to print nothing, and enough free space. `docker
+buildx version` passes even with the Docker daemon stopped, so the `docker info` line is the
+one that proves Docker can build. Without `session-manager-plugin`, install it with
+`brew install --cask session-manager-plugin` on macOS, or on Linux with the package from
+[AWS's instructions](https://docs.aws.amazon.com/systems-manager/latest/userguide/install-plugin-linux-overview.html),
+for example on Debian or Ubuntu:
+`curl -fsSLo session-manager-plugin.deb https://s3.amazonaws.com/session-manager-downloads/plugin/latest/ubuntu_64bit/session-manager-plugin.deb && sudo dpkg -i session-manager-plugin.deb`.
+
+**Disk space.** The way this guide goes by default, little is stored on this machine: R2.1
+streams the weights from Hugging Face straight to S3, and R2.2 copies the vLLM image from
+registry to registry. Building the serving image in step 1.4 needs under 1 GB in Docker's
+storage. The local routes need about 30 GB more: 19.3 GB for the weights folder that
+`fetch_model.py` fills, and room in Docker's storage for the vLLM image, about 9 GB to
+download and more once unpacked. Docker Desktop keeps images in its own disk, whose size is
+in its settings, not in the `df` above.
 
 **2. Identity and region.**
 
@@ -172,7 +195,9 @@ aws resourcegroupstaggingapi get-resources --tag-filters Key=project,Values=ai-s
   --query 'ResourceTagMappingList[].ResourceARN' --output text
 ```
 
-Expect nothing, or only a state bucket from an earlier run.
+Expect nothing, or only a state bucket from an earlier run. Reuse that bucket: set
+`STATE_BUCKET` to its name. Anything else listed is left from an earlier run and costs money:
+see [Teardown](#teardown) before going on.
 
 **Send back** the preflight as one block: each step's number and `ok`, or its output redacted.
 
@@ -185,7 +210,9 @@ preflight step 3.
 deploy/terraform/bootstrap-state.sh "$STATE_BUCKET" "$AWS_REGION"
 ```
 
-Expect the last line `state bucket <name> ready in us-east-1`. Check:
+Expect the last line `state bucket <name> ready in us-east-1`. A bucket kept from an earlier
+run is fine: the script prints `bucket <name> exists; re-applying settings` and puts the same
+settings on it again. Check:
 
 ```bash
 aws s3api get-bucket-versioning --bucket "$STATE_BUCKET" --query Status --output text  # Enabled
@@ -200,6 +227,18 @@ for root in base 01-data 01-platform 01-app; do
 done
 git status --porcelain   # still nothing
 ```
+
+Files from an earlier run are overwritten: this loop replaces every `backend.hcl`, and 1.3,
+R1.2, R1.3 and R1.4 replace each `terraform.tfvars` the same way, so none of their old values
+carry over. Two things from an earlier run do:
+
+- **The state in the bucket.** If that run was destroyed, each layer's state is empty and every
+  plan below only adds. A plan that changes or destroys something means resources were left:
+  stop and send back the plan's summary lines.
+- **A root's `.terraform` folder.** If it was initialised against another bucket, `terraform
+  init` stops with `Backend configuration changed`. Point it at this one with
+  `terraform -chdir=deploy/terraform/<root> init -reconfigure -backend-config=backend.hcl`.
+  That doesn't move any state, so do it only if the earlier bucket's state was destroyed.
 
 **1.3 base.** It holds the VPC, the NAT gateway, both image repositories and the budget alert.
 Set `ttl` to the day the run should be gone.
@@ -420,13 +459,27 @@ uv run --locked python -m lab_serving.bench --url http://127.0.0.1:8080 \
 Expect one path on stdout, `...-bedrock.json`. Failed requests are data, but if most of them are
 `503`, Bedrock is throttling: note it, and send back the counts.
 
+The results folder is tracked, so from here on `git status` lists the new file and `make push`
+refuses the tree. Leave the file where it is: it is committed with the write-up in
+`RESULTS.md`. The rest of the run needs no `make push`. Commit both results files after the
+teardown, on the branch for the write-up. If an image has to be pushed again before then, set
+them aside for the push and bring them back afterwards:
+
+```bash
+git stash push --include-untracked -- 01-inference-serving/results/aws
+make push WS=01
+git stash pop
+```
+
 ## Round 2: vLLM on a g6.xlarge
 
 Keep `base` and `data`. If round 2 is on another day, tear down `app` and `platform` in between
 to stop paying for the load balancer and the tasks.
 
 **R2.1 Weights bucket.** Private, in the stack's region, with S3's default encryption. A KMS
-key of your own would need `kms:Decrypt` for the GPU server's role, which it doesn't have.
+key of your own would need `kms:Decrypt` for the GPU server's role, which it doesn't have. The
+lifecycle rule clears out the parts of an upload that was interrupted, which S3 otherwise
+keeps, and bills, without listing them as objects.
 
 ```bash
 aws s3api create-bucket --bucket "$WEIGHTS_BUCKET" --region "$AWS_REGION"
@@ -434,16 +487,53 @@ aws s3api put-public-access-block --bucket "$WEIGHTS_BUCKET" --public-access-blo
   BlockPublicAcls=true,IgnorePublicAcls=true,BlockPublicPolicy=true,RestrictPublicBuckets=true
 aws s3api put-bucket-tagging --bucket "$WEIGHTS_BUCKET" \
   --tagging 'TagSet=[{Key=project,Value=ai-systems-lab},{Key=workstream,Value=01},{Key=ttl,Value=<YYYY-MM-DD>}]'
-
-# The folder that scripts/fetch_model.py filled, the one LAB_ENGINE_MODEL_DIR names in .env.
-model_dir=<model folder>
-(cd "$model_dir" && sha256sum --check --strict --quiet SHA256SUMS) && echo local-ok
-aws s3 sync "$model_dir" "s3://$WEIGHTS_BUCKET/models/qwen3.5-9b/$MODEL_REVISION/" --exclude '.*'
+aws s3api put-bucket-lifecycle-configuration --bucket "$WEIGHTS_BUCKET" --lifecycle-configuration \
+  '{"Rules":[{"ID":"abort-incomplete-uploads","Status":"Enabled","Filter":{"Prefix":""},"AbortIncompleteMultipartUpload":{"DaysAfterInitiation":1}}]}'
 ```
 
 Outside `us-east-1`, `create-bucket` also needs
-`--create-bucket-configuration LocationConstraint=$AWS_REGION`. Expect `local-ok`, then one
-`upload:` line per file. Check:
+`--create-bucket-configuration LocationConstraint=$AWS_REGION`.
+
+Then the weights, 19.3 GB, by one of two routes. Both put the same 15 objects into the bucket:
+the 14 files the manifest lists, and `SHA256SUMS`, the list the GPU server checks them against.
+The server reads nothing else.
+
+**Streaming, the default: nothing on this machine.** `scripts/stream_model_to_s3.sh` reads each
+file from Hugging Face and pipes it to S3, computing its SHA-256 on the way. It uploads each
+file to a staging key, `<revision>.incoming/<name>`, and moves it to its real name only when
+the checksum matches. A file that doesn't match is deleted, and the script stops. `SHA256SUMS`
+goes up last. Every byte passes through this machine once in each direction, so the slower of
+the two links sets the pace: about 26 minutes at 100 Mbit/s each way.
+
+```bash
+scripts/stream_model_to_s3.sh 01-inference-serving/services/vllm/qwen3.5-9b.sha256 \
+  "s3://$WEIGHTS_BUCKET/models/qwen3.5-9b/$MODEL_REVISION"
+```
+
+Expect a `streaming` and an `ok` line per file, and last `14 files in s3://... match
+qwen3.5-9b.sha256`. The script refuses a destination that doesn't end in the manifest's
+revision. If it stops, run it again: it uploads every file again, and a file already in place
+is only ever replaced by one whose checksum matched. Stopped with Ctrl-C, it deletes its
+staging object; if it says it couldn't, delete the `<revision>.incoming/` key it names.
+
+**Local copy: the folder `fetch_model.py` fills.** Use it if that folder exists already, from
+running vLLM on a local GPU. Otherwise fetch it first: 19.3 GB, about 26 minutes at
+100 Mbit/s, into a folder outside the repository with that much free space.
+
+```bash
+model_dir=<model folder>   # the one LAB_ENGINE_MODEL_DIR names in .env, if it is set
+uv run --locked python scripts/fetch_model.py \
+  01-inference-serving/services/vllm/qwen3.5-9b.sha256 "$model_dir"
+(cd "$model_dir" && shasum -a 256 --check --strict --quiet SHA256SUMS) && echo local-ok
+aws s3 sync "$model_dir" "s3://$WEIGHTS_BUCKET/models/qwen3.5-9b/$MODEL_REVISION/" \
+  --exclude '.*' --exclude '*.part'
+```
+
+Expect `14 files in <model folder> match qwen3.5-9b.sha256`, `local-ok`, then one `upload:`
+line per file. A folder that is already complete is only checked, not downloaded again.
+`*.part` is a download that `fetch_model.py` didn't finish; it never belongs in the bucket.
+
+Check, after either route:
 
 ```bash
 aws s3 ls "s3://$WEIGHTS_BUCKET/models/qwen3.5-9b/$MODEL_REVISION/" --recursive --summarize | tail -2
@@ -451,26 +541,46 @@ aws s3api get-public-access-block --bucket "$WEIGHTS_BUCKET" \
   --query 'PublicAccessBlockConfiguration' --output text   # True four times
 ```
 
-Expect `Total Objects: 16` and `Total Size: 19329311681`, give or take a few bytes if the
-`REVISION` file differs. The GPU server checks every file against `SHA256SUMS` before vLLM
-starts, so a damaged upload fails there and not silently.
+Expect `Total Objects: 15` and `Total Size: 19329315736`: the 14 files, 19,329,314,448 bytes,
+and `SHA256SUMS`, 1,288 bytes. Another count means another file is in the folder: the GPU
+server ignores it, but find out what it is. The GPU server checks every file against
+`SHA256SUMS` before vLLM starts, so a damaged upload fails there and not silently.
 
-**R2.2 vLLM image.** The same image `make up WS=01 BACKEND=gpu` runs, copied to `lab/vllm`:
+**R2.2 vLLM image.** The same image `make up WS=01 BACKEND=gpu` runs, copied to `lab/vllm`. The
+source is a multi-platform index, and only its `linux/amd64` image runs on the `g6.xlarge`.
+`docker buildx imagetools create` copies that one image from registry to registry, so nothing
+is downloaded to this machine and the platform of this machine doesn't matter:
 
 ```bash
 src=vllm/vllm-openai@sha256:c1c9f6fd5c109ba7f0546a59f5b2f15fb87f64c77782e90a27b648b42a8e67c3
 tag="$LAB_ECR_REGISTRY/lab/vllm:compose-c1c9f6fd5c10"
-docker pull "$src"
-docker tag "$src" "$tag"
 aws ecr get-login-password --region "$AWS_REGION" | docker login --username AWS --password-stdin "$LAB_ECR_REGISTRY"
-docker push "$tag"
+docker buildx imagetools create --platform linux/amd64 -t "$tag" "$src"
 export VLLM_DIGEST="$(aws ecr describe-images --repository-name lab/vllm \
   --image-ids imageTag=compose-c1c9f6fd5c10 --query 'imageDetails[0].imageDigest' --output text)"
 echo "$VLLM_DIGEST"   # sha256:<64 hex>
+docker buildx imagetools inspect "$LAB_ECR_REGISTRY/lab/vllm@$VLLM_DIGEST" | grep 'Platform:'
 ```
 
-The digest in ECR may differ from the one in `compose.yaml`, because Docker pushes the
-single-platform image and not the multi-platform index. The image is the same.
+Expect `linux/amd64` and no other platform. An `unknown/unknown` line beside it is an
+attestation that describes that image, not another image. The tag now names a new index
+that lists only that image, so `VLLM_DIGEST` is the digest of that index, the one the tag
+points at and the one the GPU server pulls. It differs from the digest in `compose.yaml`, but
+the image in it is the same.
+
+Without `buildx`, pull the `linux/amd64` image explicitly, about 9 GB to download. Without
+`--platform`, an arm64 machine may pull its own variant:
+
+```bash
+docker pull --platform linux/amd64 "$src"
+docker image inspect --format '{{.Os}}/{{.Architecture}}' "$src"   # linux/amd64
+docker tag "$src" "$tag"
+docker push "$tag"
+```
+
+Then the same `VLLM_DIGEST` lines as above: they read the digest the tag points at in ECR,
+whatever Docker pushed, and that is what the GPU server pulls. The run used the `buildx`
+route, not this one.
 
 **R2.3 platform, for vLLM.** The same file as in R1.3, with the backend and the real digest.
 The engine limits keep their defaults: 8 requests at once.
@@ -592,20 +702,47 @@ second times 3,600, times 1,000,000. On Bedrock it is the price list's per-token
 
 ## Teardown
 
-Close the tunnel. Then the README's block, last layer first:
+Close the tunnel, and check that the credentials still work: `aws sts get-caller-identity`.
+Empty the results bucket first: `data` can't be destroyed while it holds objects, and no
+destroy empties it, so a mistyped one can't delete results. Then destroy the stage and `base`
+with one command:
+
+```bash
+bucket="$(terraform -chdir=deploy/terraform/01-data output -raw results_bucket_name)" &&
+  aws s3 rm "s3://$bucket" --recursive
+make tf-destroy-all WS=01 INCLUDE_BASE=1
+```
+
+It plans the destroy of `app`, `platform`, `data` and then `base`, prints each plan, and lists
+them, with `base` last and marked as shared by every stage. Then it asks for `yes` once. Only
+after that does it apply the saved plans in that order, each after the same check as
+`make tf-destroy`, that no later layer still has resources. Anything but `yes` destroys
+nothing. Leave out `INCLUDE_BASE=1` to keep `base`. Expect `Apply complete!` with only
+destroys four times, then `destroyed:` and the four roots. Destroying `platform` also
+terminates a GPU server that is still running. The image repositories go with `base`, images
+and all.
+
+The same, one layer at a time, each asking for `yes`:
 
 ```bash
 make tf-destroy WS=01 LAYER=app
 make tf-destroy WS=01 LAYER=platform
-bucket="$(terraform -chdir=deploy/terraform/01-data output -raw results_bucket_name)" &&
-  aws s3 rm "s3://$bucket" --recursive
 make tf-destroy WS=01 LAYER=data
 make tf-destroy WS=base
 ```
 
-Each asks for `yes`. Expect `Destroy complete!` four times. Destroying `platform` also
-terminates a GPU server that is still running. The image repositories go with `base`, images
-and all.
+**If a destroy stops halfway,** most often because the credentials expired, sign in again and
+run the same command again. `make tf-destroy-all` names the layer it stopped at and plans
+again from what is left, skipping the layers that are already empty; the layers after the one
+that failed were not touched. A single layer reruns with its `make tf-destroy` line. Two
+messages need a step first:
+
+- `Error acquiring the state lock`: the run that stopped still holds the lock. Once you are
+  sure nothing else is running, `terraform -chdir=deploy/terraform/<root> force-unlock <ID>`,
+  with the ID from the message.
+- `Failed to persist state` and a saved `errored.tfstate`: Terraform couldn't write the state
+  back. Push it first, `terraform -chdir=deploy/terraform/<root> state push errored.tfstate`,
+  so the rerun knows what is already gone.
 
 The weights bucket and the state bucket belong to no layer. Delete the weights when they are no
 longer needed. Keep the state bucket until every destroy has succeeded:
@@ -614,24 +751,46 @@ longer needed. Keep the state bucket until every destroy has succeeded:
 aws s3 rm "s3://$WEIGHTS_BUCKET" --recursive && aws s3api delete-bucket --bucket "$WEIGHTS_BUCKET"
 ```
 
-**Check that nothing is left:**
+**Check that nothing is left.** The tagging API keeps listing deleted resources for a while,
+so it is only a first look:
 
 ```bash
 aws resourcegroupstaggingapi get-resources --tag-filters Key=project,Values=ai-systems-lab \
   --query 'ResourceTagMappingList[].ResourceARN' --output text
-aws ec2 describe-instances --filters Name=tag:project,Values=ai-systems-lab \
-  Name=instance-state-name,Values=pending,running,stopping,stopped --query 'length(Reservations)'   # 0
+```
+
+Expect the state bucket, and the weights bucket if it was kept. Anything else it lists may be
+gone already. The direct checks decide; each prints `0`, or nothing where it says so:
+
+```bash
 aws ec2 describe-nat-gateways --filter Name=tag:project,Values=ai-systems-lab \
-  Name=state,Values=pending,available --query 'length(NatGateways)'                                # 0
-aws ec2 describe-addresses --filters Name=tag:project,Values=ai-systems-lab --query 'length(Addresses)'  # 0
+  Name=state,Values=pending,available,deleting --query 'length(NatGateways)'          # 0
+aws ec2 describe-instances --filters Name=tag:project,Values=ai-systems-lab \
+  Name=instance-state-name,Values=pending,running,shutting-down,stopping,stopped \
+  --query 'length(Reservations[].Instances[])'                                         # 0
+aws ec2 describe-volumes --filters Name=tag:project,Values=ai-systems-lab \
+  --query 'length(Volumes)'                                                            # 0
+aws ec2 describe-vpc-endpoints --filters Name=tag:project,Values=ai-systems-lab \
+  Name=vpc-endpoint-state,Values=pendingAcceptance,pending,available,deleting,failed \
+  --query 'length(VpcEndpoints)'                                                       # 0
+aws ec2 describe-addresses --filters Name=tag:project,Values=ai-systems-lab \
+  --query 'length(Addresses)'                                                          # 0
+aws amp list-workspaces --alias "$CLUSTER" --query 'workspaces[].status.statusCode' \
+  --output text                                                                        # nothing
+aws elbv2 describe-load-balancers \
+  --query "length(LoadBalancers[?LoadBalancerName=='$CLUSTER-admission'])"             # 0
 aws ecs describe-clusters --clusters "$CLUSTER" --query 'clusters[?status==`ACTIVE`] | length(@)'  # 0
-aws ecr describe-repositories --query 'repositories[].repositoryName' --output text                # neither name
+aws ecr describe-repositories --query 'repositories[].repositoryName' --output text   # neither name
 aws logs describe-log-groups --log-group-name-prefix /ai-systems-lab-01 --query 'length(logGroups)' # 0
 ```
 
-Expect the state bucket alone from the first command, or the weights bucket too if it was
-kept, and `0` or neither name from the rest. The tagging API can list a deleted resource for a
-while afterwards. If it lists one, the direct checks decide.
+These are what bills by the hour: the NAT gateway and its Elastic IP, a GPU server and its
+volume, the load balancer, and interface endpoints if `base` had them. A NAT gateway or an
+endpoint in `deleting` counts as `1` for a few minutes: run the check again. `DELETING` from
+the Prometheus check means the workspace is on its way out. Terminated instances, deleted NAT
+gateways and deleted endpoints stay visible for a while in their final state, which the
+filters leave out. A `1` that stays means a destroy left something: send back the check and
+its output.
 
 **Send back** for #108: R1.6 to R1.9 and R2.5 to R2.8 as `ok` or their redacted output, the
 two results files, the phase times of R2.5, and the teardown checks.

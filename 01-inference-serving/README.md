@@ -1469,8 +1469,12 @@ make tf-apply WS=base
 # LAB_ECR_REGISTRY and AWS_PROFILE must be set. Prints the digest for serving_image_digest.
 make push WS=01
 
-# In the model folder. scripts/fetch_model.py wrote its SHA256SUMS.
-aws s3 sync . "s3://<weights_bucket_name>/<weights_prefix>/<model_revision>/" --exclude '.*'
+# Straight from Hugging Face, each file checked against the manifest on the way.
+scripts/stream_model_to_s3.sh 01-inference-serving/services/vllm/qwen3.5-9b.sha256 \
+  "s3://<weights_bucket_name>/<weights_prefix>/<model_revision>"
+# Or from the model folder that scripts/fetch_model.py filled, with its SHA256SUMS.
+aws s3 sync <model folder> "s3://<weights_bucket_name>/<weights_prefix>/<model_revision>/" \
+  --exclude '.*' --exclude '*.part'
 
 make tf-plan WS=01 LAYER=data
 make tf-apply WS=01 LAYER=data
@@ -1480,7 +1484,7 @@ make tf-plan WS=01 LAYER=app
 make tf-apply WS=01 LAYER=app
 ```
 
-`make push` covers only the serving image. The vLLM image is pulled, tagged and pushed to
+`make push` covers only the serving image. The vLLM image's `linux/amd64` variant is copied to
 `lab/vllm` by hand, and its digest goes into `vllm_image_digest`. No root creates the weights
 bucket: it must exist, be private and be in the stage's region. The GPU server copies the files
 that `SHA256SUMS` names and checks them against it before it starts vLLM.
@@ -1558,6 +1562,13 @@ bucket="$(terraform -chdir=deploy/terraform/01-data output -raw results_bucket_n
 make tf-destroy WS=01 LAYER=data
 make tf-destroy WS=base
 ```
+
+`make tf-destroy-all WS=01` does the same with one question. It saves a destroy plan for every
+layer that still has resources, shows them, asks for `yes` once, then applies the saved plans
+last layer first, each after the same check as `make tf-destroy`, and stops at the first
+failure. A rerun skips the layers that are already empty. `base` is included only with
+`INCLUDE_BASE=1`, last, and the question says that every stage shares it. No destroy skips the
+question: nothing passes `-auto-approve`.
 
 Until a layer is destroyed, it keeps costing money:
 
