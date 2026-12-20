@@ -1,0 +1,5 @@
+# Generated output: benchmark and eval results, and the lock file. GitHub collapses these in pull
+# requests and leaves them out of language stats. Diffs still show them, on purpose: gitleaks reads
+# history through `git log -p`, and `-diff` would hide these files from the secret scan.
+**/results/**/*.json linguist-generated=true
+uv.lock linguist-generated=true
