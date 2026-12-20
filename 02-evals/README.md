@@ -13,7 +13,9 @@ All Python lives in `src/lab_evals/`. `python -m lab_evals <command>` is the onl
 | Module | Role |
 |---|---|
 | `types` | What every part shares: a question, an answer, a score, a run, and the scorer, judge and sink interfaces |
+| `cases` | Loads and checks the questions, and hashes a split so runs can prove they asked the same ones |
 | `runfile` | Reads and writes a run as one JSON file |
+| `client` | Asks stage 01's `/v1/generate` one question over HTTP, with retries. A request that fails still gives an answer, with a failed status |
 | `commands` | The commands, one module each. A new file here is a new command |
 | `scorers` | The scorers that grade answers in code, one module each |
 
@@ -21,7 +23,12 @@ Tests live in `tests/` and run offline, without a model.
 
 ## Test set
 
-TODO: where the questions come from, how they are split, and what they don't cover.
+The questions live in [cases/](cases/README.md), split by directory into `dev`, for tuning,
+and `test`, for decisions only. Each line is checked when it is loaded, a prompt may not appear
+in both splits, and `python -m lab_evals check-cases` lists every problem at once. The format,
+the rules, the hash and the size of a complete set are in [cases/README.md](cases/README.md).
+
+TODO: where the questions come from, and what they don't cover.
 
 ## Asking and scoring
 
@@ -36,9 +43,22 @@ fails. The reason names the first check that failed and what the answer had inst
 
 | Scorer | `expected` | Passes when |
 |---|---|---|
+| `json_match@1` | `{"value": <object>}` | The whole answer is one JSON object equal to `value`. One code fence around it is allowed |
+| `number_match@1` | `{"value": "<decimal>", "tolerance": "<decimal>"}` | The number on the last `Answer:` line is within `tolerance` of `value` |
 | `text_match@1` | `{"accept": ["Tuesday", "on Tuesday"]}` | The whole answer, normalized, equals one accepted text, normalized |
 | `abstains@1` | `{}` | The whole answer, normalized, is `Not in the document` |
 | `format_rules@1` | `{"rules": [...]}` | Every rule holds |
+
+`json_match` compares by JSON type: `"12"` isn't `12`, `true` isn't `1`, and `null` isn't a
+missing field. Numbers compare as `Decimal`, so `3` equals `3.0`. Strings compare after Unicode
+NFC. Extra, missing and duplicate fields fail at any depth. Answers nested deeper than 100
+levels fail before they are parsed.
+
+`number_match` reads only the last line that starts with `Answer:`. Case, leading spaces and
+Markdown `*`, `_` and backticks don't matter. A right number that appears only in the working
+fails. After the colon there must be exactly one number. It may have a currency sign, a sign,
+correct thousands commas, and one `%` or unit word after it. Exponents, fractions and a second
+number all fail. The comparison runs in `Decimal` with enough digits that it never rounds.
 
 Normalizing only removes what surrounds a short answer: whitespace, one final full stop,
 Markdown `*`, `_` and backticks at the ends, and one pair of matching quotes, repeated until
