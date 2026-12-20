@@ -17,6 +17,7 @@ All Python lives in `src/lab_evals/`. `python -m lab_evals <command>` is the onl
 | `runfile` | Reads and writes a run as one JSON file |
 | `client` | Asks stage 01's `/v1/generate` one question over HTTP, with retries. A request that fails still gives an answer, with a failed status |
 | `runner` | Asks every question of a split, a few at a time, and returns every answer, sorted |
+| `report` | Turns one or more run files into Markdown tables, one column per run |
 | `commands` | The commands, one module each. A new file here is a new command |
 | `scorers` | The scorers that grade answers in code, one module each |
 
@@ -119,6 +120,36 @@ cost is that any change of the format needs a new `schema` number.
 
 Nothing in `runfile` adds host names, paths or environment values. `settings` is free text from
 the person running it, so they decide what becomes public.
+
+## The report
+
+```bash
+uv run python -m lab_evals report results/<run_id>.json [more run files] [--cases DIR]
+```
+
+prints Markdown to stdout, with one column per run in the order given. It has five tables:
+the setup of each run, the pass rate, the answers that never came, the pass rate of the open
+questions by answer length, and the ids that failed. It depends only on its inputs, so the same
+files give the same bytes and the output can be committed.
+
+Each pass rate is `passed/total`, the percentage, and its 95% Wilson range. There is one row
+per code-graded category, one for all code-graded questions, and one for the open questions
+the judge graded. Code-graded and judge-graded questions are never added into one number,
+because whether the judge can be trusted is a separate question. A failed request counts as a
+failed answer. An open answer the judge hasn't graded is left out of the rate and counted on its
+own row. Under 1,000 questions percentages have no decimals, since one would claim more
+precision than there is. With `samples` above 1 the rate is over every answer and the range is
+left out, because repeated answers to one question aren't independent.
+
+The length table ranks the judged open answers of each run by characters, ties by case id,
+and cuts them into thirds, the first thirds taking any extra one. A judge that favors long
+answers passes more of the longest third. Under 15 judged answers a run has too few to cut.
+
+The command exits 2 and prints nothing to stdout when the runs can't share a table: different
+splits or question sets, different backends or a backend on only some runs, questions in
+`--cases` that don't hash to the runs' `dataset_sha256`, or a code-graded answer without a
+score. Values from the run file are escaped, so a pipe, newline or backtick can't break a row,
+and no prompt or answer text is printed.
 
 ## The AI judge
 
