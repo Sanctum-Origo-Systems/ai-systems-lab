@@ -497,20 +497,20 @@ All 250 Bedrock requests succeeded, with no 429, 503 or 504. On the g6, 19 of 50
 
 | Where | Model | Billed | Output tokens/s | Per 1M output tokens |
 |---|---|---|---|---|
-| RTX 4090 | Qwen3.5-9B, 16-bit | 298 W of electricity at $0.20 per kWh | 766, 16 at once (part 2) | $0.02 (0.11 kWh) |
+| RTX 4090 | Qwen3.5-9B, 16-bit | 298 W of electricity at $0.20 per kWh | 766, 16 at once, **part 2's 256-token load, not this prompt set** | $0.02 (0.11 kWh) |
 | `g6.xlarge` | Qwen3.5-9B, 16-bit, 8 at once | $0.8048 an hour | 101 at 8 clients | $2.22 |
 | `g6.xlarge` | the same | the same | 16 at 1 client | $14.20 |
 | Bedrock | Qwen3 32B | $0.60 per 1M output and $0.15 per 1M input tokens | not billed by time | $0.79 |
 
-- **The 4090** is the GPU's electricity alone, at a round $0.20 per kWh, so it scales with the local price. The card and the rest of the PC aren't counted, and its load was part 2's 256-token answers, not this prompt set. One request at a time takes 1.5 kWh, $0.30.
+- **The 4090 row isn't like for like.** Its load was part 2's 256-token answers, not this prompt set, which the 4090 hasn't run with this model. On the L4 the prompt set gave about a sixth fewer tokens/s than the 256-token estimate, so expect the 4090's cost on it to be somewhat higher. It is the GPU's electricity alone, at a round $0.20 per kWh, so it scales with the local price. The card and the rest of the PC aren't counted. One request at a time takes 1.5 kWh, $0.30.
 - **The `g6.xlarge` bills by the hour,** busy or not. $2.22 is its best measured point, with 8 clients keeping its 8 places full. At 16 and 32 clients it wrote less, 97 and 88 tokens/s, because refused clients back off and places stay empty meanwhile. To match Bedrock it would have to write 282 tokens/s, every hour it runs.
 - **Bedrock bills by the token.** This prompt set sends 1.29 input tokens per output token: 32,865 against 25,571 over the 250 requests. So input adds $0.19 to the $0.60. All of round 1 came to about 2 cents in tokens.
 - **Bedrock serves a different, larger model:** Qwen3 32B against Qwen3.5-9B. Its row compares price and service, not the quality of the answers. It was also the fastest per request: at one client it wrote 128 tokens/s, against 16 on the L4.
 
 **The g6 ran only 8 requests at once.** `vllm_max_num_seqs` kept its default of 8. On the 4090 the same model ran 16 at once, or 32 for short requests. What a higher setting would do on the L4 is an **estimate, not a result:**
 - **Writing is limited by reading the weights on both cards.** One answer took 62.6 ms per token on the L4 and 17.6 ms on the 4090 in part 2. That is a ratio of 3.6, close to the ratio of their memory bandwidths: about 1,008 GB/s against 300, or 3.4.
-- **So more requests at once cost each of them little.** On the 4090, going from 8 to 16 gave 1.88 times the output. On the L4 each added request made every token 1.15 ms slower, from 62.6 ms at one client to 70.6 ms at 8. Following that line, 16 at once would take about 80 ms per token. At the 8-client level's efficiency, that is about 180 tokens/s. The 4090's ratio gives 190. That is **$1.18 to $1.26 per 1M output tokens,** better than at 8 but still above Bedrock.
-- **The cache limits it.** In the feasibility test (#108), the 4090 held to the L4's memory had room for about 75 blocks of 528 tokens. This prompt set's requests take 4 or 5 blocks each, so 16 at once would need 64 to 80, which barely fits, and 32 wouldn't fit. The run didn't record the L4's own cache size. During R2.8 the L4 used 19,046 of its 23,034 MiB at 100% use and drew 71.85 W, which is its 72 W limit.
+- **So more requests at once cost each of them little.** On the 4090, going from 8 to 16 gave 1.88 times the output. On the L4 each added request made every token 1.15 ms slower, from 62.6 ms at one client to 70.6 ms at 8. Following that line, 16 at once would take about 80 ms per token. At the 8-client level's efficiency, that is 178 tokens/s. The 4090's ratio gives 189. That is **$1.26 and $1.18 per 1M output tokens,** better than at 8 but still above Bedrock.
+- **The cache limits it.** In the feasibility test (#108), the 4090 held to the L4's memory had room for about 75 blocks of 528 tokens. This prompt set's requests take 4 or 5 blocks each, so 16 at once would need 64 to 80. That fits only if most of them are short or medium, and 32 wouldn't fit. The run didn't record the L4's own cache size. During R2.8 the L4 used 19,046 of its 23,034 MiB at 100% use and drew 71.85 W, which is its 72 W limit.
 
 | Prediction | Result |
 |---|---|
@@ -570,6 +570,7 @@ The boot script runs these steps one after the other. Ways to shorten the pull, 
 - **Metrics:** `up{job="vllm"}` was 1 while the GPU server ran.
 - **No public endpoint:** only the NAT gateway had a public IP, and the load balancer was internal.
 - **Teardown:** every layer's destroy succeeded, `base` included, and the direct checks found nothing left.
+- **Not recorded:** the #194 check, that `GET /v1/jobs/{id}` answers 200 for a job that is still queued, isn't in the run's notes. #108 stays open until it is confirmed.
 
 ## Reproduce part 3
 
