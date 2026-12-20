@@ -164,6 +164,20 @@ def test_two_setups_give_fifty_each_on_one_hundred_questions_from_both_splits():
     assert {entry.case_id.split("-")[1] for entry in key.items.values()} == {"dev", "test"}
 
 
+def test_a_split_whose_proportional_share_rounds_to_zero_still_gives_one():
+    # 2 dev and 98 test open questions, 10 items: by proportion dev would get 0.2 per setup.
+    cases = make_cases(dev_open=2, test_open=98)
+    _, key = draw_sheet(make_runs(["alpha", "beta"], cases), cases, count=10, rng=random.Random(0))
+
+    for label in ("alpha", "beta"):
+        splits = Counter(
+            split_of(entry.run_id)
+            for entry in key.items.values()
+            if label_of(entry.run_id) == label
+        )
+        assert splits == {"dev": 1, "test": 4}
+
+
 def test_three_setups_share_34_33_33():
     cases = make_cases()
     _, key = draw_sheet(
