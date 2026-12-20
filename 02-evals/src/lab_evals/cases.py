@@ -11,6 +11,7 @@ of every case, and on nothing else, so file names, line order and key order don'
 
 import hashlib
 import json
+import math
 import os
 import re
 import unicodedata
@@ -126,9 +127,23 @@ def _no_constant(name: str) -> Any:
     raise _BadJSON(f"{name} is not allowed")
 
 
+def _finite_float(text: str) -> float:
+    # json turns a literal too big for a float, such as 1e400, into inf without asking
+    # parse_constant, and inf can't be hashed or written back.
+    value = float(text)
+    if not math.isfinite(value):
+        raise _BadJSON("a number too large for a float is not allowed")
+    return value
+
+
 def _parse(text: str) -> Any:
     try:
-        return json.loads(text, object_pairs_hook=_no_duplicate_keys, parse_constant=_no_constant)
+        return json.loads(
+            text,
+            object_pairs_hook=_no_duplicate_keys,
+            parse_constant=_no_constant,
+            parse_float=_finite_float,
+        )
     except _BadJSON:
         raise
     except json.JSONDecodeError as exc:
@@ -225,7 +240,12 @@ def _read_file(path: Path, file: str, split: Split, scorers: Mapping[str, Scorer
         line = data[: exc.start].count(b"\n") + 1
         into.problems.append(Problem(file=file, line=line, case_id=None, message="not UTF-8"))
         return
-    for number, line in enumerate(text.splitlines(), start=1):
+    # Only "\n" ends a line. str.splitlines() also splits at U+2028, U+2029 and U+0085, which
+    # json.dumps writes unescaped inside a string, so a prompt holding one would break in two.
+    lines = text.split("\n")
+    if lines[-1] == "":
+        lines.pop()  # after the final newline
+    for number, line in enumerate(lines, start=1):
         where = _Line(file, number, None)
         if not line.strip():
             into.problems.append(where.problem("empty line"))

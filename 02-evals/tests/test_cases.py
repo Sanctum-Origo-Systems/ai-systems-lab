@@ -225,6 +225,13 @@ def test_nan_and_infinity_are_refused(tmp_path, constant):
     assert only(tmp_path).endswith(f"{constant} is not allowed")
 
 
+@pytest.mark.parametrize("literal", ["1e400", "-1e400", "1.5e999"])
+def test_a_number_too_large_for_a_float_is_refused(tmp_path, literal):
+    put(tmp_path, "dev/a.jsonl", json.dumps(line(1)).replace('"value": 1', f'"value": {literal}'))
+
+    assert only(tmp_path).endswith("a number too large for a float is not allowed")
+
+
 @pytest.mark.parametrize("blank", ["", "   ", "\t"])
 def test_an_empty_line_is_refused(tmp_path, blank):
     put(tmp_path, "dev/a.jsonl", line(1), blank, line(2))
@@ -467,6 +474,32 @@ def test_write_then_load_gives_equal_cases(tmp_path):
     write_cases(tmp_path / "out/dev/all.jsonl", reversed(cases))
 
     assert load_cases(tmp_path / "out", "dev", SCORERS) == cases
+
+
+@pytest.mark.parametrize("separator", ["\u2028", "\u2029", "\u0085", "\x0b", "\x0c", "\x1c"])
+def test_only_a_newline_ends_a_line(tmp_path, separator):
+    # str.splitlines() would also split at these. json.dumps writes the first three unescaped.
+    cases = load_cases(put(tmp_path / "src", "dev/a.jsonl", line(1)).parents[1], "dev", SCORERS)
+    odd = replace(cases[0], prompt=f"Question 1:{separator}what is the kite?")
+
+    write_cases(
+        tmp_path / "out/dev/a.jsonl", [odd, replace(odd, id="extract-dev-002", prompt="Q2?")]
+    )
+
+    assert load_cases(tmp_path / "out", "dev", SCORERS) == (
+        odd,
+        replace(odd, id="extract-dev-002", prompt="Q2?"),
+    )
+
+
+def test_a_problem_after_a_line_with_u2028_names_the_right_line(tmp_path):
+    raw = json.dumps(line(1, prompt="Question 1:\u2028two parts"), ensure_ascii=False)
+    assert "\u2028" in raw  # written as the character itself, as write_cases does
+    put(tmp_path, "dev/a.jsonl", raw, line(2, max_tokens=0))
+
+    assert only(tmp_path) == (
+        "dev/a.jsonl line 2 (extract-dev-002): max_tokens must be 1 to 4096, not 0"
+    )
 
 
 def test_write_sorts_by_id_leaves_out_the_split_and_ends_in_one_newline(tmp_path):
