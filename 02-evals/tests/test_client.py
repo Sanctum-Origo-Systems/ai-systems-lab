@@ -304,6 +304,8 @@ def broken(*chunks):
         httpx.Response(403),
         httpx.Response(413),
         httpx.Response(422),
+        httpx.Response(201, content=sse(token("a"), DONE)),
+        httpx.Response(204),
         httpx.Response(302, headers={"Location": f"{URL}/v1/generate"}),
         httpx.Response(200, content=sse(token("a"), error("backend_error"))),
         httpx.Response(200, content=sse(token("a"), error(None))),
@@ -476,6 +478,7 @@ def test_nothing_logged_holds_the_prompt_or_the_answer(caplog):
     ("answer", "expected"),
     [
         (httpx.Response(200), True),
+        (httpx.Response(204), False),
         (httpx.Response(503), False),
         (httpx.Response(307, headers={"Location": f"{URL}/healthz"}), False),
         (httpx.ConnectError("refused"), False),
