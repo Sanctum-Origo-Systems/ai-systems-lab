@@ -26,6 +26,7 @@ TARGETS = [
     "tf-plan",
     "tf-apply",
     "tf-destroy",
+    "tf-destroy-all",
     "loop-report",
 ]
 
@@ -675,13 +676,83 @@ def test_tf_layer_script_failure_stops_before_terraform(
     assert log.read_text().splitlines() == [f"{SCRIPT_CMD} {cmd} 07 app" for cmd in expected]
 
 
+DESTROY_ALL = f"{SCRIPT_CMD} destroy-all"
+
+
+@pytest.mark.parametrize(
+    ("args", "expected"),
+    [
+        (("WS=01",), f"{DESTROY_ALL} 01"),
+        (("WS=07",), f"{DESTROY_ALL} 07"),
+        (("WS=01", "INCLUDE_BASE=1"), f"{DESTROY_ALL} 01 --include-base"),
+        (("WS=01", "INCLUDE_BASE="), f"{DESTROY_ALL} 01"),
+    ],
+)
+def test_tf_destroy_all_hands_the_stage_to_the_layer_script(
+    repo: Path, args: tuple[str, ...], expected: str
+):
+    result = make(repo, "-n", "tf-destroy-all", *args)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.splitlines() == [expected]
+
+
+@pytest.mark.parametrize(
+    ("args", "message"),
+    [
+        ((), "WS is required, e.g. make tf-destroy-all WS=01"),
+        (("WS=base",), "WS=base has no layers"),
+        (("WS=01", "LAYER=app"), "LAYER can't be used with tf-destroy-all"),
+        (("WS=01", "INCLUDE_BASE=yes"), "INCLUDE_BASE must be 1 or unset"),
+        (("WS=01", "INCLUDE_BASE=0"), "INCLUDE_BASE must be 1 or unset"),
+    ],
+)
+def test_tf_destroy_all_errors_run_nothing(repo: Path, args: tuple[str, ...], message: str):
+    result = make(repo, "-n", "tf-destroy-all", *args)
+    assert result.returncode != 0
+    assert message in result.stderr
+    assert result.stdout == ""
+
+
+def test_tf_destroy_all_never_expands_include_base(repo: Path):
+    marker = repo / "expanded"
+    result = make(repo, "-n", "tf-destroy-all", "WS=01", f"INCLUDE_BASE=$(shell touch {marker})")
+    assert result.returncode != 0
+    assert not marker.exists()
+
+
+@pytest.mark.parametrize("exit_code", [0, 1])
+def test_tf_destroy_all_passes_the_answer_and_the_status_through(
+    repo: Path, tmp_path_factory: pytest.TempPathFactory, exit_code: int
+):
+    # A fake uv on PATH: logs its args and the line it reads from stdin, the person's answer.
+    bin_dir = tmp_path_factory.mktemp("bin")
+    fake = bin_dir / "uv"
+    fake.write_text(
+        f'#!/bin/sh\necho "uv $*" > "{bin_dir}/args"\nread -r answer\n'
+        f'echo "$answer" > "{bin_dir}/answer"\nexit {exit_code}\n'
+    )
+    fake.chmod(0o755)
+    env = {**os.environ, "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}"}
+    result = subprocess.run(
+        ["make", "--no-print-directory", "-C", str(repo), "tf-destroy-all", "WS=01"],
+        input="yes\n",
+        capture_output=True,
+        text=True,
+        check=False,
+        env=env,
+    )
+    assert (result.returncode == 0) == (exit_code == 0), result.stderr
+    assert (bin_dir / "args").read_text().strip() == f"{DESTROY_ALL} 01"
+    assert (bin_dir / "answer").read_text().strip() == "yes"
+
+
 def test_no_auto_approve():
     assert "auto-approve" not in MAKEFILE.read_text()
 
 
 def test_tfplan_is_git_ignored():
     gitignore = MAKEFILE.parent / ".gitignore"
-    assert "tfplan" in gitignore.read_text().splitlines()
+    assert {"tfplan", "tfdestroy"} <= set(gitignore.read_text().splitlines())
 
 
 REGISTRY = "000000000000.dkr.ecr.eu-west-1.amazonaws.com"

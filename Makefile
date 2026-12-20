@@ -7,6 +7,8 @@
 #   make tf-plan WS=NN LAYER=x   the same for one layer of a stage split into several roots,
 #                           deploy/terraform/NN-x. deploy/terraform/layers.toml has the order:
 #                           plan and apply go first to last, tf-destroy last to first.
+#   make tf-destroy-all WS=NN   destroy every layer of stage NN, last first, after one yes.
+#                           INCLUDE_BASE=1 adds base, which every stage shares, at the end
 #   make push WS=01         build the serving image and push it to ECR, tagged with the commit
 # Requires GNU make.
 
@@ -16,6 +18,7 @@ SHELL := /usr/bin/env bash
 WS ?=
 OBS ?=
 LAYER ?=
+INCLUDE_BASE ?=
 BACKEND ?= fake
 
 TEST_COMPOSE := docker compose -f deploy/compose/test.yaml
@@ -23,7 +26,7 @@ TEST_S3_COMPOSE := docker compose -f deploy/compose/test-s3.yaml
 # macOS ships bash 3.2; check-bash32 runs the scripts under it. Pinned by digest (bash:3.2).
 BASH32_IMAGE := bash:3.2@sha256:2556c2da19c32c1614d318645c73a7bf64d38be21cf69e98e3ca51f053983719
 
-.PHONY: help verify check-bash32 serve up down clean test-deps test-deps-down test-s3-live bench push tf-plan tf-apply tf-destroy loop-report
+.PHONY: help verify check-bash32 serve up down clean test-deps test-deps-down test-s3-live bench push tf-plan tf-apply tf-destroy tf-destroy-all loop-report
 
 # Compose files for WS: 00 is the shared base (plus obs with OBS=1 or OBS=gpu); any other
 # workstream uses its own <WS>-<name>/compose.yaml.
@@ -88,6 +91,8 @@ TF_LAYERS := uv run --locked python scripts/tf_layers.py
 
 # Expanded inside a recipe, so the checks fire under `make -n` too.
 check_tf = $(if $(WS),,$(error WS is required, e.g. make tf-plan WS=base))$(if $(TF_DIR),,$(error $(TF_NO_DIR)))$(foreach f,$(TF_INPUTS),$(if $(wildcard $(TF_DIR)/$(f)),,$(error missing $(TF_DIR)/$(f): copy $(TF_DIR)/$(f).example to $(TF_DIR)/$(f) and fill it in)))
+# $(value ...) keeps make from expanding what INCLUDE_BASE contains.
+check_destroy_all = $(if $(WS),,$(error WS is required, e.g. make tf-destroy-all WS=01))$(if $(filter base,$(WS)),$(error WS=base has no layers: use make tf-destroy WS=base, or INCLUDE_BASE=1 with a stage))$(if $(LAYER),$(error LAYER can't be used with tf-destroy-all: it destroys every layer of WS))$(if $(filter-out 1,$(value INCLUDE_BASE)),$(error INCLUDE_BASE must be 1 or unset))
 check_tfplan = $(if $(wildcard $(TF_DIR)/tfplan),,$(error no saved plan $(TF_DIR)/tfplan: run make tf-plan WS=$(WS)$(if $(LAYER), LAYER=$(LAYER)) first))
 
 # The one image so far, tagged with the commit it is built from. The registry is empty unless
@@ -177,6 +182,14 @@ tf-destroy: ## Destroy Terraform root WS (asks for confirmation)
 	$(if $(LAYER),$(TF_LAYERS) handoff $(WS) $(LAYER))
 	$(TF) init -backend-config=backend.hcl -input=false
 	$(TF) destroy
+
+# One question for the whole stage, never skipped: tf_layers.py saves a destroy plan for
+# every layer that holds resources, shows them, asks for yes once, then applies the saved plans
+# last layer first, each after the check-destroy guard. It stops at the first failure. Empty the
+# results bucket first, as for make tf-destroy WS=01 LAYER=data.
+tf-destroy-all: ## Destroy every layer of stage WS, last first, after one yes (INCLUDE_BASE=1 adds base)
+	$(check_destroy_all)
+	$(TF_LAYERS) destroy-all $(WS)$(if $(filter 1,$(value INCLUDE_BASE)), --include-base)
 
 # The Jev report needs OPENROUTER_API_KEY. The key is tested at make level with
 # $(value ...), so the recipe (and `make -n`) changes with it but never contains it.

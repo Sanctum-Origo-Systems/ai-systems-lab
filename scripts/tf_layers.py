@@ -6,6 +6,14 @@ deploy/terraform/layers.toml gives. The Makefile runs this script when LAYER is 
   tf_layers.py handoff WS LAYER        write the upstream outputs LAYER declares as variables
                                        to its upstream.auto.tfvars.json
   tf_layers.py check-destroy WS LAYER  fail while a later layer still has resources
+  tf_layers.py destroy-all WS [--include-base]
+                                       destroy every layer of WS, last first, after one yes
+
+destroy-all never skips the question. It plans the destroy of every layer that still holds
+resources and saves each plan, shows them all, and asks for `yes` once. Only then does it apply
+the saved plans in reverse order, each after the same guard as check-destroy, and it stops at
+the first failure. A saved plan is applied as it was shown, so nothing is destroyed that wasn't
+in the plans. base, which every stage shares, is included only with --include-base, last.
 
 Terraform's JSON can hold secrets. Only names and counts from it are ever printed.
 """
@@ -22,7 +30,14 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 TF_ROOTS = Path("deploy/terraform")
 LAYERS_FILE = TF_ROOTS / "layers.toml"
 HANDOFF_FILE = "upstream.auto.tfvars.json"
-USAGE = "usage: tf_layers.py {handoff|check-destroy} WS LAYER"
+USAGE = (
+    "usage: tf_layers.py {handoff|check-destroy} WS LAYER, "
+    "or tf_layers.py destroy-all WS [--include-base]"
+)
+BASE_ROOT = TF_ROOTS / "base"
+TF_INPUTS = ("backend.hcl", "terraform.tfvars")
+# The saved destroy plans. Not tfplan, so make tf-apply can never apply one.
+DESTROY_PLAN = "tfdestroy"
 
 # Only a comment that starts its line is removed: "/*" also occurs inside strings (IAM ARNs).
 BLOCK_COMMENT = re.compile(r"^[ \t]*/\*.*?\*/", re.MULTILINE | re.DOTALL)
@@ -147,13 +162,7 @@ def _check_destroy(root: Path, ws: str, layers: list[str], layer: str) -> None:
     later = layers[layers.index(layer) + 1 :]
     for name in reversed(later):
         layer_root = _layer_root(ws, name)
-        state = _read_json(root, layer_root, "show")
-        # An empty state is {"format_version": ...} with no "values". Anything else is unknown.
-        values = state.get("values", {"root_module": {}})
-        module = values.get("root_module") if isinstance(values, dict) else None
-        if "format_version" not in state or not isinstance(module, dict):
-            raise LayerError(f"can't tell whether {layer_root} is empty from terraform show -json")
-        count = _count_managed(module)
+        count = _managed_count(root, layer_root)
         if count:
             raise LayerError(
                 f"{layer_root} still has {count} resource(s) and is applied after "
@@ -161,18 +170,129 @@ def _check_destroy(root: Path, ws: str, layers: list[str], layer: str) -> None:
             )
 
 
-COMMANDS = {"handoff": _handoff, "check-destroy": _check_destroy}
+def _managed_count(root: Path, layer_root: Path) -> int:
+    """Managed resources in layer_root's state, read as check-destroy reads it."""
+    state = _read_json(root, layer_root, "show")
+    # An empty state is {"format_version": ...} with no "values". Anything else is unknown.
+    values = state.get("values", {"root_module": {}})
+    module = values.get("root_module") if isinstance(values, dict) else None
+    if "format_version" not in state or not isinstance(module, dict):
+        raise LayerError(f"can't tell whether {layer_root} is empty from terraform show -json")
+    return _count_managed(module)
+
+
+def _stream(root: Path, layer_root: Path, *args: str) -> bool:
+    """Run terraform in layer_root with its output shown as it comes. True if it succeeded."""
+    sys.stdout.flush()
+    try:
+        result = subprocess.run(
+            ["terraform", f"-chdir={layer_root}", *args],
+            cwd=root,
+            stdin=subprocess.DEVNULL,
+            check=False,
+        )
+    except OSError as exc:
+        raise LayerError(f"can't run terraform for {layer_root}: {exc.strerror}") from exc
+    return result.returncode == 0
+
+
+def _ask(prompt: str) -> str:
+    """The person's answer. No terminal, end of input or Ctrl-C all count as no."""
+    try:
+        return input(prompt).strip()
+    except (EOFError, KeyboardInterrupt):
+        print()
+        return ""
+
+
+def _rerun_hint(ws: str, layer: str | None) -> str:
+    alone = f"make tf-destroy WS={ws} LAYER={layer}" if layer else "make tf-destroy WS=base"
+    return (
+        f"fix the cause, then run make tf-destroy-all WS={ws} again, which skips the layers "
+        f"that are already empty, or destroy this one alone with {alone}"
+    )
+
+
+def _destroy_all(root: Path, ws: str, layers: list[str], include_base: bool) -> None:
+    # (layer name or None for base, its root), in the order they are destroyed.
+    roots: list[tuple[str | None, Path]] = [
+        (name, _layer_root(ws, name)) for name in reversed(layers)
+    ]
+    if include_base:
+        roots.append((None, BASE_ROOT))
+    for _, layer_root in roots:
+        for name in TF_INPUTS:
+            if not (root / layer_root / name).is_file():
+                raise LayerError(
+                    f"missing {layer_root}/{name}: copy {layer_root}/{name}.example "
+                    f"to {layer_root}/{name} and fill it in"
+                )
+
+    planned: list[tuple[str | None, Path]] = []
+    try:
+        for layer, layer_root in roots:
+            count = _managed_count(root, layer_root)
+            if not count:
+                print(f"{layer_root} holds nothing: skipped")
+                continue
+            print(f"\n=== {layer_root}: the plan to destroy its {count} resource(s)")
+            if layer is not None:
+                _handoff(root, ws, layers, layer)
+            planned.append((layer, layer_root))
+            if not _stream(
+                root, layer_root, "plan", "-destroy", "-input=false", f"-out={DESTROY_PLAN}"
+            ):
+                raise LayerError(f"the destroy plan of {layer_root} failed: nothing was destroyed")
+        if not planned:
+            print(f"nothing to destroy in workstream {ws}")
+            return
+
+        print(f"\nmake tf-destroy-all WS={ws} destroys, in this order, what the plans above show:")
+        for number, (layer, layer_root) in enumerate(planned, 1):
+            shared = (
+                "  <- base: SHARED by every stage, not only by this one" if layer is None else ""
+            )
+            print(f"  {number}. {layer_root}{shared}")
+        if not include_base:
+            print("base is kept: every stage shares it. Add INCLUDE_BASE=1 to destroy it as well.")
+        what = "these layers and base, which every stage shares" if include_base else "these layers"
+        if _ask(f"Type yes to destroy {what}: ") != "yes":
+            raise LayerError("not confirmed: nothing was destroyed")
+
+        for layer, layer_root in planned:
+            print(f"\n=== destroying {layer_root}")
+            try:
+                if layer is not None:
+                    _check_destroy(root, ws, layers, layer)
+                if not _stream(root, layer_root, "apply", "-input=false", DESTROY_PLAN):
+                    raise LayerError(f"terraform apply of the destroy plan failed for {layer_root}")
+            except LayerError as exc:
+                raise LayerError(
+                    f"{exc}. Stopped at {layer_root}; the layers after it in the list were not "
+                    f"touched. To go on, {_rerun_hint(ws, layer)}"
+                ) from exc
+        print(f"\ndestroyed: {', '.join(str(layer_root) for _, layer_root in planned)}")
+    finally:
+        for _, layer_root in roots:
+            (root / layer_root / DESTROY_PLAN).unlink(missing_ok=True)
+
+
+LAYER_COMMANDS = {"handoff": _handoff, "check-destroy": _check_destroy}
 
 
 def main(argv: list[str], root: Path = REPO_ROOT) -> int:
     try:
-        if len(argv) != 3 or argv[0] not in COMMANDS:
+        if argv[:1] == ["destroy-all"] and argv[2:] in ([], ["--include-base"]) and len(argv) > 1:
+            ws = argv[1]
+            _destroy_all(root, ws, _stage_layers(root, ws), argv[2:] == ["--include-base"])
+            return 0
+        if len(argv) != 3 or argv[0] not in LAYER_COMMANDS:
             raise LayerError(USAGE)
         command, ws, layer = argv
         layers = _stage_layers(root, ws)
         if layer not in layers:
             raise LayerError(f"layer {layer} of workstream {ws} is not in {LAYERS_FILE}")
-        COMMANDS[command](root, ws, layers, layer)
+        LAYER_COMMANDS[command](root, ws, layers, layer)
     except (LayerError, OSError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1

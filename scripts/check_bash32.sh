@@ -93,6 +93,75 @@ expect_refusal() {
 expect_refusal one-false "True${tab}True${tab}False${tab}True" BlockPublicPolicy
 expect_refusal missing "True${tab}True" BlockPublicPolicy
 
+# 3. Runtime: stream_model_to_s3.sh against a stub curl, which serves files from a folder,
+#    and a stub aws, which keeps the bucket in a folder. busybox's sha256sum is the hasher.
+mkdir "$tmp/stream" "$tmp/stream/bin" "$tmp/stream/served"
+cat >"$tmp/stream/bin/curl" <<'STUB'
+#!/bin/sh
+for url; do :; done
+cat "$FAKE_SERVED/${url##*/}" 2>/dev/null || exit 22
+STUB
+cat >"$tmp/stream/bin/aws" <<'STUB'
+#!/bin/sh
+echo "$*" >>"$FAKE_AWS_LOG"
+key() { echo "$FAKE_S3/${1#s3://}"; }
+case "$2" in
+  cp) dst=$(key "$4"); mkdir -p "${dst%/*}"; if [ "$3" = - ]; then cat >"$dst"; else cat "$3" >"$dst"; fi ;;
+  mv) dst=$(key "$4"); mkdir -p "${dst%/*}"; mv "$(key "$3")" "$dst" ;;
+  rm) rm -f "$(key "$3")" ;;
+  *) exit 1 ;;
+esac
+STUB
+chmod +x "$tmp/stream/bin/curl" "$tmp/stream/bin/aws"
+rev=0123abcd0123abcd0123abcd0123abcd0123abcd
+printf '{"model_type": "fictional"}\n' >"$tmp/stream/served/config.json"
+printf 'The quick brown fox' >"$tmp/stream/served/weights.bin"
+{
+  echo "# source: https://models.example.com/fictional/resolve/$rev"
+  for f in config.json weights.bin; do
+    echo "$(sha256sum "$tmp/stream/served/$f" | cut -d' ' -f1)  $f"
+  done
+} >"$tmp/stream/model.sha256"
+
+# run_stream <case-name>; sets $status, writes $tmp/stream/<case>.{err,log} and the bucket <case>/
+run_stream() {
+  mkdir "$tmp/stream/$1"
+  : >"$tmp/stream/$1.log"
+  set +e
+  PATH="$tmp/stream/bin:$PATH" FAKE_SERVED="$tmp/stream/served" FAKE_S3="$tmp/stream/$1" \
+    FAKE_AWS_LOG="$tmp/stream/$1.log" TMPDIR="$tmp/stream" \
+    bash scripts/stream_model_to_s3.sh "$tmp/stream/model.sha256" "s3://lab-weights-example/models/fictional/$rev" \
+    >/dev/null 2>"$tmp/stream/$1.err"
+  status=$?
+  set -e
+}
+
+sed 1d "$tmp/stream/model.sha256" >"$tmp/stream/want-sums"
+dest="$tmp/stream/good/lab-weights-example/models/fictional/$rev"
+run_stream good
+objects=$(cd "$tmp/stream/good" && find . -type f | sort | tr '\n' ' ')
+want="./lab-weights-example/models/fictional/$rev/SHA256SUMS ./lab-weights-example/models/fictional/$rev/config.json ./lab-weights-example/models/fictional/$rev/weights.bin "
+if [ "$status" -ne 0 ]; then
+  fail "stream_model_to_s3.sh: exit $status: $(cat "$tmp/stream/good.err")"
+elif [ "$objects" != "$want" ] \
+  || ! cmp -s "$dest/weights.bin" "$tmp/stream/served/weights.bin" \
+  || ! cmp -s "$dest/SHA256SUMS" "$tmp/stream/want-sums"; then
+  fail "stream_model_to_s3.sh: wrong bucket contents: $objects"
+else
+  echo "ok   stream_model_to_s3.sh streams, checks and lists every file"
+fi
+
+printf 'The quick brown cat' >"$tmp/stream/served/weights.bin"
+dest="$tmp/stream/bad/lab-weights-example/models/fictional/$rev"
+run_stream bad
+if [ "$status" -eq 0 ]; then
+  fail "stream_model_to_s3.sh: a wrong download exited 0"
+elif [ -e "$dest/weights.bin" ] || [ -e "$dest/SHA256SUMS" ] || [ -e "$dest.incoming/weights.bin" ]; then
+  fail "stream_model_to_s3.sh: a wrong download was kept: $(find "$tmp/stream/bad" -type f)"
+else
+  echo "ok   stream_model_to_s3.sh keeps no wrong download"
+fi
+
 if [ "$failures" -ne 0 ]; then
   echo "$failures bash 3.2 check(s) failed" >&2
   exit 1
