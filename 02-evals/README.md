@@ -21,6 +21,7 @@ All Python lives in `src/lab_evals/`. `python -m lab_evals <command>` is the onl
 | `stats` | McNemar's exact test, the paired-difference and Wilson intervals, and Cohen's kappa |
 | `compare` | Pairs two runs question by question and decides pass, fail or can't tell |
 | `report` | Turns one or more run files into Markdown tables, one column per run |
+| `langfuse_sink` | Stores a scored run in Langfuse as a dataset and an experiment, without importing `langfuse` |
 | `commands` | The commands, one module each. A new file here is a new command |
 | `templates` | Makes questions from seeded templates, one module per category |
 | `scorers` | The scorers that grade answers in code, one module each |
@@ -292,6 +293,19 @@ from them, and sign-up is off.
 The stack has its own project name, network and volumes, so stopping or cleaning it never touches
 stage 01. Only the web service publishes a port, on `127.0.0.1`, and usage reports are off. The
 price is a second Postgres and memory limits that add up to about 10 GB.
+
+`LangfuseSink` stores a scored run there. The split's questions become the dataset
+`lab-evals-<split>-<first 8 of the hash>`, one item per question with the id
+`<first 8 of the hash>-<case id>`, so storing again reuses the same items. The run becomes one
+run of the experiment `lab-evals`, named after its run id, with the model, revision,
+quantization, engine, sampling, commit and scorer names as string metadata. Its task returns
+the answer already in the run file, matched by item id, or `[no answer: <status>]` for a failed
+request, and its evaluator returns the score already in the file, judge scores included. So
+storing asks no model and grades nothing, and Langfuse shows exactly the file's pass and fail
+counts. It refuses, before calling Langfuse, a run with an unscored answer, with `samples`
+above 1, or with questions of another hash. `item_results` holds how many items Langfuse
+returned results for, so a shortfall can be seen. The client and the evaluation class are
+passed in, so the sink is tested with a fake and the package stays optional.
 
 TODO: what it adds for browsing runs, and how everything works without it.
 
