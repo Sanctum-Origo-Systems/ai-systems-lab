@@ -339,6 +339,22 @@ def test_equal_lengths_are_ranked_by_case_id_and_the_first_thirds_get_the_extra_
     assert row(lines, "longest third").startswith("0/5, 0%")
 
 
+def test_length_is_counted_in_characters_not_bytes(report):
+    # The first 5 answers are 10 kites, 40 bytes in UTF-8. The other 10 are 20 ASCII letters.
+    # In characters the kites are the shortest third. In bytes they would be the longest.
+    cases = tuple(open_case(number) for number in range(1, 16))
+    pairs = [
+        graded(case, index < 5, "\U0001fa81" * 10 if index < 5 else "x" * 20)
+        for index, case in enumerate(cases)
+    ]
+    code, out, _ = report(cases, make_run(info("small-model", cases), pairs=pairs))
+
+    assert code == 0
+    lines = section(out, "Pass rate by answer length")
+    assert row(lines, "shortest third").startswith("5/5, 100%")
+    assert row(lines, "longest third").startswith("0/5, 0%")
+
+
 def test_thirds_count_only_judged_answers(report):
     # 15 open questions, but one not judged and one failed: 13 judged are too few.
     cases, run = open_run(lambda index: True, [10] * 15)
