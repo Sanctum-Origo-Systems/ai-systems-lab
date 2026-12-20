@@ -338,3 +338,21 @@ def test_scoring_the_same_file_twice_with_the_real_scorers_gives_identical_bytes
     ]
     assert "| total | 1/3 |" in first_out
     assert "Open answers waiting for the judge: 1" in first_out
+
+
+def test_an_open_question_with_no_reply_is_not_waiting_for_the_judge():
+    # There is no answer to judge: it counts as no reply, and only the answer that came waits.
+    run = make_run(
+        answers=(
+            ok(RIGHT, "Tuesday"),
+            ok(WRONG, "Friday"),
+            no_reply(FAILED),
+            no_reply(OPEN),
+            ok(JUDGED, "Lanterns everywhere."),
+        )
+    )
+
+    out = score_command.render(run, CASES)
+
+    assert "Answers with no reply: 2\n" in out
+    assert "Open answers waiting for the judge: 1\n" in out
