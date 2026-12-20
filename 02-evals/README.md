@@ -28,6 +28,32 @@ TODO: where the questions come from, how they are split, and what they don't cov
 TODO: how the questions reach the model, what counts as a failed answer, and which answers code
 can grade.
 
+### Scorers in code
+
+A scorer with a bug is worse than none, so the scorers are strict. An answer that is right but
+badly formatted fails. They never raise on answer text, and an answer whose status isn't `ok`
+fails. The reason names the first check that failed and what the answer had instead.
+
+| Scorer | `expected` | Passes when |
+|---|---|---|
+| `text_match@1` | `{"accept": ["Tuesday", "on Tuesday"]}` | The whole answer, normalized, equals one accepted text, normalized |
+| `abstains@1` | `{}` | The whole answer, normalized, is `Not in the document` |
+| `format_rules@1` | `{"rules": [...]}` | Every rule holds |
+
+Normalizing only removes what surrounds a short answer: whitespace, one final full stop,
+Markdown `*`, `_` and backticks at the ends, and one pair of matching quotes, repeated until
+nothing changes. Then it case-folds and collapses inner whitespace. So `**"Tuesday."**` matches
+`Tuesday`, while `room_12` keeps its underscore. There is no substring search: `not Tuesday`
+and `Tuesday or Wednesday` fail. `abstains` fails any extra words, because
+`Not in the document, but probably Tuesday` still invents an answer.
+
+`format_rules` checks `bullets` and `lines` (exact counts of non-blank lines), `max_words`,
+`min_words`, `forbidden_characters`, `required_words`, `forbidden_words` and `letter_case`
+(`lower` or `upper`). A word is a run of letters and digits, with apostrophes and hyphens
+inside it, so `cat` isn't in `category`. A bullet's marker isn't a word. An empty answer fails
+every rule set, even `max_words` alone. A listed word that isn't one word, such as `New York`,
+is refused when the case is checked, because it could never match.
+
 ## The run file
 
 One run is one JSON file, `<run_id>.json`, with the run's info, its answers and its scores.
