@@ -501,3 +501,12 @@ def test_prompts_to_avoid_are_compared_like_check_cases_compares_them(monkeypatc
 
     cases = generate("extract", "dev", 1, 1, avoid=["  SAME\n"])
     assert [c.prompt for c in cases] == ["new 1"]
+
+
+def test_two_draws_that_differ_only_in_case_and_spacing_are_a_repeat(monkeypatch):
+    # check-cases would refuse the pair, so generate must draw the second one again.
+    prompts = iter(["Same  Prompt", "same prompt\n", "Another prompt"])
+    monkeypatch.setattr(extract, "TEMPLATES", (lambda rng: draft(next(prompts)),))
+
+    cases = generate("extract", "dev", 2, 1)
+    assert [c.prompt for c in cases] == ["Same  Prompt", "Another prompt"]
