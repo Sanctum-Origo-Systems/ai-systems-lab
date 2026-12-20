@@ -17,6 +17,8 @@ All Python lives in `src/lab_evals/`. `python -m lab_evals <command>` is the onl
 | `runfile` | Reads and writes a run as one JSON file |
 | `client` | Asks stage 01's `/v1/generate` one question over HTTP, with retries. A request that fails still gives an answer, with a failed status |
 | `runner` | Asks every question of a split, a few at a time, and returns every answer, sorted |
+| `stats` | McNemar's exact test, the paired-difference and Wilson intervals, and Cohen's kappa |
+| `compare` | Pairs two runs question by question and decides pass, fail or can't tell |
 | `commands` | The commands, one module each. A new file here is a new command |
 | `scorers` | The scorers that grade answers in code, one module each |
 
@@ -126,8 +128,70 @@ TODO: which answers need one, and how it is checked against grades given by hand
 
 ## Comparing two runs
 
-TODO: how big a difference has to be before it counts, and how a change passes, fails or can't
-be decided.
+```bash
+uv run python -m lab_evals gate results/<run id>.json [--baseline RUN_FILE] [--judge-check FILE] [--cases DIR]
+```
+
+`gate` compares one candidate run with the approved one on the same questions and prints the
+comparison and the verdict as Markdown. It exits 0 for pass, 1 for fail, 3 for can't tell, and
+2, with one line, for a missing or invalid file or two runs that can't be compared. It takes
+exactly one candidate and never picks the best of several runs.
+
+`baseline.json` names the approved run and is the default for `--baseline`:
+`{"run": "results/<run id>.json", "approved": "YYYY-MM-DD", "reason": "..."}`, with the path
+relative to this directory. It is changed by hand, in a reviewed commit. `gate` never writes it.
+
+### What can be compared
+
+Both runs must be on the `test` split, with the same `dataset_sha256`, which must also be that
+of the questions in `--cases`. Both must have `samples` 1, equal `sampling`, and the same
+`settings["backend"]`, one answer to every question, a score for every question that counts,
+and the same scorer names on them. Otherwise `gate` exits 2 and names the difference. Model,
+quantization and engine may differ, since they are usually the change under test.
+
+A run without `settings["backend"]` can't be compared. A `bedrock` run is never compared with a
+`vllm` one: it has another model and the provider's own sampling. Two `vllm` runs on different
+machines can be, which shows whether the hardware moves the grades more than the noise does.
+
+### The decision
+
+Each question counts once: `gained` went from fail to pass, `lost` from pass to fail. A failed
+request is a failed answer, whatever its score says. The p-value is McNemar's exact test on
+`gained` and `lost`, and the interval is the 95% Bonett-Price interval of the candidate's pass
+rate minus the baseline's. The margin is 5 points. In this order:
+
+1. The candidate fails any `must_pass` question: **fail**.
+2. The interval's low end is above -5 points: **pass**. If the p-value is also below 0.05 and
+   more was lost than gained, the reason says the drop is real but certainly smaller than
+   5 points.
+3. The p-value is below 0.05 and more was lost than gained: **fail**.
+4. Anything else: **can't tell**. The reason gives the interval and says to ask more questions
+   or let a person decide.
+
+| gained, lost, questions | Interval, points | Result |
+|---|---|---|
+| 20, 20, 400 | -3.2 to +3.2 | pass |
+| 3, 12, 400 | -4.2 to -0.2 | pass, with a real but small drop |
+| 8, 30, 400 | -8.5 to -2.4 | fail |
+| 5, 12, 300 | -5.1 to +0.5 | can't tell |
+| 30, 8, 400 | +2.4 to +8.5 | pass |
+
+A low end of exactly -5 points doesn't pass. The cost of the strict side is that a set too small
+for its noise can't pass at all: with 40 questions and no change, the interval is still about
+±6.6 points, so the answer is can't tell.
+
+### The judge's grades
+
+Open questions count only when `--judge-check` gives the output of `judge-check` with `trusted`
+true, and both runs were judged under exactly its `judge` name. A run judged under another name
+is then an error. Without a trusted check, open questions are left out of every number,
+must-pass included, and the output says so and shows their pass rates apart.
+
+### Noise
+
+Answers don't repeat exactly, even at temperature 0: batching and engine restarts change some.
+Such flips go both ways, so they widen the interval instead of faking a loss. Comparing two runs
+of the same setup is allowed, and its `gained`, `lost` and changed texts are the noise floor.
 
 ## Langfuse
 
