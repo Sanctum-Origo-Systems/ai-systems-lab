@@ -15,6 +15,7 @@ All Python lives in `src/lab_evals/`. `python -m lab_evals <command>` is the onl
 | `types` | What every part shares: a question, an answer, a score, a run, and the scorer, judge and sink interfaces |
 | `cases` | Loads and checks the questions, and hashes a split so runs can prove they asked the same ones |
 | `runfile` | Reads and writes a run as one JSON file |
+| `client` | Asks stage 01's `/v1/generate` one question over HTTP, with retries. A request that fails still gives an answer, with a failed status |
 | `commands` | The commands, one module each. A new file here is a new command |
 | `scorers` | The scorers that grade answers in code, one module each |
 
