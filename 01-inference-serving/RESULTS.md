@@ -1,11 +1,12 @@
 # 01: Inference serving results
 
-Local experiments on one RTX 4090, with two models. The AWS experiments, 5 and 6, haven't run (#108).
+Local experiments on one RTX 4090 with two models, and the two AWS experiments.
 
-- **[Part 1](#part-1-the-27b-model-as-a-gguf-file):** every experiment, on 13 and 14 December 2026, with a 4-bit 27B model through vLLM's GGUF plugin.
+- **[Part 1](#part-1-the-27b-model-as-a-gguf-file):** every local experiment, on 13 and 14 December 2026, with a 4-bit 27B model through vLLM's GGUF plugin.
 - **[Part 2](#part-2-qwen35-9b-the-local-model-now):** the main measurements again, on 14 December 2026, with Qwen3.5-9B at 16-bit on plain vLLM. It is the model that `make up WS=01 BACKEND=gpu` serves now.
+- **[Part 3](#part-3-on-aws-experiments-5-and-6):** experiments 5 and 6 on AWS, on 20 December 2026: what a million output tokens cost on Bedrock and on a `g6.xlarge`, and how long a GPU server takes to start.
 
-The two parts differ in model, size, format and engine setup. Never read a number of one against a number of the other as if only one of those had changed.
+The parts differ in model, size, format, engine setup or GPU. Never read a number of one against a number of another as if only one of those had changed.
 
 # Part 1: the 27B model as a GGUF file
 
@@ -422,3 +423,160 @@ uv run python -m lab_serving.bench.report --pool 01-inference-serving/results/qw
 ```
 
 For a quick look at one running configuration, `make bench WS=01` runs the mixed prompt set.
+
+# Part 3: on AWS, experiments 5 and 6
+
+The stack ran in `us-east-1` as [AWS-RUN.md](AWS-RUN.md) describes, and was then destroyed. Round 1 used Qwen3 32B on Bedrock, with no GPU server. Round 2 used Qwen3.5-9B on one `g6.xlarge`. The run and its acceptance criteria are [#108](https://github.com/Sanctum-Origo-Systems/ai-systems-lab/issues/108).
+
+## What we learned on AWS
+
+1. **On AWS, Bedrock was the cheapest way to get tokens:** $0.79 per million output tokens, input included. A `g6.xlarge` kept busy at 8 requests at once cost $2.22. Bedrock served a different, larger model, so this compares price and service, not the answers.
+2. **The L4 writes one answer 3.6 times slower than the 4090.** That is close to the ratio of their memory bandwidths.
+3. **8 at once is too few for what the L4 costs.** At 16, an estimate gives about 180 to 190 tokens/s, about $1.2 per million. That is still above Bedrock.
+4. **A cold start took 12 min 13 s, and pulling the vLLM image was the biggest part,** at 5 min 19 s.
+5. **Bedrock refused nothing at 32 clients, but its first tokens came about 3 times later.** The token budget was never close to its limit. About half of the delay came from the 16 dispatch slots.
+6. **On the g6, the cap of 12 worked as intended:** 8 requests ran, 4 waited, and the rest were refused. A waiting request can wait for a whole answer to finish, which took up to 9.6 s here.
+
+## Setup of part 3
+
+| | |
+|---|---|
+| Region | `us-east-1`, on-demand prices |
+| Load | `bench/prompts.jsonl`, 50 requests at each of 1, 4, 8, 16 and 32 clients, at most 3 retries, through the SSM tunnel and the admission service |
+| Round 1 | Qwen3 32B on Bedrock (`qwen.qwen3-32b-v1:0`). `token_budget` with the `aws-bedrock` preset: 32,768 tokens, 32 requests, 16 dispatch slots |
+| Round 2 | Qwen3.5-9B at 16-bit on one `g6.xlarge` (an NVIDIA L4, 23,034 MiB), with the weights and vLLM image of part 2. 8 requests at once (`vllm_max_num_seqs`). `token_budget` capped at 12 requests, 16 dispatch slots |
+| Prices | `g6.xlarge` $0.8048 an hour. Qwen3 32B on Bedrock $0.60 per 1M output tokens and $0.15 per 1M input tokens, from the cost table in AWS-RUN.md |
+
+**How far to trust it**
+- **One run per round, with 50 requests per level.** There are no repeats and so no spread. The p99 columns show the slowest request of each level.
+- **The levels are short.** From 8 clients up, a Bedrock level lasts 3.5 to 5.4 s, so a single slow answer changes its throughput a lot.
+- **Bedrock sends text in chunks.** 93 of its 100 short answers arrived in one piece. Its TPOT of 3 to 4 ms averages the time between chunks over the tokens, so read its first-token times, not its TPOT.
+- **The files don't record everything.** They don't have the cap, dispatch slots or token budget. Those come from the run guide's settings. The cold-start phases were read from the server's logs by hand.
+- **The per-token costs leave out the stack around the model,** about $0.12 an hour for the NAT gateway, load balancer and tasks according to AWS-RUN.md. Both rounds needed it.
+
+## 5. What does a million output tokens cost?
+
+**$0.79 on Bedrock with input, $2.22 on a busy `g6.xlarge`, and about $0.02 of electricity on the 4090.**
+
+The tables from `bench.report`, one file per round. TTFT counts from the final attempt, so a refused request's backoff isn't in it. Requests that gave up have no latency:
+
+| backend | concurrency | requests | ok % | p50 TTFT (ms) | p99 TTFT (ms) | p50 TPOT (ms) | p99 TPOT (ms) | output tok/s |
+|---|---|---|---|---|---|---|---|---|
+| bedrock | 1 | 50 | 100.0 | 401.2 | 1794.3 | 3.3 | 7.7 | 128 |
+| bedrock | 4 | 50 | 100.0 | 403.7 | 746.6 | 3.6 | 8.3 | 480 |
+| bedrock | 8 | 50 | 100.0 | 393.6 | 573.7 | 3.4 | 6.2 | 963 |
+| bedrock | 16 | 50 | 100.0 | 427.1 | 1241.5 | 4.0 | 19.0 | 957 |
+| bedrock | 32 | 50 | 100.0 | 1251.1 | 1893.2 | 4.4 | 9.4 | 1441 |
+
+| backend | concurrency | requests | ok % | p50 TTFT (ms) | p99 TTFT (ms) | p50 TPOT (ms) | p99 TPOT (ms) | output tok/s |
+|---|---|---|---|---|---|---|---|---|
+| vllm | 1 | 50 | 100.0 | 140.6 | 210.4 | 62.6 | 62.8 | 16 |
+| vllm | 4 | 50 | 100.0 | 217.1 | 375.8 | 68.3 | 71.0 | 55 |
+| vllm | 8 | 50 | 100.0 | 236.7 | 426.4 | 70.6 | 76.3 | 101 |
+| vllm | 16 | 50 | 62.0 | 2522.6 | 9559.6 | 70.7 | 73.7 | 97 |
+| vllm | 32 | 50 | 58.0 | 1218.8 | 4638.3 | 68.8 | 74.1 | 88 |
+
+The same levels by the pooled method of parts 1 and 2. Here the first token counts from the first attempt, with refusals and backoff included. The files have no engine metrics, so those columns are left out:
+
+| arm | clients | requests | ok % | first token p50 (s) | TPOT p50 (ms) | longest gap p50 (s) | output tok/s | goodput tok/s |
+|---|---|---|---|---|---|---|---|---|
+| bedrock | 1 | 50 | 100.0 | 0.40 | 3.3 | 0.20 | 128 | 128 |
+| bedrock | 4 | 50 | 100.0 | 0.40 | 3.6 | 0.21 | 480 | 480 |
+| bedrock | 8 | 50 | 100.0 | 0.39 | 3.4 | 0.20 | 963 | 963 |
+| bedrock | 16 | 50 | 100.0 | 0.43 | 4.0 | 0.21 | 957 | 957 |
+| bedrock | 32 | 50 | 100.0 | 1.25 | 4.4 | 0.21 | 1441 | 1441 |
+| g6 | 1 | 50 | 100.0 | 0.14 | 62.6 | 0.07 | 16 | 16 |
+| g6 | 4 | 50 | 100.0 | 0.22 | 68.3 | 0.09 | 55 | 55 |
+| g6 | 8 | 50 | 100.0 | 0.24 | 70.6 | 0.11 | 101 | 101 |
+| g6 | 16 | 50 | 62.0 | 2.52 | 70.7 | 0.14 | 97 | 32 |
+| g6 | 32 | 50 | 58.0 | 1.52 | 68.8 | 0.10 | 88 | 39 |
+
+All 250 Bedrock requests succeeded, with no 429, 503 or 504. On the g6, 19 of 50 requests gave up after 3 retries at 16 clients and 21 of 50 at 32. Each of them ended with a 503: the cap of 12 at work.
+
+**The cost**
+
+| Where | Model | Billed | Output tokens/s | Per 1M output tokens |
+|---|---|---|---|---|
+| RTX 4090 | Qwen3.5-9B, 16-bit | 298 W of electricity at $0.20 per kWh | 766, 16 at once (part 2) | $0.02 (0.11 kWh) |
+| `g6.xlarge` | Qwen3.5-9B, 16-bit, 8 at once | $0.8048 an hour | 101 at 8 clients | $2.22 |
+| `g6.xlarge` | the same | the same | 16 at 1 client | $14.20 |
+| Bedrock | Qwen3 32B | $0.60 per 1M output and $0.15 per 1M input tokens | not billed by time | $0.79 |
+
+- **The 4090** is the GPU's electricity alone, at a round $0.20 per kWh, so it scales with the local price. The card and the rest of the PC aren't counted, and its load was part 2's 256-token answers, not this prompt set. One request at a time takes 1.5 kWh, $0.30.
+- **The `g6.xlarge` bills by the hour,** busy or not. $2.22 is its best measured point, with 8 clients keeping its 8 places full. At 16 and 32 clients it wrote less, 97 and 88 tokens/s, because refused clients back off and places stay empty meanwhile. To match Bedrock it would have to write 282 tokens/s, every hour it runs.
+- **Bedrock bills by the token.** This prompt set sends 1.29 input tokens per output token: 32,865 against 25,571 over the 250 requests. So input adds $0.19 to the $0.60. All of round 1 came to about 2 cents in tokens.
+- **Bedrock serves a different, larger model:** Qwen3 32B against Qwen3.5-9B. Its row compares price and service, not the quality of the answers. It was also the fastest per request: at one client it wrote 128 tokens/s, against 16 on the L4.
+
+**The g6 ran only 8 requests at once.** `vllm_max_num_seqs` kept its default of 8. On the 4090 the same model ran 16 at once, or 32 for short requests. What a higher setting would do on the L4 is an **estimate, not a result:**
+- **Writing is limited by reading the weights on both cards.** One answer took 62.6 ms per token on the L4 and 17.6 ms on the 4090 in part 2. That is a ratio of 3.6, close to the ratio of their memory bandwidths: about 1,008 GB/s against 300, or 3.4.
+- **So more requests at once cost each of them little.** On the 4090, going from 8 to 16 gave 1.88 times the output. On the L4 each added request made every token 1.15 ms slower, from 62.6 ms at one client to 70.6 ms at 8. Following that line, 16 at once would take about 80 ms per token. At the 8-client level's efficiency, that is about 180 tokens/s. The 4090's ratio gives 190. That is **$1.18 to $1.26 per 1M output tokens,** better than at 8 but still above Bedrock.
+- **The cache limits it.** In the feasibility test (#108), the 4090 held to the L4's memory had room for about 75 blocks of 528 tokens. This prompt set's requests take 4 or 5 blocks each, so 16 at once would need 64 to 80, which barely fits, and 32 wouldn't fit. The run didn't record the L4's own cache size. During R2.8 the L4 used 19,046 of its 23,034 MiB at 100% use and drew 71.85 W, which is its 72 W limit.
+
+| Prediction | Result |
+|---|---|
+| Bedrock costs $0.60 per 1M output tokens, plus input (AWS-RUN.md) | Right: $0.79 with input |
+| One request on the L4 writes roughly 17 tokens/s (#108) | Right: 16, at 62.6 ms per token |
+| The g6 writes roughly 120 tokens/s at 8 at once, about $1.85 per 1M (AWS-RUN.md) | **Too high by a sixth:** 101 tokens/s, $2.22. The estimate scaled the 4090's 256-token load, not this prompt set |
+| The cap of 12 refuses some requests at 16 and 32 clients (AWS-RUN.md) | Right: 19 and 21 of 50 gave up |
+
+### Why did Bedrock's first tokens come later at 32 clients?
+
+**Not because of the token budget.** Nothing was refused or retried: all 250 requests have status `ok` and 0 retries. The budget was never close to its limit. The largest request in the set is charged 650 tokens (the prompt's bytes divided by 4, plus `max_tokens`), so 32 at once hold at most 20,800 of the 32,768. The limit of 32 requests equals the number of clients. And `token_budget` never queues anything: a request over its limits gets a 503 at once. A full budget would have shown up as 503s and retries, not as longer waits.
+
+Two other things did add to the wait:
+- **The 16 dispatch slots.** The preset admits 32 requests but sends only 16 to the backend at once, and the rest wait in the service. We replayed the 32-client level's start times through 16 slots, first come first served, giving each request its first-token time from the 8-client level. The replay gives a median of 0.80 s. With 32 slots it gives 0.40 s. The measured median was 1.25 s, so the slots explain about half of the rise.
+- **Bedrock answers a burst more slowly.** At 16 clients each request has its own slot. Even so, half of the first 16 requests, sent together, waited 0.96 to 1.24 s for their first token. At 8 clients none of the first 8 waited more than 0.48 s.
+
+The files can't split the rest, because they don't record the dispatch wait. The run's X-Ray traces time it separately, and they would settle the question.
+
+**The flat throughput from 8 to 16 clients comes from one slow answer.** At 16 clients, one 128-token answer took 3.0 s and ended 1.6 s after every other request (5.36 against 3.78 s). In a level this short, that one answer holds the throughput at 957. At 8 clients, the last two requests ended 0.27 s apart.
+
+### Why was the g6's slowest first token longer at 16 clients than at 32?
+
+**Mostly because of which requests got in, not because of the load.**
+- **The wait was in vLLM's 4 waiting places, not in the retries.** The table's TTFT counts from the final attempt, so backoff isn't in it, and the slowest request at 16 clients (9.56 s) was admitted on its first attempt. With a cap of 12 and 16 dispatch slots, every admitted request goes straight to vLLM. vLLM runs 8, and the other 4 wait until a running answer ends. The first burst shows this: 8 requests started within 0.44 s, 4 waited 1.5 to 2.6 s, and 4 were refused.
+- **At 16 clients the running answers were long.** Six of the ten 256-token requests got in, and each wrote for about 18 s. When the slowest request arrived, 15.1 s into the level, these six held 6 of the 8 places. It got its first token just after one of them finished.
+- **At 32 clients no long answer ran at all.** The ten long prompts were all in the first burst of 32, of which the cap admits 12. All ten were refused four times and gave up. The answers that did run were short and medium ones, which took 0.8 to 9.1 s to write. The slowest wait was 4.6 s, by a request admitted on its third attempt.
+
+So the retries mattered only through which requests got in. The data can't say what the 32-client p99 would have been if the long prompts had run. Each p99 is also just the slowest of 31 and 29 requests from one run. Repeats with a shuffled prompt order would settle it.
+
+## 6. How long does a cold start take?
+
+**12 min 13 s from the server's launch to a finished job. Pulling the image takes the longest.** One job was sent while the Auto Scaling group was at 0. The time from sending it to the launch isn't counted.
+
+| Phase | Time | Share |
+|---|---|---|
+| Boot, up to the first line of the user data | 35 s | 5% |
+| Copy the weights from S3 and check them | 2 min 28 s | 20% |
+| Pull the vLLM image | 5 min 19 s | 44% |
+| Start vLLM and load the weights onto the GPU | 3 min 48 s | 31% |
+| Health check, the worker's pickup and the job | 3 s | under 1% |
+| **Total** | **12 min 13 s** | |
+
+The boot script runs these steps one after the other. Ways to shorten the pull, none of them measured:
+- **Pull while the weights are copied.** At best that hides the shorter of the two steps.
+- **Bake the image into a custom AMI.** The pull goes away, but every new vLLM image needs a new AMI. A volume made from a snapshot is also slow to read each block for the first time, unless the snapshot is pre-warmed.
+- **A smaller image.** The vLLM image carries more than serving one text model needs.
+- **A cache.** An Auto Scaling warm pool keeps stopped servers, with the image on their root volume, and bills only for the volumes. It doesn't keep the weights, which sit on the instance-store disk, and a stop wipes that disk.
+
+| Prediction | Result |
+|---|---|
+| The job is done within about 15 minutes (AWS-RUN.md) | Right: 12 min 13 s |
+
+## The rest of the run
+
+- **Both paths worked through the tunnel.** Both benchmarks streamed through `/v1/generate`. The cold-start job ran on the async path.
+- **Tracing:** the spans reached X-Ray.
+- **Metrics:** `up{job="vllm"}` was 1 while the GPU server ran.
+- **No public endpoint:** only the NAT gateway had a public IP, and the load balancer was internal.
+- **Teardown:** every layer's destroy succeeded, `base` included, and the direct checks found nothing left.
+
+## Reproduce part 3
+
+The raw files are in [results/aws/](results/aws/). Their Python version was removed before they were committed, so the report prints `python n/a`.
+
+```bash
+uv run python -m lab_serving.bench.report 01-inference-serving/results/aws/*.json
+```
+
+[AWS-RUN.md](AWS-RUN.md) has the run: R1.9 and R2.8 write the two files, and R2.5 times the cold start.

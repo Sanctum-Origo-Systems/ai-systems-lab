@@ -4,8 +4,8 @@ An open-weights LLM behind an admission layer. The question this workstream answ
 what does admission control buy when the model server is overloaded, and what does it cost?
 
 Status: in progress. The code is merged: admission, worker and autoscaler run locally, with
-a simulated engine or with vLLM on a GPU. The local experiments are done, and nothing has
-been deployed to AWS.
+a simulated engine or with vLLM on a GPU. The local experiments are done. The stack ran once on
+AWS, for experiments 5 and 6 (cost and cold start), and was destroyed after the run.
 Measured numbers go in [RESULTS.md](RESULTS.md).
 
 ## Layout
@@ -1087,7 +1087,8 @@ Each `decide(signals)`:
 
 Scale-up happens right away and scale-down is slow and one replica at a time. After a
 quiet spell, idle replicas cost money for the cooldown, but each brief dip doesn't
-lead to a cold start. The cooldown and `kv_low < kv_high` gap stop the policy from
+lead to a cold start. On a `g6.xlarge` a cold start took 12 min 13 s, most of it pulling the
+vLLM image and loading the weights. The cooldown and `kv_low < kv_high` gap stop the policy from
 flapping.
 
 `autoscaler/actuator.py` defines the `ScaleActuator` port, `set_desired(n, reason)`.
@@ -1198,8 +1199,8 @@ takes.
 
 ## Experiments
 
-[RESULTS.md](RESULTS.md) has the local experiments: what each one asked, what we expected, what
-happened and how far to trust it. The AWS ones, cost and cold start, haven't run (#108).
+[RESULTS.md](RESULTS.md) has every experiment: what each one asked, what we expected, what
+happened and how far to trust it. Parts 1 and 2 ran on the 4090, part 3 on AWS.
 
 What they mean for running Qwen3.5-9B on a 4090, and what the preset is based on:
 
@@ -1216,6 +1217,24 @@ What they mean for running Qwen3.5-9B on a 4090, and what the preset is based on
 - **Another model needs its own numbers.** The 27B model measured first was best at a cap of 12
   and 512 batched tokens. It also read prompts far more slowly, mostly because of the plugin
   that its file format needed.
+
+What the AWS run means:
+
+- **On AWS, Bedrock cost less per token than a GPU server.** Qwen3 32B cost $0.79 per
+  million output tokens, input included. A `g6.xlarge` that was kept busy cost $2.22 for
+  Qwen3.5-9B. The server bills by the hour, so idle hours make it worse. The two models differ,
+  so this compares price and service, not the answers.
+- **The L4 is slower than the 4090 by about the ratio of their memory bandwidths.** It took 62.6 ms
+  per token against 17.6. At 8 at once it wrote 101 tokens/s. 16 at once is estimated at about
+  180, about $1.2 per million tokens, if the cache holds it. That hasn't been measured.
+- **A GPU server needs about 12 minutes to serve its first job,** and 5 of those minutes go to the
+  image pull. Scaling to zero saves money but costs that wait.
+- **On Bedrock the token budget never limited anything.** At 32 clients the `aws-bedrock`
+  preset refused nothing, but the median first token came about 3 times later. About half of
+  that came from its 16 dispatch slots, which send only 16 requests to Bedrock at once. The
+  rest wasn't pinned down, but Bedrock already answered a burst of 16 more slowly. More slots
+  would remove the slots' share, at the cost of fair order. Keep them under the 40 threads that
+  the Bedrock streams share.
 
 ### Benchmark harness
 
@@ -1430,9 +1449,10 @@ services' environments are built from them, so the queue URL, the bucket name, v
 and the Auto Scaling group's name are never copied by hand. Values in `admission_env`,
 `worker_env` and `autoscaler_env` can't override them.
 
-These steps haven't been run against AWS yet (#108).
-[AWS-RUN.md](AWS-RUN.md) has the run step by step: a read-only preflight, a round on Bedrock and
-one on a GPU server, the check after each step, the teardown and a cost estimate.
+These steps ran once on AWS, for experiments 5 and 6 (#108), and every layer's destroy
+succeeded. [AWS-RUN.md](AWS-RUN.md) has the run step by step: a read-only preflight, a round
+on Bedrock and one on a GPU server, the check after each step, the teardown and a cost
+estimate.
 
 ### Before the first apply
 
@@ -1510,8 +1530,10 @@ Four variables in `platform` keep vLLM within the GPU's memory. Without them Qwe
 
 Trade-offs: 8 at once is a careful default. Limited to the memory of an L4, the GPU in a
 `g6.xlarge`, the 4090 ran 16 short requests, but only 8 with prompts of 3,000 tokens. A higher
-number serves more short requests and risks running out of cache on long ones. The L4 itself
-hasn't been tried (#108).
+number serves more short requests and risks running out of cache on long ones. On the L4, 8 at
+once wrote 101 tokens/s with the mixed prompt set, and at 16 and 32 clients the cap of 12
+refused the rest. 16 at once is estimated to write about 180 tokens/s, but it hasn't been
+tried. See part 3 of [RESULTS.md](RESULTS.md).
 
 A change reaches only GPU servers that start after the apply. One that is already running keeps
 its old settings until it is replaced.
