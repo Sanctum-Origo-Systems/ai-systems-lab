@@ -13,6 +13,7 @@ All Python lives in `src/lab_evals/`. `python -m lab_evals <command>` is the onl
 | Module | Role |
 |---|---|
 | `types` | What every part shares: a question, an answer, a score, a run, and the scorer, judge and sink interfaces |
+| `cases` | Loads and checks the questions, and hashes a split so runs can prove they asked the same ones |
 | `runfile` | Reads and writes a run as one JSON file |
 | `commands` | The commands, one module each. A new file here is a new command |
 | `scorers` | The scorers that grade answers in code, one module each |
@@ -21,7 +22,12 @@ Tests live in `tests/` and run offline, without a model.
 
 ## Test set
 
-TODO: where the questions come from, how they are split, and what they don't cover.
+The questions live in [cases/](cases/README.md), split by directory into `dev`, for tuning,
+and `test`, for decisions only. Each line is checked when it is loaded, a prompt may not appear
+in both splits, and `python -m lab_evals check-cases` lists every problem at once. The format,
+the rules, the hash and the size of a complete set are in [cases/README.md](cases/README.md).
+
+TODO: where the questions come from, and what they don't cover.
 
 ## Asking and scoring
 
