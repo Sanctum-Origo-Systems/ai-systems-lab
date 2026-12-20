@@ -17,6 +17,7 @@ All Python lives in `src/lab_evals/`. `python -m lab_evals <command>` is the onl
 | `runfile` | Reads and writes a run as one JSON file |
 | `client` | Asks stage 01's `/v1/generate` one question over HTTP, with retries. A request that fails still gives an answer, with a failed status |
 | `runner` | Asks every question of a split, a few at a time, and returns every answer, sorted |
+| `scoring` | Grades a finished run's answers with the code scorers |
 | `stats` | McNemar's exact test, the paired-difference and Wilson intervals, and Cohen's kappa |
 | `compare` | Pairs two runs question by question and decides pass, fail or can't tell |
 | `report` | Turns one or more run files into Markdown tables, one column per run |
@@ -67,6 +68,24 @@ timeouts are 5 s to connect, 10 s to send and 300 s to read.
 
 On success the command prints only the file's path to stdout, and to stderr how many answers
 failed, by status.
+
+```bash
+uv run python -m lab_evals score results/<run_id>.json [--cases DIR]
+```
+
+grades the answers in a run file with the code scorers and saves the scores into the same file,
+so a fixed scorer can grade an old run again without asking the model again. The questions must
+hash to the run's `dataset_sha256`. Every code-graded answer gets one score, and scoring again
+replaces the earlier code scores, so a new scorer version leaves no old ones behind. An answer
+that never came fails with the reason `no answer (<status>)`, without calling its scorer, and
+stays in the total. The open questions are the judge's: they are skipped, and the judge's
+scores are kept. The same file and questions always give the same bytes.
+
+It prints passed/total per code-graded category and in total, how many answers had no reply,
+and how many open answers still wait for the judge. It exits 2 for input it can't score, such
+as questions with another hash or a file not named `<run_id>.json`, and 1 if a scorer raises
+or returns a score for another answer or under another name. The message names the case, and
+the file is left exactly as it was: a bug in a scorer must never turn into failed answers.
 
 TODO: which answers code can grade.
 
