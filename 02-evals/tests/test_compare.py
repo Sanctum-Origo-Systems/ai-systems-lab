@@ -142,8 +142,9 @@ def test_a_real_but_small_drop_passes_and_says_so():
     assert "certainly smaller than 5 points" in reason
 
 
-def test_a_pass_without_a_real_drop_doesnt_call_it_one():
-    cases, baseline, candidate = make_pair(20, 20, 400)
+@pytest.mark.parametrize(("gained", "lost"), [(20, 20), (30, 8)], ids=["even", "real gain"])
+def test_a_pass_without_a_real_drop_doesnt_call_it_one(gained, lost):
+    cases, baseline, candidate = make_pair(gained, lost, 400)
 
     _, reason = decide(compare(baseline, candidate, cases, trusted_judge=None))
 
@@ -399,3 +400,25 @@ def test_with_only_open_questions_and_no_trusted_judge_nothing_can_be_compared()
 
     with pytest.raises(ValueError, match="no question counts"):
         compare(baseline, candidate, cases, trusted_judge=None)
+
+
+def test_a_drop_with_p_between_5_and_10_percent_is_not_called_real():
+    # p = 0.0755 and the interval reaches below -5 points: luck can't be ruled out.
+    cases, baseline, candidate = make_pair(8, 18, 400)
+
+    comparison = compare(baseline, candidate, cases, trusted_judge=None)
+
+    assert 0.05 < comparison.p_value < 0.1
+    assert comparison.interval.low <= -0.05
+    assert decide(comparison)[0] is Verdict.CANNOT_TELL
+
+
+def test_a_score_from_another_scorer_than_the_cases_is_an_error_even_in_both_runs():
+    cases, baseline, candidate = make_pair(0, 0, 20)
+
+    def other_scorer(run):
+        first, *rest = run.scores
+        return replace(run, scores=(replace(first, scorer="json_match@1"), *rest))
+
+    with pytest.raises(ValueError, match="graded by json_match@1, but its scorer is text_match"):
+        compare(other_scorer(baseline), other_scorer(candidate), cases, trusted_judge=None)

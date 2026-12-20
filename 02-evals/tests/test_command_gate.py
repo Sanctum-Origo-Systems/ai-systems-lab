@@ -367,10 +367,15 @@ def _bad_cases(ws: Workspace) -> list[str]:
         _remove("baseline.json"),
         _write("baseline.json", "{not json"),
         _write("baseline.json", "[]"),
-        _write("baseline.json", json.dumps({"run": "results/x.json", "approved": "2026-12-01"})),
         _write(
             "baseline.json",
-            json.dumps({"run": "results/x.json", "approved": "1 December", "reason": "r"}),
+            json.dumps({"run": f"results/{BASELINE_ID}.json", "approved": "2026-12-01"}),
+        ),
+        _write(
+            "baseline.json",
+            json.dumps(
+                {"run": f"results/{BASELINE_ID}.json", "approved": "1 December", "reason": "r"}
+            ),
         ),
         _write(
             "baseline.json",
@@ -405,3 +410,15 @@ def test_a_missing_or_invalid_file_exits_2_with_one_line(workspace, capsys, spoi
 
     assert main(spoil(ws)) == 2
     assert_one_line_error(capsys)
+
+
+@pytest.mark.parametrize("approved", ["1 December", "2026-02-30", "2026-12-1", " 2026-12-01"])
+def test_baseline_json_with_an_approved_value_that_isnt_a_date_exits_2(workspace, capsys, approved):
+    # The run it names exists, so only the date can be wrong.
+    ws = workspace(*make_pair(0, 0, 20))
+    ws.baseline_file.write_text(
+        json.dumps({"run": f"results/{BASELINE_ID}.json", "approved": approved, "reason": "r"})
+    )
+
+    assert main(ws.argv()) == 2
+    assert "approved must be a date YYYY-MM-DD" in assert_one_line_error(capsys)
