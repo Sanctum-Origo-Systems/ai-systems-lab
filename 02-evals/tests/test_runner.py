@@ -55,7 +55,13 @@ def test_concurrency_is_reached_but_never_passed_and_slow_early_questions_keep_t
         tracked.enter(c, sample)
         try:
             if c is cases[0]:
-                await last_started.wait()  # the first question answers last
+                # The first question answers last. Yield a bounded number of times rather than
+                # wait on the event, so a runner that never starts the last one fails, not hangs.
+                for _ in range(10_000):
+                    if last_started.is_set():
+                        break
+                    await asyncio.sleep(0)
+                assert last_started.is_set(), "the last question never started"
             else:
                 if c is cases[-1]:
                     last_started.set()
