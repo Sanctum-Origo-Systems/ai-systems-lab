@@ -11,6 +11,7 @@ import httpx
 import pytest
 from lab_evals.__main__ import build_parser
 from lab_evals.cases import dataset_sha256, write_cases
+from lab_evals.commands import judge as judge_command
 from lab_evals.commands.judge import DEFAULT_URL, SAVE_EVERY, Environment, run
 from lab_evals.runfile import FileSink, load_run
 from lab_evals.types import Answer, Case, Run, RunInfo, Score
@@ -322,6 +323,21 @@ def test_a_remote_url_without_the_flag_exits_2_before_any_request(lab, url, caps
     assert url not in capsys.readouterr().err
 
 
+def test_the_client_ignores_proxy_variables(lab, monkeypatch):
+    # httpx ignores proxy variables whenever a transport is given, so a test can't watch a
+    # proxy being skipped without a socket. Check the client is told to ignore them.
+    made = []
+    real = httpx.AsyncClient
+
+    def client(**kwargs):
+        made.append(kwargs)
+        return real(**kwargs)
+
+    monkeypatch.setattr(judge_command.httpx, "AsyncClient", client)
+    assert invoke(lab) == 0
+    assert [kwargs["trust_env"] for kwargs in made] == [False]
+
+
 def test_a_remote_url_with_the_flag_is_used(lab):
     model = ChatModel()
     assert invoke(lab, "--url", "http://192.0.2.10:11434/v1", "--allow-remote", model=model) == 0
@@ -331,6 +347,18 @@ def test_a_remote_url_with_the_flag_is_used(lab):
 def test_other_questions_than_the_run_asked_exit_2(lab, tmp_path):
     path = tmp_path / "other" / f"{RUN_ID}.json"
     FileSink(path.parent).write(make_run(dataset="0" * 64))
+    model = ChatModel()
+
+    assert invoke(lab, model=model, path=path) == 2
+    assert model.requests == []
+    assert judge_scores(path) == {}
+
+
+def test_an_answer_to_a_question_not_in_cases_exits_2(lab, tmp_path):
+    stray = Answer(case_id="open-dev-999", sample=0, status="ok", text="Gear 999.", output_tokens=3)
+    answers = (*(answer_to(case) for case in CASES), stray)
+    path = tmp_path / "other" / f"{RUN_ID}.json"
+    FileSink(path.parent).write(make_run(answers))
     model = ChatModel()
 
     assert invoke(lab, model=model, path=path) == 2

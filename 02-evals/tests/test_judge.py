@@ -342,6 +342,15 @@ BAD_REPLIES = {
     "cut off": completion('{"reason": "Fine.", "passed": true}', finish_reason="length"),
     "http 500": httpx.Response(500),
     "http 429": httpx.Response(429),
+    # A verdict in the body doesn't count when the status isn't 200.
+    "http 404 with a verdict": httpx.Response(
+        404, content=verdict(True).content, headers={"content-type": "application/json"}
+    ),
+    "http 307 with a verdict": httpx.Response(
+        307,
+        content=verdict(True).content,
+        headers={"location": "http://192.0.2.10/v1/chat/completions"},
+    ),
     "not json": httpx.Response(200, text="<html>busy</html>"),
     "no choices": httpx.Response(200, json={"choices": []}),
     "no message": httpx.Response(200, json={"choices": [{"finish_reason": "stop"}]}),
@@ -369,6 +378,15 @@ def test_a_bad_reply_then_a_good_one_uses_the_good_one(bad):
     assert len(model.requests) == 2
 
 
+def test_a_redirect_is_not_followed_to_another_host():
+    moved = httpx.Response(307, headers={"location": "http://192.0.2.10/v1/chat/completions"})
+    score, model = grade(moved, verdict(True))
+
+    # The second request is the second try at the same URL, not the redirect followed.
+    assert [str(request.url) for request in model.requests] == [f"{URL}/chat/completions"] * 2
+    assert score.passed is True
+
+
 def test_two_bad_replies_then_a_good_one_is_still_a_verdict():
     score, model = grade(completion(""), httpx.Response(503), verdict(True))
     assert score.passed is True
@@ -394,15 +412,20 @@ def test_an_answer_to_another_case_is_refused():
         grade(verdict(True), answer=other)
 
 
-def test_a_case_without_a_rubric_is_refused():
+@pytest.mark.parametrize(
+    "expected",
+    [{"value": {"total": 3}}, {"rubric": ""}, {"rubric": "  \n"}, {"rubric": 7}],
+    ids=["missing", "empty", "blank", "not text"],
+)
+def test_a_case_without_a_rubric_is_refused(expected):
     case = Case(
         id=CASE.id,
-        category="extract",
+        category="open",
         split="dev",
         prompt="Fictitious invoice: what is the total?",
         max_tokens=16,
-        scorer="json_match",
-        expected={"value": {"total": 3}},
+        scorer="judge",
+        expected=expected,
     )
     with pytest.raises(ValueError, match="no rubric"):
         grade(verdict(True), case=case)
