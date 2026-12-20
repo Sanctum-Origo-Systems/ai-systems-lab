@@ -425,3 +425,227 @@ def test_run_as_a_command_a_failure_is_the_exit_status(args, message):
     assert result.returncode == 1
     assert message in result.stderr
     assert result.stdout == ""
+
+
+# --- destroy-all -----------------------------------------------------------------------------
+
+# Like FAKE_TERRAFORM, plus state: `plan -out=F` writes F, and a successful apply empties the
+# layer's state, unless <root>.apply.keep exists.
+FAKE_TERRAFORM_STATEFUL = """#!/bin/sh
+here=$(dirname "$0")
+echo "$*" >> "$here/calls"
+dir="${1#-chdir=}"
+name=$(basename "$dir")
+canned="$here/$name.$2"
+if [ -f "$canned.out" ]; then cat "$canned.out"; fi
+if [ -f "$canned.err" ]; then cat "$canned.err" >&2; fi
+code=0
+if [ -f "$canned.exit" ]; then code=$(cat "$canned.exit"); fi
+if [ "$code" = 0 ] && [ "$2" = plan ]; then
+  for arg; do case "$arg" in -out=*) echo "fake plan" > "$dir/${arg#-out=}";; esac; done
+fi
+if [ "$code" = 0 ] && [ "$2" = apply ] && [ ! -f "$canned.keep" ]; then
+  echo '{"format_version": "1.0"}' > "$here/$name.show.out"
+fi
+exit "$code"
+"""
+ORDER = ("app", "data", "net")
+PLAN = "plan -destroy -input=false -out=tfdestroy"
+APPLY = "apply -input=false tfdestroy"
+
+
+@pytest.fixture
+def stage(lab: Lab, monkeypatch: pytest.MonkeyPatch) -> Lab:
+    """Every layer of 07 holds resources and has its inputs; base exists too."""
+    (lab.bin_dir / "terraform").write_text(FAKE_TERRAFORM_STATEFUL)
+    base = lab.root / "deploy" / "terraform" / "base"
+    base.mkdir()
+    for directory in (*(lab.dir(layer) for layer in ORDER), base):
+        (directory / "backend.hcl").write_text("fake = 1\n")
+        (directory / "terraform.tfvars").write_text("fake = 1\n")
+    for layer in (*ORDER, "base"):
+        name = layer if layer == "base" else f"07-{layer}"
+        Path(lab.bin_dir / f"{name}.show.out").write_text(json.dumps(state("managed", "managed")))
+    lab.canned("net", "output", {"vpc_name": output("example-vpc")})
+    lab.canned("data", "output", {"bucket_name": output("example-bucket")})
+    lab.answers = []
+    lab.prompts = []
+
+    def fake_input(prompt: str) -> str:
+        lab.prompts.append(prompt)
+        if not lab.answers:
+            raise EOFError
+        return lab.answers.pop(0)
+
+    monkeypatch.setattr("builtins.input", fake_input)
+    return lab
+
+
+def destroy_all(lab: Lab, *extra: str) -> int:
+    return tfl.main(["destroy-all", "07", *extra], lab.root)
+
+
+def tf_steps(lab: Lab) -> list[str]:
+    """The plan and apply calls only, as '<root> <args>'."""
+    return [
+        call.removeprefix("-chdir=deploy/terraform/")
+        for call in lab.calls()
+        if call.split()[1] in ("plan", "apply")
+    ]
+
+
+def plans_left(lab: Lab) -> list[Path]:
+    return sorted((lab.root / "deploy" / "terraform").glob("*/tfdestroy"))
+
+
+def test_destroy_all_plans_every_layer_asks_once_then_applies_last_first(stage: Lab, capsys):
+    stage.answers = ["yes"]
+    assert destroy_all(stage) == 0
+    assert tf_steps(stage) == [
+        *(f"07-{layer} {PLAN}" for layer in ORDER),
+        *(f"07-{layer} {APPLY}" for layer in ORDER),
+    ]
+    assert stage.prompts == ["Type yes to destroy these layers: "]
+    out = capsys.readouterr().out
+    assert (
+        "1. deploy/terraform/07-app\n  2. deploy/terraform/07-data\n  3. deploy/terraform/07-net"
+        in out
+    )
+    assert "base is kept" in out
+    assert not any("base" in call.split()[0] for call in stage.calls())
+    assert plans_left(stage) == []
+
+
+def test_destroy_all_never_auto_approves_and_never_runs_terraform_destroy(stage: Lab):
+    stage.answers = ["yes"]
+    assert destroy_all(stage, "--include-base") == 0
+    assert not any("approve" in call for call in stage.calls())
+    assert not any(call.split()[1] == "destroy" for call in stage.calls())
+    assert "auto-approve" not in SCRIPT.read_text()
+
+
+def test_destroy_all_guards_each_apply_like_check_destroy(stage: Lab):
+    stage.answers = ["yes"]
+    assert destroy_all(stage) == 0
+    calls = stage.calls()
+    applies = [i for i, call in enumerate(calls) if " apply " in call]
+    # Before data's apply the guard reads app's state, before net's both app's and data's.
+    between = calls[applies[0] + 1 : applies[1]]
+    assert between == init_and("show", "app")
+    between = calls[applies[1] + 1 : applies[2]]
+    assert between == init_and("show", "app", "data")
+
+
+def test_destroy_all_hands_off_before_each_plan(stage: Lab):
+    stage.answers = ["yes"]
+    assert destroy_all(stage) == 0
+    calls = stage.calls()
+    plan_app = calls.index(f"-chdir=deploy/terraform/07-app {PLAN}")
+    assert calls[plan_app - 4 : plan_app] == init_and("output", "net", "data")
+    assert (stage.dir("app") / "upstream.auto.tfvars.json").exists()
+
+
+@pytest.mark.parametrize("answers", [[], ["no"], ["y"], ["YES"], [""]])
+def test_destroy_all_without_yes_destroys_nothing(stage: Lab, capsys, answers: list[str]):
+    stage.answers = list(answers)
+    assert destroy_all(stage) == 1
+    assert not any(" apply " in call for call in stage.calls())
+    assert "nothing was destroyed" in capsys.readouterr().err
+    assert len(stage.prompts) == 1
+    assert plans_left(stage) == []
+
+
+def test_destroy_all_stops_at_the_first_failed_apply_and_names_the_layer(stage: Lab, capsys):
+    stage.answers = ["yes"]
+    stage.canned("data", "apply", code=1)
+    assert destroy_all(stage) == 1
+    assert tf_steps(stage)[-2:] == [f"07-app {APPLY}", f"07-data {APPLY}"]
+    err = capsys.readouterr().err
+    assert "Stopped at deploy/terraform/07-data" in err
+    assert "make tf-destroy-all WS=07 again" in err
+    assert "make tf-destroy WS=07 LAYER=data" in err
+    assert plans_left(stage) == []
+
+
+def test_destroy_all_stops_when_the_guard_refuses(stage: Lab, capsys):
+    stage.answers = ["yes"]
+    (stage.bin_dir / "07-app.apply.keep").write_text("")  # app's apply leaves resources behind
+    assert destroy_all(stage) == 1
+    assert tf_steps(stage)[-1] == f"07-app {APPLY}"
+    err = capsys.readouterr().err
+    assert "07-app still has 2 resource(s)" in err
+    assert "Stopped at deploy/terraform/07-data" in err
+
+
+def test_destroy_all_skips_empty_layers_so_a_rerun_goes_on(stage: Lab, capsys):
+    stage.answers = ["yes"]
+    (stage.bin_dir / "07-app.show.out").write_text(json.dumps(EMPTY_STATE))
+    assert destroy_all(stage) == 0
+    assert tf_steps(stage) == [
+        f"07-data {PLAN}",
+        f"07-net {PLAN}",
+        f"07-data {APPLY}",
+        f"07-net {APPLY}",
+    ]
+    assert "deploy/terraform/07-app holds nothing: skipped" in capsys.readouterr().out
+
+
+def test_destroy_all_with_nothing_left_asks_nothing(stage: Lab, capsys):
+    for layer in ORDER:
+        (stage.bin_dir / f"07-{layer}.show.out").write_text(json.dumps(EMPTY_STATE))
+    assert destroy_all(stage) == 0
+    assert stage.prompts == []
+    assert tf_steps(stage) == []
+    assert "nothing to destroy in workstream 07" in capsys.readouterr().out
+
+
+def test_destroy_all_with_base_puts_it_last_and_says_it_is_shared(stage: Lab, capsys):
+    stage.answers = ["yes"]
+    assert destroy_all(stage, "--include-base") == 0
+    assert tf_steps(stage) == [
+        *(f"07-{layer} {PLAN}" for layer in ORDER),
+        f"base {PLAN}",
+        *(f"07-{layer} {APPLY}" for layer in ORDER),
+        f"base {APPLY}",
+    ]
+    assert stage.prompts == [
+        "Type yes to destroy these layers and base, which every stage shares: "
+    ]
+    out = capsys.readouterr().out
+    assert "4. deploy/terraform/base  <- base: SHARED by every stage" in out
+    assert "base is kept" not in out
+
+
+def test_destroy_all_failing_on_base_names_its_own_command(stage: Lab, capsys):
+    stage.answers = ["yes"]
+    (stage.bin_dir / "base.apply.exit").write_text("1")
+    assert destroy_all(stage, "--include-base") == 1
+    assert "make tf-destroy WS=base" in capsys.readouterr().err
+
+
+def test_destroy_all_a_failed_plan_asks_nothing_and_destroys_nothing(stage: Lab, capsys):
+    stage.answers = ["yes"]
+    stage.canned("data", "plan", code=1)
+    assert destroy_all(stage) == 1
+    assert stage.prompts == []
+    assert tf_steps(stage) == [f"07-app {PLAN}", f"07-data {PLAN}"]
+    assert "nothing was destroyed" in capsys.readouterr().err
+    assert plans_left(stage) == []
+
+
+@pytest.mark.parametrize("missing", ["backend.hcl", "terraform.tfvars"])
+def test_destroy_all_checks_every_input_before_any_terraform(stage: Lab, capsys, missing: str):
+    (stage.dir("net") / missing).unlink()
+    assert destroy_all(stage) == 1
+    assert f"missing deploy/terraform/07-net/{missing}" in capsys.readouterr().err
+    assert stage.calls() == []
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [["destroy-all"], ["destroy-all", "07", "--include"], ["destroy-all", "07", "base", "x"]],
+)
+def test_destroy_all_bad_arguments(stage: Lab, capsys, argv: list[str]):
+    assert tfl.main(argv, stage.root) == 1
+    assert capsys.readouterr().err.startswith("error: usage: tf_layers.py")
+    assert stage.calls() == []
