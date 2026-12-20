@@ -89,6 +89,9 @@ def _parse(text: str) -> dict[str, Any]:
         if error.msg == "Extra data":
             raise _Refused("text after the JSON object") from None
         raise _Refused(f"not JSON: {error.msg.lower()}") from None
+    except ArithmeticError:
+        # Decimal refuses an exponent beyond its limits, such as 1e9999999999999999999.
+        raise _Refused("a number out of range") from None
     if not isinstance(value, dict):
         raise _Refused(f"not a JSON object: got {_show(value)}")
     return value

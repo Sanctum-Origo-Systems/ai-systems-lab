@@ -88,6 +88,8 @@ NEAR_MISSES = [
     # one number and nothing else
     ("Answer:", "42", 'not one number after Answer: ""'),
     ("Answer: 42 or 43", "42", 'not one number after Answer: "42 or 43"'),
+    ("Answer: ¥42", "42", 'not one number after Answer: "¥42"'),
+    ("Answer: 42 US dollars", "42", 'not one number after Answer: "42 US dollars"'),
     ("Answer: 42 42", "42", "not one number"),
     ("Answer: about 42", "42", "not one number"),
     ("Answer: 42 kites and tails", "42", "not one number"),

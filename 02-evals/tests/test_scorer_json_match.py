@@ -131,6 +131,8 @@ NEAR_MISSES = [
     ({"total": 12}, "[" * 10_000, f"nested deeper than {MAX_DEPTH} levels"),
     ({"total": 12}, "[" * 10_000 + "]" * 10_000, "nested deeper"),
     ({"total": 12}, '{"a":' * 10_000, "nested deeper"),
+    ({"total": 12}, '{"total": 1e9999999999999999999}', "a number out of range"),
+    ({"total": 12}, '{"total": 1e-9999999999999999999}', "a number out of range"),
 ]
 
 
