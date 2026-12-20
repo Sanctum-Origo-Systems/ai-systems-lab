@@ -12,6 +12,9 @@ uv run python -m lab_evals check-cases --complete   # and the set is complete
 It prints the count per split and category, and each split's `dataset_sha256`. On a problem it
 returns 1 and lists every problem, each with its file, line and id. It never quotes a prompt.
 
+`extract.jsonl` in both splits is generated, so it is never edited by hand. Change its templates
+in `lab_evals.templates`, then run `uv run python -m lab_evals generate-cases`.
+
 ## One question
 
 ```json
