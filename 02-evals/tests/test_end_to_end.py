@@ -480,9 +480,18 @@ def make_targets() -> set[str]:
 def readme_code() -> str:
     """The README's code blocks and inline code, where commands are named."""
     text = README.read_text(encoding="utf-8")
-    blocks = re.findall(r"(?ms)^```[a-z]*\n(.*?)^```", text)
-    inline = re.findall(r"`([^`\n]+)`", re.sub(r"(?ms)^```.*?^```", "", text))
+    # Fences may be indented, as in a numbered list.
+    fence = r"(?ms)^[ \t]*```[a-z]*\n(.*?)^[ \t]*```"
+    blocks = re.findall(fence, text)
+    inline = re.findall(r"`([^`\n]+)`", re.sub(fence, "", text))
     return "\n".join([*blocks, *inline])
+
+
+def test_the_readme_code_includes_indented_blocks():
+    # The steps' commands sit in code blocks inside a numbered list.
+    code = readme_code()
+    assert 'make eval-gate ARGS="02-evals/results/<run id>.json --judge-check' in code
+    assert "python -m lab_evals grade-sheet --run 02-evals/results/<run a>.json" in code
 
 
 def test_every_command_the_readme_names_exists():
