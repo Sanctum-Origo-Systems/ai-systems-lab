@@ -410,6 +410,21 @@ above 1, or with questions of another hash. `item_results` holds how many items 
 returned results for, so a shortfall can be seen. The client and the evaluation class are
 passed in, so the sink is tested with a fake and the package stays optional.
 
+```bash
+# From the repository root. [--cases DIR] [--allow-remote] [--again]
+uv run --package lab-evals --extra langfuse python -m lab_evals push 02-evals/results/<run_id>.json
+```
+
+`push` uploads one run file through the sink. It reads `LANGFUSE_BASE_URL` (default
+`http://127.0.0.1:3001`), `LANGFUSE_PUBLIC_KEY` and `LANGFUSE_SECRET_KEY`, prints the URL it
+uploads to, and passes that URL to the client explicitly. Before anything is created it exits 2
+if the URL isn't this machine and `--allow-remote` isn't given, if a key is unset, if the
+`langfuse` extra isn't installed, if an answer has no score, if `samples` isn't 1, if the
+questions in `--cases` hash to something else, if the run was pushed before and `--again` isn't
+given, or if `auth_check` fails. A push in which every answer came back as an item result writes
+the empty file `.pushed/<run_id>`, which git ignores. A shortfall exits 1 and writes no marker. The
+secret key is replaced by `[redacted]` in every message, an SDK error's included.
+
 TODO: what it adds for browsing runs, and how everything works without it.
 
 ## Experiments

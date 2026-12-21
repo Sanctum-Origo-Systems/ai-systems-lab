@@ -242,3 +242,6 @@ crash.log
 # A saved plan (make tf-plan, make tf-destroy-all) can contain sensitive values.
 tfplan
 tfdestroy
+
+# 02-evals: one empty marker per run uploaded to Langfuse from this machine.
+/02-evals/.pushed/
