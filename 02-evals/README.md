@@ -23,6 +23,7 @@ All Python lives in `src/lab_evals/`. `python -m lab_evals <command>` is the onl
 | `compare` | Pairs two runs question by question and decides pass, fail or can't tell |
 | `report` | Turns one or more run files into Markdown tables, one column per run |
 | `grading` | Draws the blind sheet of open answers a person grades by hand, and its key; writes the file the grades are typed into and reads it back into `grades.jsonl` |
+| `judge_check` | Compares the AI judge's scores with the hand grades of the same answers and decides whether the judge is trusted |
 | `langfuse_sink` | Stores a scored run in Langfuse as a dataset and an experiment, without importing `langfuse` |
 | `commands` | The commands, one module each. A new file here is a new command |
 | `templates` | Makes questions from seeded templates, one module per category |
@@ -286,7 +287,8 @@ is read or sent.
 The cost is time: answers are graded one at a time, with up to 3 requests each. In return the
 order is fixed, so a stopped run continues from a known point and a rerun asks nothing twice.
 
-TODO: how it is checked against grades given by hand.
+Its scores count in `gate` only after `judge-check` has compared them with grades a person gave
+by hand to the same answers: see [Checking the judge](#checking-the-judge).
 
 ### The blind grading sheet
 
@@ -398,6 +400,53 @@ changed after the grader has seen the items again. `grade-file` never replaces a
 The trade-off of a file over an interactive session is that nothing stops the grader from
 editing the text, so the import has to check all of it. In return grading needs only an editor,
 can stop and resume anywhere, and the grader can go back and change any grade before round 2.
+
+### Checking the judge
+
+```bash
+uv run python -m lab_evals judge-check DIR --run RUN_FILE --run RUN_FILE ... --out FILE
+```
+
+`judge-check` reads `DIR/sheet.json`, `DIR/key.json` and `DIR/grades.jsonl`, finds the judge's
+score of each item's answer in the runs through the key, writes `FILE` as JSON and prints a
+Markdown summary. The runs are the ones the sheet was drawn from, after `judge` has graded them.
+
+Each item counts once in a 2 by 2 table, the person in rows and the judge in columns, pass first.
+The decision is on Cohen's kappa, agreement beyond what luck would give, not on agreement: a
+judge that always says pass agrees 95% of the time with a person who passes 95 of 100 answers,
+and its kappa is 0. `trusted` is true only if kappa is at least 0.6. With 100 answers kappa's 95%
+range is about ±0.14, so the summary always shows the range beside kappa and says how much lower
+the true value could be. When person and judge put every answer in one same category, kappa is
+undefined, `kappa` is null and `trusted` false: the sheet had no failures to find.
+
+```json
+{"schema": 1, "sheet_id": "...", "judge": "judge@example/rev1/r2", "items": 100,
+ "table": [[45, 5], [10, 40]], "agreement": 0.85, "kappa": 0.7, "kappa_low": 0.56,
+ "kappa_high": 0.84, "bar": 0.6, "trusted": true, "self": null,
+ "by_model": [{"setup": "...", "items": 50, "agreement": 0.86}],
+ "by_length": [{"third": "shortest", "items": 33, "judge_pass_rate": 0.58, "person_pass_rate": 0.52}],
+ "judge_too_kind": ["004", "..."], "judge_too_strict": ["017", "..."]}
+```
+
+- `self` holds the same numbers for the person's round 1 against their round 2, on round 2's
+  30 items, or null without round 2. It is the ceiling: no judge can be expected to agree with
+  the person more than the person agrees with themselves. The bar stays 0.6 whatever it is, but
+  when the person's own kappa is below 0.6 the summary says the rules are unclear and need
+  rewriting before any judge can pass.
+- `by_model` gives agreement and count per setup, so a judge that agrees only with one model's
+  style shows.
+- `by_length` cuts the answers into thirds by the rank of their length in characters, equal
+  lengths in item order, and gives the judge's and the person's pass rate in each. A judge that
+  passes long answers more often than the person does shows there.
+- `judge_too_kind` and `judge_too_strict` are the item numbers the judge passed and the person
+  failed, and the other way round: the answers to read when rewriting the judge's instructions.
+
+The last grade for an item and round counts. Round 1 must be complete, and round 2, if it has
+any grade, too. Every item needs a score from the AI judge, all under one judge name. Otherwise
+the command exits 2, naming the items or the judges, and writes nothing. It never replaces an
+existing `FILE`. The output holds counts, rates and item numbers only, never a question, an
+answer or a note, so it can be committed. It exits 0 whether or not the judge is trusted: both
+are results. `gate --judge-check FILE` reads `judge` and `trusted`.
 
 ## Comparing two runs
 
