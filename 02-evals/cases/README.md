@@ -64,5 +64,10 @@ line, one final newline, replaced in one step.
 | unanswerable | 30 | 8 |
 | open | 100 | 25 |
 
+Every open question has `max_tokens` 1024. At 512, a 9B model hit the limit on half of its open
+answers, and a cut-off answer fails on its length, not its content. 1024 roughly doubles the time
+per open answer, and the 125 open questions still take only a few minutes. The report's
+`cut off at max_tokens` row counts, per run, the answers that stopped at the limit.
+
 `--complete` requires exactly these counts. Without it, missing questions are not a problem,
 so the set can grow one file at a time.

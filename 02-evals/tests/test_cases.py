@@ -658,3 +658,12 @@ def test_the_repositorys_own_cases_have_no_problem(capsys):
         load_cases(CASES_ROOT, split, scorers)
 
     assert main(["check-cases"]) == 0
+
+
+def test_every_open_question_in_the_repository_has_1024_tokens():
+    # At 512, half of a 9B model's open answers were cut off and failed on length alone.
+    scorers = load_scorers()
+    for split in ("dev", "test"):
+        open_cases = [c for c in load_cases(CASES_ROOT, split, scorers) if c.category == "open"]
+        assert open_cases
+        assert {case.max_tokens for case in open_cases} == {1024}
