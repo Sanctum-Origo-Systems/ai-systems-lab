@@ -65,6 +65,17 @@ short invented lists, so the texts vary in their numbers, dates and order of nam
 their wording. That is the trade-off: answers are exact and the set can be regenerated, but a
 model that learns the six layouts has learnt most of the category.
 
+`math` has six kinds of word problem of two to four steps: prices with a percentage off, a trip
+of two legs with a stop, scaling a recipe, stock sold and delivered, a bill with a tip shared
+evenly, and the area of a floor less a cupboard. Each is graded by `number_match` with tolerance
+0 and asks for a last line `Answer: <number>`. The prompt states the unit, and times are asked
+in minutes. Every text holds one number the answer doesn't need, such as the size of the fuel
+tank, so adding up every number in sight fails. The answer is computed in `Decimal`, and a
+template draws again until every step was exact, the answer has at most two decimals and is
+above 0, and it isn't one of the numbers in the prompt, so copying a number never passes and no
+question needs a rounding rule. The cost is the same as for `extract`: six fixed wordings, so
+the set tests arithmetic on new numbers more than reading new kinds of text.
+
 TODO: what the questions don't cover.
 
 ## Asking and scoring
