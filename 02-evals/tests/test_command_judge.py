@@ -1,10 +1,9 @@
 """``judge``: grade the open answers of a run file through a fake chat model.
 
-The chat model is an ``httpx.MockTransport`` and the rng is seeded, so no test opens a socket.
+The chat model is an ``httpx.MockTransport``, so no test opens a socket.
 """
 
 import json
-import random
 import re
 
 import httpx
@@ -17,7 +16,7 @@ from lab_evals.runfile import FileSink, load_run
 from lab_evals.types import Answer, Case, Run, RunInfo, Score
 
 RUN_ID = "20260304T050607Z-small-model-16bit"
-JUDGE_NAME = "judge@example:7b/6f0a1c2d/r1"
+JUDGE_NAME = "judge@example:7b/6f0a1c2d/r2"
 OPEN_COUNT = 25
 
 
@@ -138,7 +137,7 @@ def invoke(lab, *extra, model=None, revision="6f0a1c2d", path=None):
     argv = ["judge", str(path or run_file), "--cases", str(root), "--model", "example:7b"]
     argv += ["--revision", revision, *extra]
     args = build_parser().parse_args(argv)
-    env = Environment(transport=(model or ChatModel()).transport, rng=random.Random(3))
+    env = Environment(transport=(model or ChatModel()).transport)
     return run(args, env)
 
 
@@ -210,7 +209,7 @@ def test_another_revision_grades_everything_again_and_replaces_the_scores(lab):
     assert code == 0
     assert other.graded() == list(range(1, OPEN_COUNT + 1))
     assert judge_scores(lab[1]) == {}
-    assert len(judge_scores(lab[1], "judge@example:7b/9b8c7d6e/r1")) == OPEN_COUNT
+    assert len(judge_scores(lab[1], "judge@example:7b/9b8c7d6e/r2")) == OPEN_COUNT
     assert tuple(s for s in load_run(lab[1]).scores if s.case_id.startswith("extract")) == (
         CODE_SCORES
     )
@@ -265,11 +264,18 @@ def test_an_interrupted_run_keeps_every_tenth_verdict_and_continues(lab):
     assert len(judge_scores(lab[1])) == OPEN_COUNT
 
 
-def test_a_score_from_another_judge_is_replaced(lab, tmp_path):
+@pytest.mark.parametrize(
+    "scorer",
+    # The same model and revision under rubric 1, whose markers held a random token, is
+    # another judge too.
+    ["judge@example:3b/0000aaaa/r2", "judge@example:7b/6f0a1c2d/r1"],
+    ids=["another model", "an older rubric"],
+)
+def test_a_score_from_another_judge_is_replaced(lab, tmp_path, scorer):
     old = Score(
         case_id="open-dev-003",
         sample=0,
-        scorer="judge@example:3b/0000aaaa/r1",
+        scorer=scorer,
         passed=True,
         reason="Old judge.",
     )
