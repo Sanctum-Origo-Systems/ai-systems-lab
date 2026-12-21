@@ -31,6 +31,12 @@ select = ["E", "F", "W", "I", "B", "UP"]
 
 [tool.pytest.ini_options]
 addopts = "--import-mode=importlib -m 'not gpu and not aws'"
+# Remove a test's tmp_path when it passes, and a session's folder when the session passes.
+# The default keeps every test's folder of the last 3 sessions; with mutation runs (one session
+# per mutant) that filled /tmp. Count 1, not 0: at 0 pytest doesn't lock a running session's
+# folder, so two sessions at once could delete each other's.
+tmp_path_retention_policy = "failed"
+tmp_path_retention_count = 1
 testpaths = ["lib/tests", "01-inference-serving/tests", "02-evals/tests", "scripts/tests", "deploy/lambda/ttl_alert/tests", "deploy/terraform/modules/ttl-alert/tests", "deploy/terraform/tests"]       # add each workstream's tests/ when it starts
 markers = [
   "gpu: needs the 4090 and a running model server (run by hand)",
