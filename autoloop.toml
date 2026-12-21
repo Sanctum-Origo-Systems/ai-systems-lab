@@ -10,6 +10,7 @@ impl_timeout = 900       # size the tasks (11.7) before raising this.
 triage_timeout = 90
 test_timeout = 300       # init writes 120; verify.sh does more than pytest, and the mutation gate runs it twice
 spec_truncation = 16000  # default 4000 cuts off our issue bodies (01 issues run 4-6k chars plus comments)
+diff_truncation = 64000  # default 8000 showed the in-build review a fraction of recent PRs (29-61k chars)
 
 pr_reviewer = "andywidjaja"
 
