@@ -22,7 +22,7 @@ All Python lives in `src/lab_evals/`. `python -m lab_evals <command>` is the onl
 | `stats` | McNemar's exact test, the paired-difference and Wilson intervals, and Cohen's kappa |
 | `compare` | Pairs two runs question by question and decides pass, fail or can't tell |
 | `report` | Turns one or more run files into Markdown tables, one column per run |
-| `grading` | Draws the blind sheet of open answers a person grades by hand, and its key |
+| `grading` | Draws the blind sheet of open answers a person grades by hand, and its key; writes the file the grades are typed into and reads it back into `grades.jsonl` |
 | `langfuse_sink` | Stores a scored run in Langfuse as a dataset and an experiment, without importing `langfuse` |
 | `commands` | The commands, one module each. A new file here is a new command |
 | `templates` | Makes questions from seeded templates, one module per category |
@@ -330,6 +330,74 @@ The trade-off of drawing in order is that it is greedy. When setups failed on di
 questions, an earlier setup can take a question a later one needed, and the command refuses a
 count that some other assignment could just have reached. With answers that rarely fail the
 margin is large: 125 open questions give a 100-item sheet from two or three setups.
+
+### Grading in a file
+
+The grader gets one text file with every answer, types a grade under each in any editor, in as
+many sittings as they like, and imports it.
+
+```bash
+uv run python -m lab_evals grade-file DIR [--round 1|2]
+uv run python -m lab_evals grade-import DIR [--round 1|2]
+```
+
+`grade-file` reads `DIR/sheet.json` and writes `DIR/grading-round-1.md` (or `-2.md`). Each item
+is a heading, the question, the rule and the answer, and an empty grade line:
+
+```
+## 012 of 100
+
+Question
+> Summarize this refund policy in two sentences for a customer. ...
+
+Rule
+> It must mention the 30-day limit and invent nothing.
+
+Answer
+> You can return the lamp within 30 days ...
+
+Grade 012: f invents a delivery fee
+```
+
+A grade is `p`, `pass`, `f` or `fail`, in any case, then an optional note on the same line.
+Anything else is refused: a grade is never guessed. An empty grade means not graded yet, and is
+never counted as a pass or a fail.
+
+`grade-import` adds the grades to `DIR/grades.jsonl`, one line per grade, and prints how many
+items are graded and which numbers are still empty. It never prints how many passed, which
+could sway the grader. Only new or changed grades are added, with `at` the time of the import,
+so importing the same file again adds nothing and leaves the file byte for byte the same. A
+changed grade is a new line; the last line for an item and round counts, and no line is ever
+edited. Emptying a grade that was imported is an error.
+
+```json
+{"sheet_id": "...", "item": "012", "round": 1, "passed": false, "note": "invents a delivery fee", "at": "2027-01-04T19:30:00Z"}
+```
+
+The import builds the file again from `sheet.json` and compares every line except what follows
+`Grade NNN:`. Windows line endings, spaces at line ends, a byte order mark and a missing last
+newline don't count; any other difference, such as an edited answer, a deleted item or two
+swapped items, is refused and names the item. Every line of a question, rule or answer starts
+with `> `, so an answer that contains `Grade 013: p` or a heading is quoted text, never a grade.
+Control characters other than newline and tab, and the Unicode characters that reorder text, are
+removed before the text goes in.
+
+The import is all or nothing. If any line is wrong it names every problem with its item number,
+exits 2 and writes nothing. A `grades.jsonl` with another `sheet_id`, an unknown item or a broken
+line also exits 2 and changes nothing. The new file is written beside the old one, flushed and
+renamed over it, so a crash can't leave half an import. Neither command opens `key.json`.
+
+**Round 2** measures how well the grader agrees with themselves, which bounds how well a judge
+can be expected to agree with them. It shows 30 items drawn with `random.Random(sheet_id)`, so
+always the same 30, in a new order and with their own numbers. It opens once every item has a
+round 1 grade and 7 full days have passed since the last round 1 line; before that `grade-file`
+says when it opens, exits 2 and writes nothing. The round 2 file never shows a first grade or
+that one exists. Once it exists, round 1 can't be imported again, so round 1 grades can't be
+changed after the grader has seen the items again. `grade-file` never replaces a file.
+
+The trade-off of a file over an interactive session is that nothing stops the grader from
+editing the text, so the import has to check all of it. In return grading needs only an editor,
+can stop and resume anywhere, and the grader can go back and change any grade before round 2.
 
 ## Comparing two runs
 
