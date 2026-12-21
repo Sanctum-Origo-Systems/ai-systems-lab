@@ -9,6 +9,7 @@ import io
 import json
 import os
 import re
+from datetime import timedelta, timezone
 
 import pytest
 from lab_evals.__main__ import main
@@ -264,8 +265,20 @@ def test_a_file_saved_with_windows_line_endings_imports_normally(grading):
         (lambda sheet: {"sheet_id": "0" * 16, "item": "001"}, "is not the sheet's"),
         (lambda sheet: {"sheet_id": sheet.sheet_id, "item": "009"}, "'009' is not on the sheet"),
         (lambda sheet: None, "invalid JSON"),
+        (lambda sheet: {"round": True}, "round must be 1 or 2"),
+        (lambda sheet: {"passed": 1}, "passed must be true or false"),
+        (lambda sheet: {"at": "2027-01-04 19:30"}, "is not a time"),
+        (lambda sheet: {"extra": "x"}, "unknown field extra"),
     ],
-    ids=["other sheet", "unknown item", "broken line"],
+    ids=[
+        "other sheet",
+        "unknown item",
+        "broken line",
+        "round true",
+        "passed 1",
+        "bad time",
+        "extra",
+    ],
 )
 def test_a_bad_grades_file_exits_2_and_changes_nothing(grading, line, message):
     sheet = grading.make(5)
@@ -290,6 +303,30 @@ def test_a_bad_grades_file_exits_2_and_changes_nothing(grading, line, message):
     assert "line 2" in err and message in err
     assert grading.grades_path().read_bytes() == before
     assert grading.run("grade-file", "--round", "2")[0] == 2
+
+
+def test_a_grades_file_without_its_last_newline_keeps_its_lines(grading):
+    grading.make(3)
+    grading.run("grade-file")
+    grading.fill({"001": "p"})
+    grading.run("grade-import")
+    old = grading.grades_path().read_bytes().removesuffix(b"\n")
+    grading.grades_path().write_bytes(old)
+    grading.fill({"002": "f"})
+
+    assert grading.run("grade-import")[0] == 0
+    assert grading.grades_path().read_bytes().startswith(old + b"\n")
+    assert [line["item"] for line in grading.grades()] == ["001", "002"]
+
+
+def test_the_import_time_is_written_in_utc(grading):
+    grading.make(3)
+    grading.run("grade-file")
+    grading.fill({"001": "p"})
+    grading.clock.moment = grading.clock.moment.astimezone(timezone(timedelta(hours=2)))
+
+    assert grading.run("grade-import")[0] == 0
+    assert grading.grades()[0]["at"] == "2027-01-04T19:30:00Z"
 
 
 def test_a_failed_write_leaves_the_grades_file_as_it_was(grading, monkeypatch):

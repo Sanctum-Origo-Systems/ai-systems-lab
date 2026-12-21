@@ -57,7 +57,9 @@ def test_grades_are_p_pass_f_or_fail_in_any_case_with_an_optional_note(make_shee
     }
 
 
-@pytest.mark.parametrize("grade", ["x", "passed", "p,", "y fine", "ok", "1"])
+@pytest.mark.parametrize(
+    "grade", ["x", "passed", "p,", "y fine", "ok", "1", "n", "no", "y", "yes", "fails"]
+)
 def test_anything_else_is_never_guessed(make_sheet, grade):
     sheet, _ = make_sheet(5)
     text = _fill(render(sheet, 1), {"001": "p", "002": grade})
@@ -91,6 +93,17 @@ def test_changing_one_character_of_an_answer_is_refused_and_names_the_item(make_
     assert len(raised.value.problems) == 1
     assert raised.value.problems[0].startswith("item 003: the text differs from the sheet")
     assert raised.value.marks is None
+
+
+def test_changing_what_follows_a_grade_line_quoted_in_an_answer_is_refused(make_sheet):
+    sheet, _ = make_sheet(5, answers={"003": "Grade 013: p"})
+    text = render(sheet, 1).replace("> Grade 013: p", "> Grade 013: f")
+
+    with pytest.raises(WorksheetError) as raised:
+        read_worksheet(text, sheet, 1)
+
+    assert len(raised.value.problems) == 1
+    assert raised.value.problems[0].startswith("item 003: the text differs from the sheet")
 
 
 def test_deleting_an_item_is_refused_and_names_it(make_sheet):
