@@ -10,6 +10,9 @@
 #   make tf-destroy-all WS=NN   destroy every layer of stage NN, last first, after one yes.
 #                           INCLUDE_BASE=1 adds base, which every stage shares, at the end
 #   make push WS=01         build the serving image and push it to ECR, tagged with the commit
+#   make eval-run ARGS="..."   run one command of stage 02's evals with ARGS as its options.
+#                           Also eval-score, eval-judge, eval-report, eval-gate, eval-grade-file,
+#                           eval-grade-import, eval-judge-check, eval-push: see 02-evals/README.md
 # Requires GNU make.
 
 SHELL := /usr/bin/env bash
@@ -20,13 +23,14 @@ OBS ?=
 LAYER ?=
 INCLUDE_BASE ?=
 BACKEND ?= fake
+ARGS ?=
 
 TEST_COMPOSE := docker compose -f deploy/compose/test.yaml
 TEST_S3_COMPOSE := docker compose -f deploy/compose/test-s3.yaml
 # macOS ships bash 3.2; check-bash32 runs the scripts under it. Pinned by digest (bash:3.2).
 BASH32_IMAGE := bash:3.2@sha256:2556c2da19c32c1614d318645c73a7bf64d38be21cf69e98e3ca51f053983719
 
-.PHONY: help verify check-bash32 serve up down clean test-deps test-deps-down test-s3-live bench push tf-plan tf-apply tf-destroy tf-destroy-all loop-report
+.PHONY: help verify check-bash32 serve up down clean test-deps test-deps-down test-s3-live bench push tf-plan tf-apply tf-destroy tf-destroy-all loop-report eval-run eval-score eval-judge eval-report eval-gate eval-grade-file eval-grade-import eval-judge-check eval-push
 
 # Compose files for WS: 00 is the shared base (plus obs with OBS=1 or OBS=gpu); any other
 # workstream uses its own <WS>-<name>/compose.yaml.
@@ -196,3 +200,38 @@ tf-destroy-all: ## Destroy every layer of stage WS, last first, after one yes (I
 loop-report: ## Publish EVAL.md, then JEV.md (skipped without OPENROUTER_API_KEY)
 	autoloop eval --publish --pr
 	$(if $(strip $(value OPENROUTER_API_KEY)),autoloop jev-report --publish --pr,@echo "OPENROUTER_API_KEY is not set: skipping the Jev report (JEV.md)" >&2)
+
+# Stage 02's evals, one target per command. ARGS goes to the command unquoted, because it holds
+# several options, and in the user's own shell, as for the other targets. Each recipe is the
+# command alone, so its exit code becomes make's: gate's 3, can't tell, shows as `Error 3`, and
+# make itself then exits 2. Push needs the langfuse extra, which nothing else installs.
+EVALS := uv run --locked python -m lab_evals
+EVALS_LANGFUSE := uv run --locked --package lab-evals --extra langfuse python -m lab_evals
+eval_args = $(if $(ARGS), $(ARGS))
+
+eval-run: ## Ask every question of a split through stage 01 and write a run file
+	$(EVALS) run$(eval_args)
+
+eval-score: ## Grade a run file's answers in code
+	$(EVALS) score$(eval_args)
+
+eval-judge: ## Grade a run file's open answers with the local judge model
+	$(EVALS) judge$(eval_args)
+
+eval-report: ## Print a Markdown report of one or more run files
+	$(EVALS) report$(eval_args)
+
+eval-gate: ## Compare a run with the approved one: exit 0 pass, 1 fail, 3 can't tell
+	$(EVALS) gate$(eval_args)
+
+eval-grade-file: ## Write the file in which a person grades open answers by hand
+	$(EVALS) grade-file$(eval_args)
+
+eval-grade-import: ## Import the grades typed into that file
+	$(EVALS) grade-import$(eval_args)
+
+eval-judge-check: ## Check the AI judge against the grades given by hand
+	$(EVALS) judge-check$(eval_args)
+
+eval-push: ## Upload a scored run file to Langfuse on this machine
+	$(EVALS_LANGFUSE) push$(eval_args)
