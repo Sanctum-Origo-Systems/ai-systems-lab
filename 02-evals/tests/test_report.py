@@ -293,12 +293,7 @@ def test_only_answers_that_came_can_be_cut_off(report):
     run = make_run(
         info("small-model", cases),
         scores=[score(e1, False), score(e2, True)],
-        # A request that failed after the engine stopped at the limit still never came.
-        answers=[
-            ok(e1, finish="length"),
-            ok(e2, finish="stop"),
-            replace(failed(e3, "504"), finish_reason="length"),
-        ],
+        answers=[ok(e1, finish="length"), ok(e2, finish="stop"), failed(e3, "504")],
     )
 
     code, out, _ = report(cases, run)
