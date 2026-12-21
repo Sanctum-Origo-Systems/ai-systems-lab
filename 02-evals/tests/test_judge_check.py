@@ -155,9 +155,9 @@ class Bench:
         self.grade(2, {item: passed(item) for item in drawn}, at="2027-01-12T19:30:00Z")
         return drawn
 
-    def run(self) -> tuple[int, str, str]:
+    def run(self, run_ids: tuple[str, ...] = (ALPHA, BETA)) -> tuple[int, str, str]:
         argv = ["judge-check", str(self.directory), "--out", str(self.out)]
-        for run_id in (ALPHA, BETA):
+        for run_id in run_ids:
             argv += ["--run", str(self.root / "results" / f"{run_id}.json")]
         code = main(argv)
         captured = self._capsys.readouterr()
@@ -265,6 +265,17 @@ def test_the_file_has_the_fields_the_gate_reads_and_no_text(bench):
     assert "Brightwick" not in text
 
 
+def test_a_kappa_of_exactly_the_bar_is_trusted(bench):
+    # 40, 10 / 10, 40: agreement 0.8 against 0.5 by luck, so kappa is exactly 0.6.
+    bench.make(*table_grades(40, 10, 10, 40))
+    code, out, _ = bench.run()
+    assert code == 0
+    result = bench.result()
+    assert result["kappa"] == pytest.approx(0.6)
+    assert result["trusted"] is True
+    assert "**Trusted: yes.**" in out
+
+
 def test_without_round_2_self_is_null(bench):
     bench.make(*table_grades(45, 5, 10, 40))
     code, out, _ = bench.run()
@@ -288,6 +299,45 @@ def test_round_2_compares_the_person_with_their_own_round_1(bench):
     assert own["agreement"] == pytest.approx(29 / 30)
     assert own["table"][0][1] + own["table"][1][0] == 1
     assert "The person against themselves, the ceiling: 30 answers graded twice" in out
+    assert "the rules are unclear" not in out
+
+
+def test_self_is_round_1_in_rows_and_round_2_in_columns_not_the_judge(bench):
+    # The judge disagrees with the person everywhere, so self can only be right if it ignores
+    # the judge. One item that passed in round 1 fails in round 2: row pass, column fail.
+    person, _ = table_grades(45, 5, 10, 40)
+    bench.make(person, [not passed for passed in person])
+    first = {number(index): passed for index, passed in enumerate(person, start=1)}
+    drawn = [item.item for item in round_items(bench.sheet, 2)]
+    flipped = next(item for item in drawn if first[item])
+    bench.grade(
+        2,
+        {item: (not first[item]) if item == flipped else first[item] for item in drawn},
+        at="2027-01-12T19:30:00Z",
+    )
+    code, _, _ = bench.run()
+    assert code == 0
+    own = bench.result()["self"]
+    assert own["agreement"] == pytest.approx(29 / 30)
+    assert own["table"][0][1] == 1
+    assert own["table"][1][0] == 0
+
+
+def test_a_person_at_exactly_the_bar_with_themselves_is_not_told_the_rules_are_unclear(bench):
+    bench.make(*table_grades(45, 5, 10, 40))
+    drawn = [item.item for item in round_items(bench.sheet, 2)]
+    # A later round 1 line counts: 15 passes and 15 failures among the drawn items.
+    bench.grade(
+        1, {item: index < 15 for index, item in enumerate(drawn)}, at="2027-01-05T19:30:00Z"
+    )
+    # Round 2: 12, 3 / 3, 12. Agreement 0.8 against 0.5 by luck, so kappa is exactly 0.6.
+    second = {item: index < 12 or 15 <= index < 18 for index, item in enumerate(drawn)}
+    bench.grade(2, second, at="2027-01-12T19:30:00Z")
+    code, out, _ = bench.run()
+    assert code == 0
+    own = bench.result()["self"]
+    assert own["table"] == [[12, 3], [3, 12]]
+    assert own["kappa"] == pytest.approx(0.6)
     assert "the rules are unclear" not in out
 
 
@@ -347,13 +397,23 @@ def test_by_length_cuts_thirds_by_the_rank_of_the_answer_length(bench):
 def test_by_length_breaks_ties_by_item_number(bench):
     # All 7 answers are equally long, so the rank is the item order. The cuts are 7/3 and 14/3,
     # rounded: 001-002, 003-005 and 006-007.
-    person = [True, True, False, False, False, True, True]
+    # Not symmetric, so ranking ties backwards gives other rates.
+    person = [True, True, False, False, False, False, True]
     judge = [True] * 7
     bench.make(person, judge, answers={number(i): "Same length." for i in range(1, 8)})
     assert bench.run()[0] == 0
     thirds = bench.result()["by_length"]
     assert [third["items"] for third in thirds] == [2, 3, 2]
-    assert [third["person_pass_rate"] for third in thirds] == [1.0, 0.0, 1.0]
+    assert [third["person_pass_rate"] for third in thirds] == [1.0, 0.0, 0.5]
+
+
+def test_by_length_counts_characters_not_bytes(bench):
+    # 3 characters, 5 characters in 10 bytes, 7 characters: by bytes the accented one is longest.
+    answers = {number(1): "Oui", number(2): "Ééééé", number(3): "Bonjour"}
+    bench.make([False, True, False], [True, True, True], answers=answers)
+    assert bench.run()[0] == 0
+    thirds = bench.result()["by_length"]
+    assert [third["person_pass_rate"] for third in thirds] == [0.0, 1.0, 0.0]
 
 
 @pytest.mark.parametrize(
@@ -394,6 +454,24 @@ def test_input_that_cant_be_checked_exits_2_and_writes_nothing(bench, setup, mes
     assert err.startswith("judge-check: ")
     assert message in err
     assert len(err.strip().splitlines()) == 1
+    assert not bench.out.exists()
+
+
+@pytest.mark.parametrize(
+    ("run_ids", "message"),
+    [
+        pytest.param(
+            (ALPHA,), f"the key names runs that weren't given with --run: {BETA}", id="missing"
+        ),
+        pytest.param((ALPHA, BETA, ALPHA), f"run {ALPHA} is given twice", id="twice"),
+    ],
+)
+def test_the_runs_must_be_the_keys_runs_each_once(bench, run_ids, message):
+    bench.make(*table_grades(45, 5, 10, 40))
+    code, out, err = bench.run(run_ids)
+    assert code == 2
+    assert out == ""
+    assert message in err
     assert not bench.out.exists()
 
 
