@@ -12,10 +12,9 @@ some got none, after saving the others; 2, before any request, for input that is
 
 import argparse
 import asyncio
-import random
 import sys
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 
 import httpx
@@ -38,7 +37,6 @@ class Environment:
 
     transport: httpx.AsyncBaseTransport | None = None
     """None for a real network connection."""
-    rng: random.Random = field(default_factory=random.Random)
 
 
 def register(subparsers: argparse._SubParsersAction) -> None:
@@ -129,7 +127,7 @@ def _run(args: argparse.Namespace, env: Environment) -> int:
         async with httpx.AsyncClient(
             transport=env.transport, timeout=TIMEOUT, trust_env=False
         ) as http:
-            judge = ChatJudge(args.url, http, model=args.model, revision=args.revision, rng=env.rng)
+            judge = ChatJudge(args.url, http, model=args.model, revision=args.revision)
             for answer in chosen:
                 try:
                     score = await judge.grade(cases[answer.case_id], answer)
