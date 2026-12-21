@@ -3,8 +3,9 @@
 Repeatable tests of how good a model's answers are. The question this workstream answers:
 did a change make the answers better or worse, or can't we tell?
 
-Status: skeleton. The sections marked TODO are written once the parts they describe exist.
-Measured numbers go in [RESULTS.md](RESULTS.md).
+Status: in progress. Every step works and is tested as one chain, offline, against stage 01's
+real admission service in front of a scripted engine (`tests/test_end_to_end.py`). No run has
+been measured yet. Measured numbers go in [RESULTS.md](RESULTS.md), by hand.
 
 ## Layout
 
@@ -30,6 +31,148 @@ All Python lives in `src/lab_evals/`. `python -m lab_evals <command>` is the onl
 | `scorers` | The scorers that grade answers in code, one module each |
 
 Tests live in `tests/` and run offline, without a model.
+
+## Run it
+
+An eval is a chain of steps over one file per run: ask the model under test, grade the answers
+in code, grade the open answers with an AI judge, then report and decide. Each step is one
+command, and each has a make target that runs it from the repository root:
+
+| Target | Runs | Needs |
+|---|---|---|
+| `make eval-run ARGS="..."` | `python -m lab_evals run` | stage 01 serving the model under test |
+| `make eval-score ARGS="..."` | `python -m lab_evals score` | nothing |
+| `make eval-judge ARGS="..."` | `python -m lab_evals judge` | the judge's model on this machine |
+| `make eval-grade-file ARGS="..."` | `python -m lab_evals grade-file` | a sheet from `grade-sheet` |
+| `make eval-grade-import ARGS="..."` | `python -m lab_evals grade-import` | the grades, typed in by a person |
+| `make eval-judge-check ARGS="..."` | `python -m lab_evals judge-check` | judged runs and the hand grades |
+| `make eval-report ARGS="..."` | `python -m lab_evals report` | scored runs |
+| `make eval-gate ARGS="..."` | `python -m lab_evals gate` | scored `test` runs |
+| `make eval-push ARGS="..."` | `python -m lab_evals push` | Langfuse, see [Langfuse](#langfuse) |
+
+`ARGS` holds the command's options and goes to it unquoted, because it holds several, so it is
+read by your own shell as for any other command. Every target runs
+`uv run --locked python -m lab_evals <command> $(ARGS)`. `eval-push` adds
+`--package lab-evals --extra langfuse`, because only it needs the Langfuse SDK.
+
+### One GPU, two models
+
+The model under test and the judge's model don't both fit on this machine's one GPU: stage 01's
+model alone takes three quarters of its memory at 16-bit. So asking and judging are separate
+steps over the run file, with the engine stopped in between, and scoring in code, which needs no
+model, runs in the gap. The cost is that a run takes two model loads and a person to switch
+them. In return each model gets the whole card, and the judge can be changed and run again over
+old answers without asking the model under test again.
+
+### Temperature 0
+
+The admission API takes a prompt and `max_tokens` only, with no sampling settings, so the engine
+must be started with them. Greedy decoding makes two runs of one setup as close as the engine
+allows, so a difference between two setups is the change, not the dice. Start stage 01 with the
+model under test like this:
+
+```bash
+LAB_ENGINE_EXTRA_ARGS="$(sed -n 's/^LAB_ENGINE_EXTRA_ARGS=//p' .env) --override-generation-config.temperature=0" \
+  make up WS=01 BACKEND=gpu
+```
+
+A variable in the shell wins over `.env`, so the command reads what `.env` already sets and adds
+the temperature after it, rather than replacing it. The
+service can't report what the engine uses, so `run` records `--sampling temperature=0` as given.
+
+### The steps, in order
+
+From the repository root, with `.env` set up as for stage 01:
+
+1. Start the engine with the model under test, at temperature 0, as above.
+2. Ask every question of the `test` split. It prints the run file's path:
+
+   ```bash
+   make eval-run ARGS="--split test --label small-model-16bit --model example/tiny-model \
+     --model-revision rev-0001 --quantization 16bit --engine vllm --engine-version 0.0.0 \
+     --sampling temperature=0"
+   ```
+
+3. Stop the engine, which frees the GPU: `make down WS=01`.
+4. Grade the answers in code: `make eval-score ARGS="02-evals/results/<run id>.json"`.
+5. Start the judge's model on this machine, behind an OpenAI-style chat API on
+   `127.0.0.1:11434`, such as Ollama's default, and grade the open answers:
+
+   ```bash
+   make eval-judge ARGS="02-evals/results/<run id>.json --model example:7b --revision 6f0a1c2d"
+   ```
+
+6. Once per judge, check it against a person, from runs of at least two setups:
+
+   ```bash
+   uv run python -m lab_evals grade-sheet --run 02-evals/results/<run a>.json \
+     --run 02-evals/results/<run b>.json --out 02-evals/grading --exclude 02-evals/cases/judge-tuning.txt
+   make eval-grade-file ARGS="02-evals/grading"        # then type a grade under every answer
+   make eval-grade-import ARGS="02-evals/grading"
+   make eval-judge-check ARGS="02-evals/grading --run 02-evals/results/<run a>.json \
+     --run 02-evals/results/<run b>.json --out 02-evals/grading/judge-check.json"
+   ```
+
+7. Report on any runs of the same questions: `make eval-report ARGS="<run file> <run file>"`.
+8. Decide against the approved run:
+
+   ```bash
+   make eval-gate ARGS="02-evals/results/<run id>.json --judge-check 02-evals/grading/judge-check.json"
+   ```
+
+9. Optionally store the run in Langfuse, started with `make up WS=02`:
+   `make eval-push ARGS="02-evals/results/<run id>.json"`.
+
+Steps 4 and 6 to 9 need no model, and any step after 2 can be run again on the same file.
+
+### The gate's three results
+
+`gate` prints `pass`, `fail` or `can't tell`, and exits 0, 1 or 3. 2 is input it can't
+compare. **Can't tell** is a result, not an error: the interval allows a drop of 5 points or
+more, but the difference could be luck, so more questions or a person must decide. Through
+make, the code stays visible but changes form: for any code but 0, make reports
+`make: *** [Makefile:...: eval-gate] Error 3` (or `Error 1`, `Error 2`) and itself exits 2. A
+script that must tell the three apart runs `uv run python -m lab_evals gate` directly. The rules
+are in [Comparing two runs](#comparing-two-runs).
+
+`baseline.json` names the approved run. Changing it approves a new baseline, so it changes only
+in a reviewed commit, with the reason in its `reason` field. No command writes it.
+
+### On AWS
+
+The same commands ask stage 01 on AWS. Open the SSM tunnel of
+[AWS-RUN.md](../01-inference-serving/AWS-RUN.md) step R1.5, which ends on `127.0.0.1:8080`,
+`run`'s default `--url`, and run step 2 as above. Stage 02 adds no Terraform. Only answering
+happens there; scoring and judging run on this machine, after the tunnel is closed. The run file
+records the backend that answered, `vllm` or `bedrock`, and a Bedrock run is never compared with
+a GPU run: it has another model and the provider's own sampling.
+
+### What the numbers mean
+
+- **A pass rate** is the share of questions whose answer passed its one check, with its 95%
+  Wilson range. It says how often this setup gets these questions right. It doesn't say how good
+  the model is in general: the questions are made up and narrow, see
+  [What the questions don't cover](#what-the-questions-dont-cover).
+- **Code-graded and judge-graded rates** are shown apart and never added. A code grade is exact.
+  A judge grade is as good as the judge's agreement with a person, which `judge-check` measures.
+- **A failed request** counts as a failed answer. A pass rate is what a user would get, so an
+  overloaded service doesn't score better by dropping the hard questions.
+- **Gained and lost** count questions that changed between two runs. Their difference over the
+  questions is the change in pass rate. The 95% interval around it, not the difference alone,
+  decides, because answers move a little between runs even at temperature 0.
+- **Kappa** is the judge's agreement with a person beyond luck. It doesn't say the judge is
+  right, only that it grades as the person did, on a sample of 100 answers.
+
+### Trade-offs
+
+- **One file per run, many steps.** A step can be redone without the others, and the file is
+  the record. The price is that the steps must be run in order by hand.
+- **Strict scorers.** A right answer in the wrong format fails, so a scorer never passes a wrong
+  one. The pass rate measures following the format as well as being right.
+- **A judge that has to earn its place.** Open questions count only after `judge-check` trusts
+  the judge, which costs a person grading 100 answers once per judge.
+- **A gate that can say can't tell.** It never calls luck a loss or a gain, so on a small set it
+  often says neither.
 
 ## Test set
 
@@ -88,7 +231,18 @@ above 0, and it isn't one of the numbers in the prompt, so copying a number neve
 question needs a rounding rule. The cost is the same as for `extract`: six fixed wordings, so
 the set tests arithmetic on new numbers more than reading new kinds of text.
 
-TODO: what the questions don't cover.
+### What the questions don't cover
+
+Every question in [cases/](cases/) is made up: the texts, names, companies and numbers are
+invented, so no answer can come from memory of a real document. The set is small and narrow on
+purpose, so it says nothing about:
+
+- **other languages:** every question and answer is in English;
+- **long documents:** every text fits in a short prompt, far below the context the model allows;
+- **tools:** no question lets the model call a function or look anything up;
+- **several turns:** every question is one prompt and one answer, with no conversation;
+- **real users:** the questions were written for the eval, not taken from what people ask, so
+  their mix of topics and difficulty is a choice, not a measurement.
 
 ## Asking and scoring
 
@@ -142,7 +296,9 @@ as questions with another hash or a file not named `<run_id>.json`, and 1 if a s
 or returns a score for another answer or under another name. The message names the case, and
 the file is left exactly as it was: a bug in a scorer must never turn into failed answers.
 
-TODO: which answers code can grade.
+Code grades every category with one right answer that can be checked exactly: `extract`
+(`json_match`), `math` (`number_match`), `grounded` (`text_match`), `unanswerable` (`abstains`)
+and `format` (`format_rules`). Only `open`, where many answers are right, goes to the judge.
 
 ### Scorers in code
 
@@ -566,8 +722,16 @@ given, or if `auth_check` fails. A push in which every answer came back as an it
 the empty file `.pushed/<run_id>`, which git ignores. A shortfall exits 1 and writes no marker. The
 secret key is replaced by `[redacted]` in every message, an SDK error's included.
 
-TODO: what it adds for browsing runs, and how everything works without it.
+`make eval-push ARGS="02-evals/results/<run_id>.json"` runs the same command from the
+repository root.
+
+What it adds is browsing: runs side by side per question, with the answer and the reason for
+each grade one click away. Nothing depends on it. The run file is the record, and `score`,
+`judge`, `report` and `gate` read only run files, so every number in this workstream comes out
+the same with Langfuse never started.
 
 ## Experiments
 
-TODO: what each experiment varies, and how to rerun it. Results are in [RESULTS.md](RESULTS.md).
+None has been run yet. Each will be a set of runs made with the steps in
+[Run it](#run-it), and its numbers will go into [RESULTS.md](RESULTS.md) by hand, with the run
+files they come from.

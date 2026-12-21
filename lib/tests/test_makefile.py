@@ -29,6 +29,19 @@ TARGETS = [
     "tf-destroy-all",
     "loop-report",
 ]
+# Stage 02's commands: each target runs the command of the same name, without `eval-`.
+EVAL_COMMANDS = [
+    "run",
+    "score",
+    "judge",
+    "report",
+    "gate",
+    "grade-file",
+    "grade-import",
+    "judge-check",
+    "push",
+]
+TARGETS += [f"eval-{command}" for command in EVAL_COMMANDS]
 
 
 @pytest.fixture
@@ -194,6 +207,76 @@ def test_bench_refuses_other_workstreams(repo: Path, args: tuple[str, ...]):
     assert result.returncode != 0
     assert "WS must be 01, e.g. make bench WS=01" in result.stderr
     assert result.stdout == ""
+
+
+EVALS = "uv run --locked python -m lab_evals"
+EVALS_LANGFUSE = "uv run --locked --package lab-evals --extra langfuse python -m lab_evals"
+# Several options, one with a value that starts with "-" and one of shell quoting.
+EVAL_ARGS = "02-evals/results/20260304T050607Z-small.json --cases '02-evals/my cases' --limit 5"
+
+
+def eval_command(command: str) -> str:
+    return f"{EVALS_LANGFUSE if command == 'push' else EVALS} {command}"
+
+
+@pytest.mark.parametrize("command", EVAL_COMMANDS)
+def test_an_eval_target_without_args_runs_only_its_command(repo: Path, command: str):
+    result = make(repo, "-n", f"eval-{command}")
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == f"{eval_command(command)}\n"
+
+
+@pytest.mark.parametrize("command", EVAL_COMMANDS)
+def test_an_eval_target_passes_args_on_unquoted(repo: Path, command: str):
+    result = make(repo, "-n", f"eval-{command}", f"ARGS={EVAL_ARGS}")
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == f"{eval_command(command)} {EVAL_ARGS}\n"
+
+
+@pytest.mark.parametrize("command", EVAL_COMMANDS)
+def test_an_eval_target_needs_neither_ws_nor_env(repo: Path, command: str):
+    (repo / ".env").unlink()
+    result = make(repo, "-n", f"eval-{command}", "WS=02")
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == f"{eval_command(command)}\n"
+
+
+@pytest.mark.parametrize("command", EVAL_COMMANDS)
+def test_an_eval_target_is_in_help(repo: Path, command: str):
+    out = make(repo, "help").stdout
+    [line] = [line for line in out.splitlines() if line.split()[:1] == [f"eval-{command}"]]
+    assert len(line.split()) > 1
+
+
+def test_eval_gate_help_names_its_exit_codes(repo: Path):
+    out = make(repo, "help").stdout
+    [line] = [line for line in out.splitlines() if line.split()[:1] == ["eval-gate"]]
+    assert "0 pass, 1 fail, 3 can't tell" in line
+
+
+@pytest.mark.parametrize(("exit_code", "make_code"), [(0, 0), (1, 2), (3, 2)])
+def test_eval_gate_runs_the_gate_and_keeps_its_exit_code_visible(
+    repo: Path, tmp_path_factory: pytest.TempPathFactory, exit_code: int, make_code: int
+):
+    # A fake uv on PATH: logs its args, one per line, and exits with the gate's code.
+    bin_dir = tmp_path_factory.mktemp("bin")
+    fake = bin_dir / "uv"
+    fake.write_text(f'#!/bin/sh\nprintf "%s\\n" "$@" > "{bin_dir}/args"\nexit {exit_code}\n')
+    fake.chmod(0o755)
+    env = {**os.environ, "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}"}
+    result = make(repo, "eval-gate", f"ARGS={EVAL_ARGS}", env=env)
+    assert result.returncode == make_code, result.stderr
+    assert (bin_dir / "args").read_text().splitlines() == [
+        *EVALS.split()[1:],
+        "gate",
+        "02-evals/results/20260304T050607Z-small.json",
+        "--cases",
+        "02-evals/my cases",
+        "--limit",
+        "5",
+    ]
+    # make names the command's own code, so can't tell (3) stays apart from fail (1).
+    assert (f"Error {exit_code}" in result.stderr) is (exit_code != 0)
 
 
 ROOT = MAKEFILE.parent
