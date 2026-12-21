@@ -297,6 +297,15 @@ def test_a_remote_url_is_refused_without_allow_remote(lab, monkeypatch, capsys):
     assert "--allow-remote" in capsys.readouterr().err
 
 
+@pytest.mark.parametrize("url", ["ftp://127.0.0.1:3001", "file:///tmp/langfuse", "127.0.0.1:3001"])
+def test_a_url_that_is_not_http_is_refused_even_with_allow_remote(lab, monkeypatch, url):
+    monkeypatch.setenv("LANGFUSE_BASE_URL", url)
+    sdk = FakeSdk()
+
+    assert invoke(lab, "--allow-remote", sdk=sdk) == 2
+    assert sdk.built == []
+
+
 def test_a_remote_url_is_used_with_allow_remote_and_printed(lab, monkeypatch, capsys):
     monkeypatch.setenv("LANGFUSE_BASE_URL", "https://cloud.langfuse.example")
     sdk = FakeSdk()
@@ -424,6 +433,25 @@ def test_missing_item_results_fail_without_a_marker(lab, capsys):
     assert code == 1
     assert "2 of 5 answers have no item result" in capsys.readouterr().err
     assert not (lab[2] / RUN_ID).exists()
+
+
+def test_one_missing_item_result_is_enough_to_fail_without_a_marker(lab, capsys):
+    sdk = FakeSdk(FakeClient(keep=4))
+
+    assert invoke(lab, sdk=sdk) == 1
+    assert "1 of 5 answers have no item result" in capsys.readouterr().err
+    assert not (lab[2] / RUN_ID).exists()
+
+
+def test_an_answer_to_a_question_not_in_cases_is_refused(lab, tmp_path, capsys):
+    stray = replace(ANSWERS[0], case_id="extract-dev-999")
+    stray_score = replace(SCORES[0], case_id="extract-dev-999")
+    path = write_run(tmp_path, make_run(answers=(*ANSWERS, stray), scores=(*SCORES, stray_score)))
+    sdk = FakeSdk()
+
+    assert invoke(lab, sdk=sdk, path=path) == 2
+    assert "extract-dev-999, which isn't in" in capsys.readouterr().err
+    assert sdk.built == []
 
 
 # The secret key
