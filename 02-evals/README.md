@@ -36,6 +36,16 @@ and `test`, for decisions only. Each line is checked when it is loaded, a prompt
 in both splits, and `python -m lab_evals check-cases` lists every problem at once. The format,
 the rules, the hash and the size of a complete set are in [cases/README.md](cases/README.md).
 
+Every command that reads questions takes `--cases DIR`, the folder with `dev/` and `test/`, and
+defaults to `cases/`. A run records `dataset_sha256`, the hash of the whole split it was asked
+from, and `score`, `judge`, `report`, `grade-sheet` and `gate` refuse questions that don't hash
+to it. So a smaller set of questions, such as a quick smoke test, needs its own case folder:
+copy the questions to keep into `DIR/dev/` and `DIR/test/`, check them with
+`check-cases --cases DIR`, and pass the same `--cases DIR` to every command after that,
+`run` included. Asking only some categories with `run --category` doesn't make a smaller set:
+the hash is still that of the whole split. Runs from a smaller folder are compared only with
+runs from the same folder, since their hashes differ from those of `cases/`.
+
 ### Questions from templates
 
 Some categories are generated, not typed. `lab_evals.templates.<category>` holds a tuple
@@ -305,9 +315,12 @@ uv run python -m lab_evals gate results/<run id>.json [--baseline RUN_FILE] [--j
 ```
 
 `gate` compares one candidate run with the approved one on the same questions and prints the
-comparison and the verdict as Markdown. It exits 0 for pass, 1 for fail, 3 for can't tell, and
-2, with one line, for a missing or invalid file or two runs that can't be compared. It takes
-exactly one candidate and never picks the best of several runs.
+comparison and the verdict as Markdown. It compares `test` runs only. `dev` runs are for tuning
+prompts and judge rules, and `gate` refuses them, so a change tuned on `dev` is judged on
+questions it never saw. The printed verdict is `pass`, `fail` or `can't tell`. As a JSON value,
+`Verdict.CANNOT_TELL` stays `cannot_tell`. It exits 0 for pass, 1 for fail, 3 for can't tell,
+and 2, with one line, for a missing or invalid file or two runs that can't be compared, a `dev`
+run among them. It takes exactly one candidate and never picks the best of several runs.
 
 `baseline.json` names the approved run and is the default for `--baseline`:
 `{"run": "results/<run id>.json", "approved": "YYYY-MM-DD", "reason": "..."}`, with the path

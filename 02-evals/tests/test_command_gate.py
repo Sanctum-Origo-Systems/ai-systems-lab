@@ -8,6 +8,8 @@ import pytest
 from lab_evals import compare as compare_module
 from lab_evals.__main__ import main
 from lab_evals.cases import dataset_sha256, write_cases
+from lab_evals.commands.gate import VERDICT_TEXT
+from lab_evals.compare import Verdict
 from lab_evals.runfile import run_to_json
 from lab_evals.types import Answer, Case, Run, RunInfo, Score
 
@@ -154,7 +156,7 @@ def assert_one_line_error(capsys) -> str:
     [
         (20, 20, 400, 0, "pass"),
         (8, 30, 400, 1, "fail"),
-        (5, 12, 300, 3, "cannot_tell"),
+        (5, 12, 300, 3, "can't tell"),
     ],
 )
 def test_the_exit_code_gives_the_verdict(workspace, capsys, gained, lost, total, code, verdict):
@@ -165,6 +167,7 @@ def test_the_exit_code_gives_the_verdict(workspace, capsys, gained, lost, total,
 
     out = capsys.readouterr().out
     assert f"**Verdict: {verdict}.**" in out
+    assert "cannot_tell" not in out
     assert f"- Questions compared: {total}" in out
     assert f"- Gained, fail to pass: {gained}" in out
     assert f"- Lost, pass to fail: {lost}" in out
@@ -422,3 +425,9 @@ def test_baseline_json_with_an_approved_value_that_isnt_a_date_exits_2(workspace
 
     assert main(ws.argv()) == 2
     assert "approved must be a date YYYY-MM-DD" in assert_one_line_error(capsys)
+
+
+def test_the_text_says_cant_tell_and_the_json_value_stays_cannot_tell():
+    assert VERDICT_TEXT[Verdict.CANNOT_TELL] == "can't tell"
+    assert json.dumps(Verdict.CANNOT_TELL) == '"cannot_tell"'
+    assert set(VERDICT_TEXT) == set(Verdict)
