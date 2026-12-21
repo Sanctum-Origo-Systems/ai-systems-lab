@@ -454,7 +454,7 @@ def test_a_new_module_named_after_a_category_adds_its_templates(tmp_path, monkey
     (tmp_path / "open.py").write_text(OPEN_TEMPLATES)
     monkeypatch.delitem(sys.modules, f"{templates_package.__name__}.open", raising=False)
     try:
-        assert template_categories() == ("extract", "open")
+        assert template_categories() == ("extract", "math", "open")
         cases = generate("open", "dev", 2, 1)
     finally:
         sys.modules.pop(f"{templates_package.__name__}.open", None)
