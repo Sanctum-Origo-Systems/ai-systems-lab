@@ -404,6 +404,18 @@ def test_a_case_set_with_another_hash_is_refused_before_any_call():
     assert client.calls == []
 
 
+def test_an_answer_to_a_question_not_among_the_cases_is_refused_before_any_call():
+    client = FakeClient()
+    run = scored_run()
+    stray = replace(run.answers[0], case_id="extract-dev-999")
+    stray_score = replace(run.scores[0], case_id="extract-dev-999")
+    run = replace(run, answers=(*run.answers, stray), scores=(*run.scores, stray_score))
+
+    with pytest.raises(ValueError, match="extract-dev-999 has an answer but isn't one"):
+        LangfuseSink(client, CASES, FakeEvaluation).write(run)
+    assert client.calls == []
+
+
 def test_item_results_counts_what_run_experiment_returned():
     client = FakeClient(keep=3)
     sink = LangfuseSink(client, CASES, FakeEvaluation)
