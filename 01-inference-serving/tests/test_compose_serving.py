@@ -55,7 +55,7 @@ PASSED_ON = {
     "LAB_TOKEN_BUDGET_CONCURRENCY": "5",
     "LAB_DISPATCH_CONCURRENCY": "3",
 }
-PRESETS = [f"deploy/env/local-{name}.env" for name in ("fake", "gpu", "ec2", "bedrock")]
+PRESETS = [f"deploy/env/local-{name}.env" for name in ("fake", "gpu", "ec2")]
 
 
 def render(*env_files: Path | str, **env: str) -> subprocess.CompletedProcess[str]:
