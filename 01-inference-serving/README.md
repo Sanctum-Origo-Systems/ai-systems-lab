@@ -119,7 +119,6 @@ make up WS=01   # the same as make up WS=01 BACKEND=fake
 | `fake` (default) | the simulated engine | nothing |
 | `gpu` | vLLM in a container on this machine's GPU | the model, see [below](#vllm-on-this-machines-gpu) |
 | `ec2` | vLLM on another machine | `LAB_VLLM_BASE_URL` and `LAB_VLLM_MODEL` in `.env` |
-| `bedrock` | a model on Amazon Bedrock | doesn't answer from these containers yet, see below |
 
 Presets are committed, so they hold defaults and placeholders but no secrets. Real values go
 into `.env`, which is read last and wins. A variable exported in your shell wins over both.
@@ -127,8 +126,9 @@ Remove such values from `.env` when you switch to another `BACKEND`, or they ove
 preset too. The `vllm` container starts only if the preset itself points at it, so an override
 in `.env` can't start one.
 
-Bedrock refuses the containers' AWS keys, because they are the local object store's. To reach
-Bedrock from a laptop, run the admission service with your own AWS profile instead:
+There is no local `bedrock` preset. The containers' AWS keys are the local object store's, and
+real AWS keys never go into local containers (#215), so Bedrock couldn't answer them. To reach
+Bedrock from this machine, run the admission service with your own AWS profile instead:
 
 ```bash
 AWS_PROFILE=<profile> LAB_INFERENCE_BACKEND=bedrock LAB_BEDROCK_MODEL_ID=<model id> make serve

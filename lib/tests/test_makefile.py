@@ -281,7 +281,7 @@ def test_eval_gate_runs_the_gate_and_keeps_its_exit_code_visible(
 
 ROOT = MAKEFILE.parent
 PRESETS = ROOT / "deploy" / "env"
-BACKENDS = ["fake", "gpu", "ec2", "bedrock"]
+BACKENDS = ["fake", "gpu", "ec2"]
 PRESET_NAMES = [*(f"local-{name}.env" for name in BACKENDS), "aws-ec2.env", "aws-bedrock.env"]
 PRESET_HEADER = "# This file is committed, so it must hold no secrets."
 COMPOSE_01 = "01-inference-serving/compose.yaml"
@@ -322,7 +322,6 @@ def up_command(backend: str, profiles: str) -> str:
         (("BACKEND=fake",), up_command("fake", "--profile serving")),
         (("BACKEND=gpu",), up_command("gpu", "--profile serving --profile vllm")),
         (("BACKEND=ec2",), up_command("ec2", "--profile serving")),
-        (("BACKEND=bedrock",), up_command("bedrock", "--profile serving")),
     ],
 )
 def test_up_ws01_reads_the_preset_before_env(serving: Path, args: tuple[str, ...], expected: str):
@@ -330,8 +329,8 @@ def test_up_ws01_reads_the_preset_before_env(serving: Path, args: tuple[str, ...
 
 
 def test_backend_can_come_from_the_environment(serving: Path):
-    command = compose_command(serving, "up", "WS=01", backend_env="bedrock")
-    assert command == up_command("bedrock", "--profile serving")
+    command = compose_command(serving, "up", "WS=01", backend_env="ec2")
+    assert command == up_command("ec2", "--profile serving")
 
 
 VLLM_HERE = "LAB_INFERENCE_BACKEND=vllm\nLAB_VLLM_BASE_URL=http://vllm:8000\n"
@@ -390,6 +389,17 @@ def test_up_refuses_an_unknown_backend(serving: Path, backend: str):
     assert not (serving / "pwned").exists()
 
 
+def test_bedrock_is_not_a_local_backend(serving: Path):
+    # Local containers never get real AWS keys (#215), so Bedrock can't answer them. make
+    # refuses before Docker starts, and names the presets that work.
+    for flags in ([], ["-n"]):
+        result = make(serving, *flags, "up", "WS=01", "BACKEND=bedrock")
+        assert result.returncode != 0
+        assert "unknown BACKEND 'bedrock': use one of: ec2 fake gpu" in result.stderr
+        assert result.stdout == ""
+    assert (serving / "deploy" / "env" / "aws-bedrock.env").exists()
+
+
 @pytest.mark.parametrize("backend", [None, *BACKENDS, "nonexistent", ""])
 @pytest.mark.parametrize(("target", "suffix"), [("down", "down"), ("clean", "down -v")])
 def test_down_and_clean_ws01_pass_every_profile(
@@ -435,7 +445,7 @@ def preset_variables(name: str) -> dict[str, str]:
     return dict(pairs)
 
 
-def test_the_presets_are_exactly_the_six_files():
+def test_the_presets_are_exactly_the_five_files():
     assert sorted(path.name for path in PRESETS.iterdir()) == sorted(PRESET_NAMES)
 
 
@@ -462,8 +472,7 @@ def test_preset_holds_only_known_settings_and_no_secrets(name: str):
 
 def test_presets_use_placeholders_for_what_only_the_user_knows():
     assert ".example.invalid:" in preset_variables("local-ec2.env")["LAB_VLLM_BASE_URL"]
-    for name in ("local-bedrock.env", "aws-bedrock.env"):
-        assert preset_variables(name)["LAB_BEDROCK_MODEL_ID"] == "example.text-model-v1:0"
+    assert preset_variables("aws-bedrock.env")["LAB_BEDROCK_MODEL_ID"] == "example.text-model-v1:0"
 
 
 @pytest.mark.parametrize("name", ["aws-ec2.env", "aws-bedrock.env"])
