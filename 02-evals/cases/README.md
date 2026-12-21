@@ -12,7 +12,8 @@ uv run python -m lab_evals check-cases --complete   # and the set is complete
 It prints the count per split and category, and each split's `dataset_sha256`. On a problem it
 returns 1 and lists every problem, each with its file, line and id. It never quotes a prompt.
 
-`extract.jsonl` in both splits is generated, so it is never edited by hand. Change its templates
+`extract.jsonl` and `math.jsonl` in both splits are generated, so they are never edited by hand.
+Change their templates
 in `lab_evals.templates`, then run `uv run python -m lab_evals generate-cases`.
 
 ## One question
@@ -63,6 +64,11 @@ line, one final newline, replaced in one step.
 | grounded | 50 | 12 |
 | unanswerable | 30 | 8 |
 | open | 100 | 25 |
+
+Every open question has `max_tokens` 1024. At 512, a 9B model hit the limit on half of its open
+answers, and a cut-off answer fails on its length, not its content. 1024 roughly doubles the time
+per open answer, and the 125 open questions still take only a few minutes. The report's
+`cut off at max_tokens` row counts, per run, the answers that stopped at the limit.
 
 `--complete` requires exactly these counts. Without it, missing questions are not a problem,
 so the set can grow one file at a time.

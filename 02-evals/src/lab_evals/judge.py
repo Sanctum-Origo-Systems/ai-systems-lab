@@ -7,15 +7,17 @@ decides.
 
 The judge is blind: no message holds the name, quantization or run of the model under test,
 nor the case id. The question, the rule and the answer each sit between markers that carry a
-random token drawn per request, so an answer can't fake the end of its own section.
+token hashed from those three texts, so an answer can't fake the end of its own section, and
+the same three texts always make byte-identical requests: a verdict never hangs on a fresh
+token.
 
 A reply counts only if it is exactly that object. Anything else, an HTTP error or a timeout is
 no verdict, and the judge asks again, up to ``MAX_ATTEMPTS`` times in all, then raises
 JudgeError. It never guesses: a garbled reply is the judge's fault, not the answer's.
 """
 
+import hashlib
 import json
-import random
 import re
 from typing import Any
 
@@ -23,8 +25,11 @@ import httpx
 
 from lab_evals.types import JUDGE, Answer, Case, Score
 
-RUBRIC_VERSION = 1
-"""Change it whenever SYSTEM_PROMPT or the user message changes: a new wording is a new judge."""
+RUBRIC_VERSION = 2
+"""Change it whenever SYSTEM_PROMPT or the user message changes: a new wording is a new judge.
+
+2: the markers' token comes from the texts, no longer from an rng.
+"""
 
 MAX_ATTEMPTS = 3
 """Requests per answer, the first one included."""
@@ -99,7 +104,7 @@ def judge_name(model: str, revision: str) -> str:
 class ChatJudge:
     """A Judge over a chat model at ``base_url``, such as ``http://127.0.0.1:11434/v1``.
 
-    The caller owns http. rng draws the markers' token for each request.
+    The caller owns http.
     """
 
     def __init__(
@@ -109,13 +114,11 @@ class ChatJudge:
         *,
         model: str,
         revision: str,
-        rng: random.Random | None = None,
     ) -> None:
         self.name = judge_name(model, revision)
         self._url = f"{base_url.removesuffix('/')}/chat/completions"
         self._http = http
         self._model = model
-        self._rng = rng or random.Random()
 
     async def grade(self, case: Case, answer: Answer) -> Score:
         """The verdict on answer. An answer whose status isn't ``ok`` fails without a request.
@@ -150,8 +153,8 @@ class ChatJudge:
         )
 
     def request_body(self, question: str, rubric: str, answer: str) -> dict[str, Any]:
-        """The JSON body of one request, with a fresh token from rng."""
-        token = self._token(question, rubric, answer)
+        """The JSON body of one request. The same three texts always give the same body."""
+        token = marker_token(question, rubric, answer)
         return {
             "model": self._model,
             "messages": [
@@ -164,13 +167,6 @@ class ChatJudge:
             "stream": False,
             "response_format": RESPONSE_FORMAT,
         }
-
-    def _token(self, *texts: str) -> str:
-        """128 random bits as hex, drawn again in the unlikely case a text already holds it."""
-        while True:
-            token = f"{self._rng.getrandbits(128):032x}"
-            if not any(token in text for text in texts):
-                return token
 
     async def _ask(self, question: str, rubric: str, answer: str) -> tuple[bool, str]:
         body = self.request_body(question, rubric, answer)
@@ -186,6 +182,31 @@ class ChatJudge:
         if response.status_code != 200:
             raise _NoVerdict(f"HTTP {response.status_code}")
         return parse_reply(response.content)
+
+
+def marker_token(question: str, rubric: str, answer: str) -> str:
+    """The markers' token: the first 32 hex characters of SHA-256 over the three texts.
+
+    Each text goes in as UTF-8 after its length in bytes, 8 bytes big-endian, so different
+    splits of the same characters hash differently. In the unlikely case a text already holds
+    the token, the hash is taken again with a counter appended, 1, 2 and so on, also 8 bytes
+    big-endian, until no text holds it.
+    """
+    texts = (question, rubric, answer)
+    data = b""
+    for text in texts:
+        # surrogatepass: a lone surrogate still gets a token rather than an error.
+        encoded = text.encode("utf-8", "surrogatepass")
+        data += len(encoded).to_bytes(8, "big") + encoded
+    token, counter = _digest(data), 0
+    while any(token in text for text in texts):
+        counter += 1
+        token = _digest(data + counter.to_bytes(8, "big"))
+    return token
+
+
+def _digest(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()[:32]
 
 
 def user_message(token: str, question: str, rubric: str, answer: str) -> str:
