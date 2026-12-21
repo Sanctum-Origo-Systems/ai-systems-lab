@@ -20,6 +20,8 @@ from lab_evals.scorers import load_scorers
 
 EXIT_CODES = {Verdict.PASS: 0, Verdict.FAIL: 1, Verdict.CANNOT_TELL: 3}
 INVALID = 2
+VERDICT_TEXT = {Verdict.PASS: "pass", Verdict.FAIL: "fail", Verdict.CANNOT_TELL: "can't tell"}
+"""The verdict in the printed output. ``Verdict.value`` is the form for JSON and stays as it is."""
 
 _BASELINE_FIELDS = ("run", "approved", "reason")
 _DATE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
@@ -204,6 +206,6 @@ def render(c: Comparison, verdict: Verdict, reason: str) -> str:
         "",
         "Lost: " + _ids(c.lost_ids),
         "",
-        f"**Verdict: {verdict.value}.** {reason[:1].upper()}{reason[1:]}.",
+        f"**Verdict: {VERDICT_TEXT[verdict]}.** {reason[:1].upper()}{reason[1:]}.",
     ]
     return "\n".join(lines) + "\n"

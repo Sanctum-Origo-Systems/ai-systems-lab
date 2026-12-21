@@ -22,10 +22,14 @@ def register(subparsers: argparse._SubParsersAction) -> None:
         "check-cases", help="check the test questions and print their counts and hashes"
     )
     parser.add_argument(
-        "--root",
+        "--cases",
         type=Path,
         default=CASES_ROOT,
         help="the directory with dev/ and test/ (default: this workstream's cases/)",
+    )
+    # The old name, kept working but left out of --help.
+    parser.add_argument(
+        "--root", dest="cases", type=Path, default=argparse.SUPPRESS, help=argparse.SUPPRESS
     )
     parser.add_argument(
         "--complete",
@@ -36,7 +40,7 @@ def register(subparsers: argparse._SubParsersAction) -> None:
 
 
 def run(args: argparse.Namespace) -> int:
-    root: Path = args.root
+    root: Path = args.cases
     if not root.is_dir():
         print(f"{root} is not a directory", file=sys.stderr)
         return 1
