@@ -65,10 +65,24 @@ line, one final newline, replaced in one step.
 | unanswerable | 30 | 8 |
 | open | 100 | 25 |
 
-Every open question has `max_tokens` 1024. At 512, a 9B model hit the limit on half of its open
-answers, and a cut-off answer fails on its length, not its content. 1024 roughly doubles the time
-per open answer, and the 125 open questions still take only a few minutes. The report's
-`cut off at max_tokens` row counts, per run, the answers that stopped at the limit.
+The limits leave room for the longest answers the lab's model writes, because a cut-off answer
+is unfinished: the score step fails a code-graded one without calling its scorer, and the judge
+would grade an open one that stops mid-sentence.
+
+| Category | `max_tokens` | Longest finished answer in the first noise-floor runs (#249) |
+|---|---|---|
+| extract | 200 | 83 |
+| format | 300 | 276 |
+| grounded | 64 | 8 |
+| unanswerable | 64 | 6 |
+| math | 1024 | 400, the old limit: 23 to 25 of 80 answers stopped there |
+| open | 2048 | 1018, under the old 1024: 5 to 8 of 100 answers stopped there |
+
+Math was 400 and open 1024. With them, the lab's 9B model ran out of tokens in its step-by-step
+working, before its `Answer:` line, on 24 of the 25 math questions it failed, and on 5 to 8
+open answers per run. Open started at 512, where it hit the limit on half of its answers. Each
+doubling costs time only on the answers that need it, so a run takes a few minutes longer. The
+report's `cut off at max_tokens` row counts, per run, the answers that stopped at the limit.
 
 `--complete` requires exactly these counts. Without it, missing questions are not a problem,
 so the set can grow one file at a time.

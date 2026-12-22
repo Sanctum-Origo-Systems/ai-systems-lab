@@ -20,8 +20,6 @@ MAX_FAILURES = 20
 """Failed ids listed per category and run. The rest are only counted."""
 PRECISE_FROM = 1000
 """From this many questions on, percentages have one decimal. Below it they have none."""
-CUT_OFF = "length"
-"""The ``finish_reason`` of an answer that stopped at ``max_tokens``."""
 HASH_CHARS = 12
 
 FAILED_STATUSES: tuple[AnswerStatus, ...] = tuple(
@@ -236,7 +234,7 @@ def _never_came(columns: Sequence[_Column]) -> list[str]:
         ),
         (
             "cut off at max_tokens",
-            count(lambda answer: answer.status == "ok" and answer.finish_reason == CUT_OFF),
+            count(lambda answer: answer.cut_off),
         ),
     ]
     return ["## Answers that never came", "", *_table(columns, rows)]

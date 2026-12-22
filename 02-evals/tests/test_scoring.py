@@ -147,6 +147,60 @@ def test_right_wrong_and_failed_answers_get_exactly_these_scores():
     assert scorer.calls == [(RIGHT.id, 0), (WRONG.id, 0)]
 
 
+def cut_off(case: Case, text: str) -> Answer:
+    return replace(ok(case, text), output_tokens=case.max_tokens, finish_reason="length")
+
+
+def test_a_cut_off_answer_fails_without_its_scorer_even_when_its_text_would_pass():
+    # The text so far equals the right answer, as "Answer: 13.7" can when 13.74 was on its way.
+    scorer = FakeScorer()
+    run = make_run(
+        answers=(
+            cut_off(RIGHT, "Tuesday"),
+            ok(WRONG, "Friday"),
+            no_reply(FAILED),
+            cut_off(OPEN, "Lanterns float on"),
+            ok(JUDGED, "Lanterns everywhere."),
+        ),
+        scores=(judge_score(OPEN, passed=True),),
+    )
+
+    result = scored(run, scorer)
+
+    assert result.scores == (
+        code_score(RIGHT, False, reason=f"cut off at max_tokens ({RIGHT.max_tokens})"),
+        code_score(WRONG, False, reason="expected Tuesday"),
+        code_score(FAILED, False, reason="no answer (503)"),
+        judge_score(OPEN, passed=True),
+    )
+    assert scorer.calls == [(WRONG.id, 0)]
+
+
+def test_only_the_length_finish_reason_counts_as_cut_off():
+    scorer = FakeScorer()
+    answers = (
+        ok(RIGHT, "Tuesday"),
+        replace(ok(WRONG, "Tuesday"), finish_reason=None),
+        replace(ok(FAILED, "Tuesday"), finish_reason="content_filter"),
+        ok(OPEN, "Lanterns float on the river."),
+        ok(JUDGED, "Lanterns everywhere."),
+    )
+
+    result = scored(make_run(answers=answers), scorer)
+
+    assert [s.passed for s in result.scores] == [True, True, True]
+    assert scorer.calls == [(RIGHT.id, 0), (WRONG.id, 0), (FAILED.id, 0)]
+
+
+def test_a_reply_that_failed_is_no_answer_not_cut_off():
+    answer = replace(no_reply(RIGHT, "timeout"), finish_reason="length")
+    others = (ok(WRONG, "Friday"), no_reply(FAILED), ok(OPEN, "x"), ok(JUDGED, "y"))
+
+    result = scored(make_run(answers=(answer, *others)), FakeScorer())
+
+    assert result.scores[0] == code_score(RIGHT, False, reason="no answer (timeout)")
+
+
 def test_judge_scores_survive_and_an_old_scorer_version_leaves_nothing_behind():
     run = make_run(
         scores=(

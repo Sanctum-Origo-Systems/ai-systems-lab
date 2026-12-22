@@ -20,7 +20,8 @@ async def score_run(run: Run, cases: Iterable[Case], scorers: Mapping[str, Score
     ``cases`` must be the questions the run asked, and ``scorers`` is keyed by the base name
     that ``Case.scorer`` holds, as ``load_scorers()`` returns it. Every earlier score of a
     code-graded answer is replaced, and the scores of the judge's questions are kept. An answer
-    whose status isn't ``ok`` fails without calling its scorer.
+    whose status isn't ``ok``, or that was cut off at ``max_tokens``, fails without calling its
+    scorer.
 
     Raises ValueError if the cases don't hash to the run's ``dataset_sha256``, if an answer's
     case isn't among them, or if a case's scorer isn't in ``scorers``. Raises ScorerError, which
@@ -62,6 +63,16 @@ async def _score_one(scorer: Scorer, case: Case, answer: Answer) -> Score:
             scorer=scorer.name,
             passed=False,
             reason=f"no answer ({answer.status})",
+        )
+    if answer.cut_off:
+        # A cut-off answer is incomplete, whatever its text holds so far: the scorer could
+        # otherwise read a half-written number or a JSON object that was still growing.
+        return Score(
+            case_id=answer.case_id,
+            sample=answer.sample,
+            scorer=scorer.name,
+            passed=False,
+            reason=f"cut off at max_tokens ({case.max_tokens})",
         )
     where = f"case {case.id} sample {answer.sample}"
     try:

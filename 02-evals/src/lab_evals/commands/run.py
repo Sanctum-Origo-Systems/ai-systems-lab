@@ -273,11 +273,23 @@ def is_loopback(host: str) -> bool:
     return address == _LOOPBACK_V6
 
 
+DATA_DIRS = ("results", "grading")
+"""Directories of this workstream that hold what the commands write, not code: a change there
+doesn't make the commit dirty, so a run asked next to earlier, uncommitted run files still
+records a clean commit."""
+
+STATUS = ("status", "--porcelain", "--", ":/", *(f":(exclude){d}" for d in DATA_DIRS))
+"""``git status`` of the whole repository but ``DATA_DIRS``, relative to this workstream."""
+
+
 def commit_of(git: Callable[..., str]) -> str:
-    """``git rev-parse HEAD``, with ``-dirty`` if anything is uncommitted, or ``unknown``."""
+    """``git rev-parse HEAD``, with ``-dirty`` if anything is uncommitted, or ``unknown``.
+
+    Changes under ``DATA_DIRS``, such as run files not committed yet, don't count.
+    """
     try:
         head = git("rev-parse", "HEAD").strip()
-        dirty = bool(git("status", "--porcelain").strip())
+        dirty = bool(git(*STATUS).strip())
     except (OSError, subprocess.SubprocessError):
         return "unknown"
     if not head:

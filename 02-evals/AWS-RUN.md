@@ -95,7 +95,9 @@ python3 --version
 
 Expect a version from each, and nothing from `git status`. The run file records the commit it
 was asked from, with `-dirty` if anything is uncommitted, so a dirty tree makes a run nobody
-can reproduce. 01's `.tfvars` and `backend.hcl` files are git-ignored and don't count.
+can reproduce. 01's `.tfvars` and `backend.hcl` files are git-ignored and don't count, and
+neither do run files in `02-evals/results/` or grading files in `02-evals/grading/`: they are
+what the commands write, not code.
 
 **E0.2 The questions.**
 
@@ -104,7 +106,7 @@ uv run --locked python -m lab_evals check-cases --complete
 ```
 
 Expect a table with 400 `test` questions, `complete` equal to `cases` on every line, and last
-`test dataset_sha256 8db9c4db75b614bbfc5a8f92f1f284d42d4b775ecafa9584a9e3958c4444e4cf`. A
+`test dataset_sha256 258ee0e923e4aaa44ad5af6c6dc4b6a6b0d4000173bb2ed7a5fd4e92207582e1`. A
 different hash means the questions differ from those of every other run on `main`: stop and
 send back the table.
 
@@ -238,13 +240,15 @@ It approves nothing and never becomes the baseline.
 **E2.1 The baseline.**
 
 ```bash
-git pull --ff-only && git status --porcelain   # nothing
+git pull --ff-only && git status --porcelain   # nothing, or only round 1's run file
 cat 02-evals/baseline.json
 BASELINE_RUN="02-evals/$(python3 -c 'import json; print(json.load(open("02-evals/baseline.json"))["run"])')"
 run_info "$BASELINE_RUN"
 ```
 
-Expect `{"run": "results/<run id>.json", "approved": ..., "reason": ...}`, then the baseline's
+If `git pull` refuses because round 1's run file would be overwritten, that file is now on
+`main`: remove your copy and pull again. Then expect
+`{"run": "results/<run id>.json", "approved": ..., "reason": ...}`, then the baseline's
 setup: `split: test`, `model_revision:` the same as `MODEL_REVISION`, `engine: vllm`,
 `sampling: {'temperature': '0'}` and `settings:` with `'backend': 'vllm'`. Write down its
 `model`, `model_revision`, `quantization`, `engine`, `engine_version` and `sampling`: E2.5

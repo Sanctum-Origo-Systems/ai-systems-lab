@@ -83,7 +83,7 @@ def test_every_committed_question_is_a_number_match_question_of_400_tokens(split
     assert len(cases) == COMPOSITION[split]["math"]
     assert [c.id for c in cases] == [f"math-{split}-{n:03d}" for n in range(1, len(cases) + 1)]
     for case in cases:
-        assert (case.scorer, case.max_tokens, case.must_pass) == ("number_match", 400, False)
+        assert (case.scorer, case.max_tokens, case.must_pass) == ("number_match", 1024, False)
         assert set(case.expected) == {"value", "tolerance"}
         assert case.expected["tolerance"] == "0"
 

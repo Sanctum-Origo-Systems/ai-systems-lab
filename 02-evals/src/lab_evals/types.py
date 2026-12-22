@@ -32,6 +32,10 @@ class Case:
     must_pass: bool = False
 
 
+CUT_OFF = "length"
+"""The ``finish_reason`` of an answer that stopped at its question's ``max_tokens``."""
+
+
 @dataclass(frozen=True, kw_only=True)
 class Answer:
     """What the model replied to one sample of a case."""
@@ -43,6 +47,11 @@ class Answer:
     """Empty unless status is ``ok``. An ``ok`` answer can be empty too."""
     output_tokens: int
     finish_reason: str | None = None
+
+    @property
+    def cut_off(self) -> bool:
+        """Whether the answer came back but stopped at its question's ``max_tokens``."""
+        return self.status == "ok" and self.finish_reason == CUT_OFF
 
 
 @dataclass(frozen=True, kw_only=True)
