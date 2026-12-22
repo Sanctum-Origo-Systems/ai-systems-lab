@@ -1,11 +1,18 @@
-"""number_match: the number on the answer's last ``Answer:`` line is close enough to the right one.
+r"""number_match: the number on the answer's last ``Answer:`` line is close enough to the right one.
 
 ``expected = {"value": "<decimal>", "tolerance": "<decimal>"}``, both strings, the tolerance 0
 or more. The answer passes if ``abs(got - value) <= tolerance`` in ``Decimal``.
 
 The answer is the last line that starts with ``Answer:``, ignoring case, leading spaces and the
 Markdown characters ``*``, ``_`` and backticks. A number elsewhere in the text is working, not an
-answer. After the colon comes one number and nothing else: an optional currency sign, an
+answer. Each line is first unwrapped from common markup: heading and blockquote markers at the
+start, one pair of math delimiters around the whole line, and ``\text{}``, ``\textbf{}`` and
+``\boxed{}``, with the LaTeX escapes ``\$``, ``\%`` and ``{,}``. Unwrapping leaves a line alone
+unless it starts with ``#`` or ``>``, is wrapped in math delimiters, or holds a backslash or a
+brace, and no line that ``number_match@1`` passed does. So an answer it passed fails now only if
+a later marked-up line gives another number, which is the last-line rule at work.
+
+After the colon comes one number and nothing else: an optional currency sign, an
 optional sign, digits with correct thousands separators and an optional decimal part, then
 optionally a ``%`` or one word as a unit, then an optional full stop. Markdown characters and
 spaces around it are ignored.
@@ -28,6 +35,10 @@ _NUMBER = re.compile(
     r"(?:[ \t]*(?:%|[^\W\d_]+))?"
     r"\.?"
 )
+_LEADING = re.compile(r"[ \t]*(?:[#>][ \t]*)+")
+_DELIMITERS = (("$$", "$$"), ("\\[", "\\]"), ("\\(", "\\)"), ("$", "$"))
+_COMMAND = re.compile(r"\\(?:textbf|text|boxed)\{([^{}\\]*)\}")
+_ESCAPES = (("\\$", "$"), ("\\%", "%"), ("{,}", ","))
 _DECIMAL = re.compile(r"-?[0-9]+(?:\.[0-9]+)?", re.ASCII)
 _KEYS = ("tolerance", "value")
 _SHOWN = 40
@@ -40,11 +51,37 @@ def _show(text: str) -> str:
     return quoted.encode("utf-8", "backslashreplace").decode("utf-8")
 
 
+def _unwrap(line: str) -> str:
+    """The line without the LaTeX and Markdown that can surround an answer line.
+
+    A line that doesn't start with ``#`` or ``>``, isn't wrapped in math delimiters and holds no
+    backslash or brace comes back unchanged.
+    """
+    leading = _LEADING.match(line)
+    if leading:
+        line = line[leading.end() :]
+    stripped = line.strip(" \t")
+    for opening, closing in _DELIMITERS:
+        inner = len(stripped) - len(opening) - len(closing)
+        if inner >= 0 and stripped.startswith(opening) and stripped.endswith(closing):
+            line = stripped[len(opening) : len(stripped) - len(closing)]
+            break
+    if "\\" not in line and "{" not in line:
+        return line
+    for escape, plain in _ESCAPES:
+        line = line.replace(escape, plain)
+    while True:
+        unwrapped = _COMMAND.sub(r"\1", line)
+        if unwrapped == line:
+            return line
+        line = unwrapped
+
+
 def _last_answer(text: str) -> str | None:
     """What follows the colon on the last ``Answer:`` line, or None without one."""
     found = None
     for line in text.splitlines():
-        match = _ANSWER.fullmatch(line)
+        match = _ANSWER.fullmatch(_unwrap(line))
         if match:
             found = match[1]
     return found
@@ -83,7 +120,7 @@ def check_expected(expected: Mapping[str, Any]) -> str | None:
 
 
 class NumberMatch:
-    name = "number_match@1"
+    name = "number_match@2"
 
     def check_expected(self, expected: Mapping[str, Any]) -> str | None:
         return check_expected(expected)
