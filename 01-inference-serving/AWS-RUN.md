@@ -63,7 +63,16 @@ df -Pk . | awk 'NR==2 {printf "%.0f GB free\n", $4 * 1024 / 1e9}'
 
 Expect each to print a version, `git status` to print nothing, and enough free space. `docker
 buildx version` passes even with the Docker daemon stopped, so the `docker info` line is the
-one that proves Docker can build. Without `session-manager-plugin`, install it with
+one that proves Docker can build. On macOS with Docker Desktop, also pull the serving image's
+base once, so that a Keychain prompt from Docker's credential helper shows up now and not as a
+`make push` in step 1.4 that seems to hang:
+
+```bash
+docker pull --platform linux/amd64 python:3.13-slim@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7
+```
+
+Expect it to finish without waiting. If a Keychain dialog appears, allow it. The `docker login`
+in step 1.4 can ask once more. Without `session-manager-plugin`, install it with
 `brew install --cask session-manager-plugin` on macOS, or on Linux with the package from
 [AWS's instructions](https://docs.aws.amazon.com/systems-manager/latest/userguide/install-plugin-linux-overview.html),
 for example on Debian or Ubuntu:
