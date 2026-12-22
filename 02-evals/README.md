@@ -145,7 +145,9 @@ The same commands ask stage 01 on AWS. Open the SSM tunnel of
 `run`'s default `--url`, and run step 2 as above. Stage 02 adds no Terraform. Only answering
 happens there; scoring and judging run on this machine, after the tunnel is closed. The run file
 records the backend that answered, `vllm` or `bedrock`, and a Bedrock run is never compared with
-a GPU run: it has another model and the provider's own sampling.
+a GPU run: it has another model and the provider's own sampling. This stage's
+[AWS-RUN.md](AWS-RUN.md) has the maintainer's run, step by step, with what to expect and what
+to send back, and [a diagram of the path](AWS-RUN.md#how-the-questions-reach-the-model).
 
 ### What the numbers mean
 
