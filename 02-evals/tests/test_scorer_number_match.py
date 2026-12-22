@@ -213,7 +213,7 @@ async def test_the_score_names_the_answer_and_the_scorer():
     assert score == Score(
         case_id="math-012",
         sample=1,
-        scorer="number_match@1",
+        scorer="number_match@2",
         passed=True,
         reason="42 is within 0 of 42",
     )
@@ -263,4 +263,107 @@ async def test_scoring_a_case_with_a_wrong_expected_raises():
 
 def test_load_scorers_finds_number_match():
     assert load_scorers()["number_match"] is SCORER
-    assert SCORER.name == "number_match@1"
+    assert SCORER.name == "number_match@2"
+
+
+# Markup around the Answer: line, as models write it (#325). The shapes from the Bedrock run come
+# first: a $$ block around \text{Answer: } N, \text{Answer: N}, \boxed{Answer: N} and a heading.
+MARKUP = [
+    "$$\n\\text{Answer: } 42\n$$",
+    WORKING + "$$\n\\text{Answer: } 42\n$$",
+    "\\text{Answer: 42}",
+    "\\boxed{Answer: 42}",
+    "### **Answer: 42**",
+    "$$\\text{Answer: } 42$$",
+    "$\\text{Answer: } 42$",
+    "\\[ \\text{Answer: } 42 \\]",
+    "\\( \\text{Answer: } 42 \\)",
+    "\\textbf{Answer:} 42",
+    "\\text{Answer: } \\boxed{42}",
+    "\\boxed{\\text{Answer: } 42}",
+    "\\text{Answer: } 42 \\text{ kites}",
+    "# Answer: 42",
+    "  ## Answer: 42",
+    "> Answer: 42",
+    "> ### **Answer:** 42",
+    "#Answer:42",
+    "$$ \\text{Answer: } \\$42 $$",
+]
+
+
+@pytest.mark.parametrize("text", MARKUP)
+async def test_markup_around_the_answer_line_is_unwrapped(text):
+    score = await grade(text)
+
+    assert score.passed, score.reason
+    assert score.reason == "42 is within 0 of 42"
+
+
+@pytest.mark.parametrize("text", MARKUP)
+async def test_markup_around_a_wrong_number_still_fails(text):
+    score = await grade(text.replace("42", "41"))
+
+    assert not score.passed
+    assert score.reason == "expected 42 ± 0, got 41"
+
+
+@pytest.mark.parametrize(
+    ("text", "value"),
+    [
+        ("\\text{Answer: } 12.5\\%", "12.5"),
+        ("$$\\text{Answer: } 1{,}234.50$$", "1234.5"),
+        ("\\text{Answer: } -42", "-42"),
+        ("\\text{Answer: } \u221242", "-42"),
+    ],
+)
+async def test_latex_escapes_become_what_they_stand_for(text, value):
+    score = await grade(text, value=value)
+
+    assert score.passed, score.reason
+
+
+@pytest.mark.parametrize(
+    ("text", "reason"),
+    [
+        # the marker is still required: a box alone may be a step of the working
+        ("$$\n\\boxed{42}\n$$", "no line starting with Answer:"),
+        ("\\boxed{42}", "no line starting with Answer:"),
+        ("### Final Answer: 42", "no line starting with Answer:"),
+        ("### Final Answer:\n$$\n\\boxed{42}\n$$", "no line starting with Answer:"),
+        ("\\text{The answer: } 42", "no line starting with Answer:"),
+        ("\\textit{Answer: 42}", "no line starting with Answer:"),
+        ("$$ \\text{Answer: } 42", "no line starting with Answer:"),
+        # the number rules after the colon are unchanged
+        ("\\text{Answer: } 4.2e1", "not one number"),
+        ("\\text{Answer: } 84/2", "not one number"),
+        ("\\text{Answer: } \\frac{84}{2}", "not one number"),
+        ("\\text{Answer: } 1{,}23", "not one number"),
+        ("\\text{Answer: } 42 \\text{ US dollars}", "not one number"),
+        # the last Answer: line still wins, whichever is marked up
+        ("$$\n\\text{Answer: } 42\n$$\nAnswer: 41", "got 41"),
+        ("Answer: 42\n### **Answer: 41**", "got 41"),
+        # broken markup never raises or hangs
+        ("\\boxed{" * 2_000 + "Answer: 42", "no line starting with Answer:"),
+        ("\\text{" * 5_000, "no line starting with Answer:"),
+        ("#" * 10_000, "no line starting with Answer:"),
+    ],
+)
+async def test_markup_never_passes_what_plain_text_would_fail(text, reason):
+    score = await grade(text)
+
+    assert not score.passed
+    assert reason in score.reason
+
+
+@pytest.mark.parametrize(("text", "value"), PASS)
+async def test_a_plain_answer_line_is_left_exactly_as_it_was(text, value):
+    from lab_evals.scorers.number_match import _unwrap
+
+    for line in text.splitlines():
+        assert _unwrap(line) == line
+
+
+async def test_deeply_nested_markup_unwraps_in_time():
+    score = await grade("\\boxed{" * 2_000 + "Answer: 42" + "}" * 2_000)
+
+    assert score.passed, score.reason

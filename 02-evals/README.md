@@ -171,7 +171,10 @@ to send back, and [a diagram of the path](AWS-RUN.md#how-the-questions-reach-the
 - **One file per run, many steps.** A step can be redone without the others, and the file is
   the record. The price is that the steps must be run in order by hand.
 - **Strict scorers.** A right answer in the wrong format fails, so a scorer never passes a wrong
-  one. The pass rate measures following the format as well as being right.
+  one. The pass rate measures following the format as well as being right. Where that format is
+  only the wrapping, the scorer looks through it: `math` measures the number and the `Answer:`
+  marker the question asks for, not whether the model writes LaTeX or Markdown around them. The
+  `format` category measures following a format.
 - **A judge that has to earn its place.** Open questions count only after `judge-check` trusts
   the judge, which costs a person grading 100 answers once per judge.
 - **A gate that can say can't tell.** It never calls luck a loss or a gain, so on a small set it
@@ -319,7 +322,9 @@ uv run python -m lab_evals score results/<run_id>.json [--cases DIR]
 grades the answers in a run file with the code scorers and saves the scores into the same file,
 so a fixed scorer can grade an old run again without asking the model again. The questions must
 hash to the run's `dataset_sha256`. Every code-graded answer gets one score, and scoring again
-replaces the earlier code scores, so a new scorer version leaves no old ones behind. An answer
+replaces the earlier code scores, so a new scorer version leaves no old ones behind. `gate`
+compares only runs scored under the same scorer names, so after a scorer's version changes, score
+every run again, the baseline included. An answer
 that never came fails with the reason `no answer (<status>)`, without calling its scorer, and
 stays in the total. So does an answer that stopped at its question's `max_tokens`, with the
 reason `cut off at max_tokens (<limit>)`: its text is unfinished, and a scorer could read a
@@ -347,7 +352,7 @@ what the answer had instead.
 | Scorer | `expected` | Passes when |
 |---|---|---|
 | `json_match@1` | `{"value": <object>}` | The whole answer is one JSON object equal to `value`. One code fence around it is allowed |
-| `number_match@1` | `{"value": "<decimal>", "tolerance": "<decimal>"}` | The number on the last `Answer:` line is within `tolerance` of `value` |
+| `number_match@2` | `{"value": "<decimal>", "tolerance": "<decimal>"}` | The number on the last `Answer:` line, read through LaTeX and Markdown, is within `tolerance` of `value` |
 | `text_match@1` | `{"accept": ["Tuesday", "on Tuesday"]}` | The whole answer, normalized, equals one accepted text, normalized |
 | `abstains@1` | `{}` | The whole answer, normalized, is `Not in the document` |
 | `format_rules@1` | `{"rules": [...]}` | Every rule holds |
@@ -359,7 +364,14 @@ levels fail before they are parsed.
 
 `number_match` reads only the last line that starts with `Answer:`. Case, leading spaces and
 Markdown `*`, `_` and backticks don't matter. A right number that appears only in the working
-fails. After the colon there must be exactly one number. It may have a currency sign, a sign,
+fails. Each line is first unwrapped from the markup models put around an answer line: heading
+and blockquote markers (`#`, `>`) at the start, one pair of math delimiters around the whole line
+(`$$`, `$`, `\[ \]`, `\( \)`), and `\text{}`, `\textbf{}` and `\boxed{}`, with the LaTeX escapes
+`\$`, `\%` and `{,}`. So `$$ \text{Answer: } 52.08 $$`, `\boxed{Answer: 52.08}` and
+`### **Answer: 52.08**` all read as `Answer: 52.08`. The marker is still required: `\boxed{52.08}`
+alone fails, because a box can hold a step of the working. Version 1 failed every such line
+with `no line starting with Answer:`. A line that version 1 passed holds none of this markup and
+reads the same. After the colon there must be exactly one number. It may have a currency sign, a sign,
 correct thousands commas, and one `%` or unit word after it. Exponents, fractions and a second
 number all fail. The comparison runs in `Decimal` with enough digits that it never rounds.
 
