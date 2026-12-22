@@ -107,7 +107,7 @@ uv run --locked python -m lab_evals check-cases --complete
 
 Expect a table with `clean` and `noisy` equal to `complete` on every line, 400 `test` questions
 and their 400 noisy twins, and last
-`test dataset_sha256 640e2f80144f978a81dee73d792617a006926e029950877b240c110257421575`. A
+`test dataset_sha256 fbaac85ba51aede92951977ce05c0c63a0077f05305af2907c14ff916ec43777`. A
 different hash means the questions differ from those of every other run on `main`: stop and
 send back the table.
 

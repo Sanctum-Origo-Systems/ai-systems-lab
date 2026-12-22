@@ -252,7 +252,7 @@ with a common word starts in lower case. One slip in ten words is what a fast ty
 a message that isn't read back: visibly careless, still read without stopping.
 
 Nothing an answer depends on changes: pasted texts and documents, anything with a digit,
-names and other capitalised words, anything in quotes, backticks or parentheses, the rest of a
+numbers written as words such as `three` or `second`, names and other capitalised words, anything in quotes, backticks or parentheses, the rest of a
 line after `exactly:`, every word in the question's `expected`, words of three letters or
 fewer, and words such as `not`, `only`, `most` and `least`. `check-cases` refuses a twin that
 changes any of it, or differs from its clean question in anything but the prompt. A twin is
