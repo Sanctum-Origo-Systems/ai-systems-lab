@@ -80,6 +80,14 @@ EOF
 }
 ```
 
+**Use a profile whose credentials renew themselves,** as
+[01's guide](../01-inference-serving/AWS-RUN.md#how-to-read-each-step) warns. A round takes hours
+from the first apply, and the teardown comes last. Static keys, or keys exported from an assumed
+role, can expire in the middle of the run or the destroy: on the first run they did. An IAM
+Identity Center profile (`aws sso login --profile <profile>` before you start) or a profile
+with a `credential_process` renews itself. Run `aws sts get-caller-identity` before the teardown,
+and sign in again first if it fails.
+
 ## E0. Preflight on this machine: read-only
 
 Nothing in this section touches AWS.
@@ -97,7 +105,7 @@ Expect a version from each, and nothing from `git status`. The run file records 
 was asked from, with `-dirty` if anything is uncommitted, so a dirty tree makes a run nobody
 can reproduce. 01's `.tfvars` and `backend.hcl` files are git-ignored and don't count, and
 neither do run files in `02-evals/results/` or grading files in `02-evals/grading/`: they are
-what the commands write, not code.
+what the commands write, not code. macOS's `.DS_Store` files are git-ignored too.
 
 **E0.2 The questions.**
 
@@ -154,8 +162,8 @@ curl -s http://127.0.0.1:8080/metrics | grep -o 'backend="[a-z]*"' | sort -u
 
 Expect `{"status":"ok"}` and exactly one line, `backend="bedrock"`.
 
-**E1.3 Ask the questions.** 800 questions, the 400 and their noisy twins, 4 at a time, about 20
-to 40 minutes.
+**E1.3 Ask the questions.** 800 questions, the 400 and their noisy twins, 4 at a time. The
+first run took about 5 minutes.
 
 ```bash
 RUN_BEDROCK="$(make -s eval-run ARGS="--split test --label aws-bedrock --model $BEDROCK_MODEL_ID \
@@ -456,7 +464,8 @@ balancer $0.031 and the Fargate tasks $0.037. A running GPU server adds $0.816: 
 the teardown: $0.41. The 800 questions allow at most 651,680 output tokens in all, the sum of
 their `max_tokens`, so Bedrock's output costs at most $0.39 at $0.60 per 1M; most answers stop
 well before their limit. Their prompts are 405,865 characters, about 101,000 tokens, $0.02 at
-$0.15 per 1M. Logs and NAT traffic add a few cents.
+$0.15 per 1M. Logs and NAT traffic add a few cents. The first run wrote 127,593 output tokens in
+all, $0.08 of Bedrock output.
 
 **Round 2, about $2.15.** About 4.25 hours of stack: $0.50. The GPU server up for about 2
 hours, $1.63: it starts during R2.4, boots in about 15 minutes, and runs through E2.3 and
