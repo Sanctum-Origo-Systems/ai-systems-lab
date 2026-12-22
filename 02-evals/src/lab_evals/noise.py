@@ -7,7 +7,8 @@ common shortenings. Everything an answer depends on stays byte for byte as it wa
 
 - pasted texts: the lines between two ``---`` lines, and the document after ``Document:`` up to
   the ``Question:`` line;
-- anything with a digit in it, such as numbers, dates, times, prices and codes;
+- anything with a digit in it, such as numbers, dates, times, prices and codes, and numbers
+  written as words, such as ``three``, ``second`` and ``quarter``;
 - capitalised words that don't start a sentence, such as names and places, and capitalised
   sentence starts that aren't common words, such as a name opening a sentence;
 - anything in double quotes, backticks or parentheses, such as JSON field names, types and the
@@ -68,6 +69,19 @@ KEEP_WORDS = frozenset(
     """.split()
 )
 """Words whose slip could change what is asked. They are never changed."""
+
+NUMBER_WORDS = frozenset(
+    """
+    zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen
+    fifteen sixteen seventeen eighteen nineteen twenty thirty forty fifty sixty seventy eighty
+    ninety hundred thousand million billion second third fourth fifth sixth seventh eighth ninth
+    tenth eleventh twelfth twentieth hundredth half halves quarter quarters dozen dozens double
+    triple single pair couple
+    """.split()
+)
+"""Numbers written as words, and ordinals: values, like numbers in digits. Never changed.
+
+``first`` and ``once`` and ``twice`` are already in ``KEEP_WORDS``."""
 
 SHORTENINGS: Mapping[str, str] = {
     "you": "u",
@@ -197,7 +211,7 @@ def segment(prompt: str, expected: Mapping[str, Any]) -> list[Piece]:
                         and text[1:] == text[1:].lower()
                     ):
                         kind = "start"
-                elif lower in keep or lower in KEEP_WORDS:
+                elif lower in keep or lower in KEEP_WORDS or lower in NUMBER_WORDS:
                     kind = "fixed"
                 elif lower in SHORTENINGS or "'" in text or (len(text) >= 4 and text.isalpha()):
                     kind = "word"
@@ -247,7 +261,16 @@ def _change_word(word: str, rng: random.Random) -> str:
         return word.replace("'", "")
     if word.lower() in SHORTENINGS and (len(word) < 4 or rng.random() < 0.5):
         return SHORTENINGS[word.lower()]
-    return _typo(word, rng)
+    # A slip must not make a word that changes what is asked, such as "then" into "ten".
+    for _ in range(MAX_TYPO_DRAWS):
+        changed = _typo(word, rng)
+        if changed.lower() not in KEEP_WORDS | NUMBER_WORDS:
+            return changed
+    return word[:2] + word[1:]  # a doubled second letter can't be any of them
+
+
+MAX_TYPO_DRAWS = 20
+"""How many typos ``_change_word`` draws before it doubles the second letter instead."""
 
 
 def _change_mark(mark: str, rng: random.Random) -> str:

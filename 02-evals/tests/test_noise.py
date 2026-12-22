@@ -19,6 +19,7 @@ from lab_evals.cases import CASES_ROOT, SPLITS, CaseError, load_cases, prompt_ke
 from lab_evals.commands.generate_cases import SEEDS
 from lab_evals.noise import (
     KEEP_WORDS,
+    NUMBER_WORDS,
     START_WORDS,
     SUFFIX,
     WORDS_PER_CHANGE,
@@ -31,6 +32,15 @@ from lab_evals.scorers import load_scorers
 from lab_evals.types import Case
 
 WORD = re.compile(r"[A-Za-z]+(?:'[A-Za-z]+)?")
+
+
+SPELLED = frozenset(
+    """
+    one two three four five six seven eight nine ten eleven twelve twenty thirty forty fifty
+    hundred thousand second third fourth fifth half quarter dozen
+    """.split()
+)
+"""Numbers in words, listed here on their own, so the check doesn't trust ``NUMBER_WORDS``."""
 
 
 def committed_pairs(split: str) -> list[tuple[Case, Case]]:
@@ -100,6 +110,7 @@ def test_a_twin_keeps_what_an_answer_depends_on(pair):
     assert re.findall(r"exactly:.*", a) == re.findall(r"exactly:.*", b), "an exact reply changed"
     assert names(a) == names(b), "a name changed"
     assert kept(a, KEEP_WORDS) == kept(b, KEEP_WORDS), "a word that must stay changed"
+    assert kept(a, SPELLED) == kept(b, SPELLED), "a number in words changed"
     assert a.count("\n") == b.count("\n"), "the lines changed"
 
 
@@ -247,6 +258,15 @@ def test_pasted_text_and_the_document_never_change():
         assert "quay every morning.\n\nQuestion: " in twin
 
 
+@pytest.mark.parametrize("word", ["three", "Four", "second", "quarter", "dozen", "twelfth"])
+def test_a_number_in_words_never_changes(word):
+    prompt = f"Describe the {word} lantern festival in the valley, with every colourful detail."
+    for seed in range(200):
+        twin = make_twin(case(prompt, expected={}), seed).prompt
+        assert f" {word} " in twin, (seed, twin)
+    assert word.lower() in NUMBER_WORDS
+
+
 def test_a_judge_rule_names_no_words_that_must_stay():
     pieces = segment("Explain how a ferry crosses a river.", {"rubric": "It must say ferry."})
     assert any(piece.text == "ferry" and piece.kind == "word" for piece in pieces)
@@ -391,3 +411,12 @@ def test_a_clean_question_reads_and_hashes_as_before_twins(tmp_path):
     clean = case(LONG)
     write_cases(tmp_path / "dev" / "format.jsonl", [clean])
     assert "twin" not in (tmp_path / "dev" / "format.jsonl").read_text()
+
+
+def test_a_slip_never_makes_a_number_or_a_word_that_must_stay():
+    prompt = "Describe what happens then, when the river rises above the long stone path."
+    for seed in range(300):
+        words = set(
+            re.findall(r"[a-z]+", make_twin(case(prompt, expected={}), seed).prompt.lower())
+        )
+        assert not words & {"ten", "one", "none", "most", "last"} - {"then"}, seed
