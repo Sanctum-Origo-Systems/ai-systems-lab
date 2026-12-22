@@ -15,7 +15,7 @@ from enum import StrEnum
 from pathlib import Path
 
 from lab_evals.cases import dataset_sha256
-from lab_evals.stats import Interval, mcnemar_exact, paired_difference
+from lab_evals.stats import Interval, design_effect, mcnemar_exact, paired_difference
 from lab_evals.types import JUDGE, Answer, Case, Run, Score, scorer_base
 
 MARGIN = 0.05
@@ -62,10 +62,19 @@ class Comparison:
     lost_ids: tuple[str, ...]
     must_pass_failed: tuple[str, ...]
     """The ``must_pass`` questions the candidate failed, among those counted."""
+    groups: int
+    """How many groups the questions counted fall into: a question and its noisy twin are one
+    group, and any other question is a group of its own."""
     p_value: float
-    """``mcnemar_exact(gained, lost)``."""
+    """``mcnemar_exact`` over groups: those that gained more questions than they lost against
+    those that lost more. Without twins every group is one question, so it is
+    ``mcnemar_exact(gained, lost)``."""
+    design_effect: float
+    """``stats.design_effect`` of the groups: how much twins that change together widen the
+    interval. 1 without twins."""
     interval: Interval
-    """``paired_difference(gained, lost, questions)``: candidate's pass rate minus baseline's."""
+    """``paired_difference(gained, lost, questions, design_effect=...)``: candidate's pass rate
+    minus baseline's."""
     baseline_rate: float
     candidate_rate: float
     changed_texts: int
@@ -107,6 +116,16 @@ def compare(
     lost_ids = tuple(case.id for case in counted if new_passed[case.id] < old_passed[case.id])
     total = len(counted)
 
+    # A noisy twin is the same task as its clean question, so the two change together more
+    # often than two unrelated questions: they count as one group for the p-value and widen
+    # the interval by the design effect.
+    groups: dict[str, list[int]] = {}
+    for case in counted:
+        change = int(new_passed[case.id]) - int(old_passed[case.id])
+        groups.setdefault(case.twin or case.id, []).append(change)
+    changes = [(sum(group), len(group)) for group in groups.values()]
+    effect = design_effect(changes, len(gained_ids), len(lost_ids))
+
     left_out = None
     if trusted_judge is None and open_cases:
         old_open = _judged(baseline, old_answers, open_cases)
@@ -130,8 +149,13 @@ def compare(
         must_pass_failed=tuple(
             case.id for case in counted if case.must_pass and not new_passed[case.id]
         ),
-        p_value=mcnemar_exact(len(gained_ids), len(lost_ids)),
-        interval=paired_difference(len(gained_ids), len(lost_ids), total),
+        groups=len(changes),
+        p_value=mcnemar_exact(
+            sum(1 for change, _ in changes if change > 0),
+            sum(1 for change, _ in changes if change < 0),
+        ),
+        design_effect=effect,
+        interval=paired_difference(len(gained_ids), len(lost_ids), total, design_effect=effect),
         baseline_rate=sum(old_passed.values()) / total,
         candidate_rate=sum(new_passed.values()) / total,
         changed_texts=sum(old_answers[case.id].text != new_answers[case.id].text for case in cases),

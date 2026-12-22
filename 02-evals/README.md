@@ -20,7 +20,7 @@ All Python lives in `src/lab_evals/`. `python -m lab_evals <command>` is the onl
 | `runner` | Asks every question of a split, a few at a time, and returns every answer, sorted |
 | `scoring` | Grades a finished run's answers with the code scorers |
 | `judge` | Asks a local chat model to grade one open answer against its question's rule |
-| `stats` | McNemar's exact test, the paired-difference and Wilson intervals, and Cohen's kappa |
+| `stats` | McNemar's exact test, the paired-difference and Wilson intervals, the design effect of grouped questions, and Cohen's kappa |
 | `compare` | Pairs two runs question by question and decides pass, fail or can't tell |
 | `report` | Turns one or more run files into Markdown tables, one column per run |
 | `grading` | Draws the blind sheet of open answers a person grades by hand, and its key; writes the file the grades are typed into and reads it back into `grades.jsonl` |
@@ -28,6 +28,7 @@ All Python lives in `src/lab_evals/`. `python -m lab_evals <command>` is the onl
 | `langfuse_sink` | Stores a scored run in Langfuse as a dataset and an experiment, without importing `langfuse` |
 | `commands` | The commands, one module each. A new file here is a new command |
 | `templates` | Makes questions from seeded templates, one module per category |
+| `noise` | Makes each question's noisy twin, typed carelessly, and checks that a twin changes nothing an answer needs |
 | `scorers` | The scorers that grade answers in code, one module each |
 
 Tests live in `tests/` and run offline, without a model.
@@ -205,11 +206,13 @@ same seed gives the same bytes in any process. If the published questions leak i
 training data, another seed gives a fresh set of the same difficulty.
 
 ```bash
-uv run python -m lab_evals generate-cases   # writes <split>/<category>.jsonl for each one
+uv run python -m lab_evals generate-cases   # writes <split>/<category>.jsonl for each one,
+                                            # then <split>/<category>-noisy.jsonl for all six
 ```
 
 It writes as many questions as `COMPOSITION` asks, with seed 2 for `test` and 1 for `dev`. `dev`
-avoids `test`'s prompts. A test runs it again and compares the committed files byte for byte.
+avoids `test`'s prompts. Then it writes every question's noisy twin, typed or generated: see
+[Noisy twins](#noisy-twins). A test runs it again and compares the committed files byte for byte.
 
 `extract` has six kinds of made-up text: an order confirmation, a booking change, a delivery
 note, a meeting note, a repair ticket and a library notice. Each question asks for four to six
@@ -233,6 +236,33 @@ above 0, and it isn't one of the numbers in the prompt, so copying a number neve
 question needs a rounding rule. The cost is the same as for `extract`: six fixed wordings, so
 the set tests arithmetic on new numbers more than reading new kinds of text.
 
+### Noisy twins
+
+Every question has a twin in the same split: the same task, typed as a person in a hurry
+might, with the same right answer and scorer. `test` has 400 questions and 400 twins, `dev` 100
+and 100. One run asks both, so it measures the model on tidy questions and on careless ones,
+and the report compares each twin with its clean question.
+
+A twin changes only the words a person would type, the instructions and the question: about
+one change in ten typed words, at least one per prompt. A change is a typo inside a word of four
+letters or more (a neighbouring key, two letters swapped, one dropped or doubled, never the
+first letter), a full stop or comma dropped, a question mark doubled, an apostrophe dropped,
+or a chat shortening such as `pls` or `u`. In half of the twins, every sentence that starts
+with a common word starts in lower case. One slip in ten words is what a fast typist leaves in
+a message that isn't read back: visibly careless, still read without stopping.
+
+Nothing an answer depends on changes: pasted texts and documents, anything with a digit,
+names and other capitalised words, anything in quotes, backticks or parentheses, the rest of a
+line after `exactly:`, every word in the question's `expected`, words of three letters or
+fewer, and words such as `not`, `only`, `most` and `least`. `check-cases` refuses a twin that
+changes any of it, or differs from its clean question in anything but the prompt. A twin is
+drawn from the split's seed and its clean question's id, so editing one question changes only
+its own twin, and `generate-cases` writes them all again. Twins are never `must_pass`.
+
+The trade-off: the noise is made by rules, so it is a floor for real careless typing, not a
+sample of it. It never misspells a name or a number, and never writes a question in other
+words, as people do.
+
 ### What the questions don't cover
 
 Every question in [cases/](cases/) is made up: the texts, names, companies and numbers are
@@ -244,7 +274,9 @@ purpose, so it says nothing about:
 - **tools:** no question lets the model call a function or look anything up;
 - **several turns:** every question is one prompt and one answer, with no conversation;
 - **real users:** the questions were written for the eval, not taken from what people ask, so
-  their mix of topics and difficulty is a choice, not a measurement.
+  their mix of topics and difficulty is a choice, not a measurement;
+- **real phrasing:** the noisy twins add careless typing by rule, but no question is asked in
+  other words, in slang, half-finished, misspelled where it matters, or transcribed from speech.
 
 ## Asking and scoring
 
@@ -367,7 +399,8 @@ uv run python -m lab_evals report results/<run_id>.json [more run files] [--case
 
 prints Markdown to stdout, with one column per run in the order given. It has five tables:
 the setup of each run, the pass rate, the answers that never came, the pass rate of the open
-questions by answer length, and the ids that failed. It depends only on its inputs, so the same
+questions by answer length, and the ids that failed. When the questions have noisy twins, a
+sixth, clean and noisy, comes after the pass rate. It depends only on its inputs, so the same
 files give the same bytes and the output can be committed.
 
 Each pass rate is `passed/total`, the percentage, and its 95% Wilson range. There is one row
@@ -378,6 +411,14 @@ failed answer. An open answer the judge hasn't graded is left out of the rate an
 own row. Under 1,000 questions percentages have no decimals, since one would claim more
 precision than there is. With `samples` above 1 the rate is over every answer and the range is
 left out, because repeated answers to one question aren't independent.
+
+The clean and noisy table pairs each twin with its clean question in the same run. Per
+code-graded category, for all code-graded questions and for the judged open ones, it gives the
+clean and the noisy passed/total, the noisy pass rate minus the clean one in points with its
+95% Bonett-Price interval, how many pairs passed only clean or only noisy, and McNemar's exact
+p-value. A pair counts only when both answers are graded. A drop whose interval stays below 0
+says careless typing costs this setup answers; an interval across 0 says it can't be told
+apart from luck on this many questions. With `samples` above 1 it shows `-`.
 
 The length table ranks the judged open answers of each run by characters, ties by case id,
 and cuts them into thirds, the first thirds taking any extra one. A judge that favors long
@@ -642,10 +683,19 @@ machines can be, which shows whether the hardware moves the grades more than the
 
 ### The decision
 
-Each question counts once: `gained` went from fail to pass, `lost` from pass to fail. A failed
-request is a failed answer, whatever its score says. The p-value is McNemar's exact test on
-`gained` and `lost`, and the interval is the 95% Bonett-Price interval of the candidate's pass
-rate minus the baseline's. The margin is 5 points. In this order:
+Each question counts once, noisy twins included: `gained` went from fail to pass, `lost` from
+pass to fail. A failed request is a failed answer, whatever its score says. The p-value is
+McNemar's exact test on `gained` and `lost`, and the interval is the 95% Bonett-Price interval
+of the candidate's pass rate minus the baseline's. The margin is 5 points.
+
+A question and its noisy twin ask the same thing, so a change to the model often moves both.
+Counted as two independent questions they would make the result look surer than it is. So
+they are one group: the p-value is McNemar's exact test over groups, those that gained more
+questions than they lost against those that lost more, and the interval is widened by the
+square root of the design effect, how many times the variance grows because twins change
+together (Rao and Scott, 1992; never below 1). The gate prints the number of groups and the
+design effect. Without twins every question is its own group, and both are as above. In this
+order:
 
 1. The candidate fails any `must_pass` question: **fail**.
 2. The interval's low end is above -5 points: **pass**. If the p-value is also below 0.05 and
@@ -677,6 +727,7 @@ must-pass included, and the output says so and shows their pass rates apart.
 ### Noise
 
 Answers don't repeat exactly, even at temperature 0: batching and engine restarts change some.
+A twin's flips are counted with its clean question's, as one group.
 Such flips go both ways, so they widen the interval instead of faking a loss. Comparing two runs
 of the same setup is allowed, and its `gained`, `lost` and changed texts are the noise floor.
 

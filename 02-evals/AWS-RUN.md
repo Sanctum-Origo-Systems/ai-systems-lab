@@ -105,8 +105,9 @@ what the commands write, not code.
 uv run --locked python -m lab_evals check-cases --complete
 ```
 
-Expect a table with 400 `test` questions, `complete` equal to `cases` on every line, and last
-`test dataset_sha256 258ee0e923e4aaa44ad5af6c6dc4b6a6b0d4000173bb2ed7a5fd4e92207582e1`. A
+Expect a table with `clean` and `noisy` equal to `complete` on every line, 400 `test` questions
+and their 400 noisy twins, and last
+`test dataset_sha256 640e2f80144f978a81dee73d792617a006926e029950877b240c110257421575`. A
 different hash means the questions differ from those of every other run on `main`: stop and
 send back the table.
 
@@ -153,7 +154,8 @@ curl -s http://127.0.0.1:8080/metrics | grep -o 'backend="[a-z]*"' | sort -u
 
 Expect `{"status":"ok"}` and exactly one line, `backend="bedrock"`.
 
-**E1.3 Ask the questions.** 400 questions, 4 at a time, about 10 to 20 minutes.
+**E1.3 Ask the questions.** 800 questions, the 400 and their noisy twins, 4 at a time, about 20
+to 40 minutes.
 
 ```bash
 RUN_BEDROCK="$(make -s eval-run ARGS="--split test --label aws-bedrock --model $BEDROCK_MODEL_ID \
@@ -163,7 +165,7 @@ RUN_BEDROCK="$(make -s eval-run ARGS="--split test --label aws-bedrock --model $
 echo "$RUN_BEDROCK"
 ```
 
-Expect `answered 40/400` and so on to `answered 400/400`, then `0 of 400 answers failed`, and
+Expect `answered 80/800` and so on to `answered 800/800`, then `0 of 800 answers failed`, and
 a path that ends in `-aws-bedrock.json`. The path holds your home folder: send back only the
 file name.
 
@@ -171,10 +173,10 @@ The pass criteria:
 
 - **0 failed answers** is what to expect. The admission cap on Bedrock is 32 and the run
   sends 4 at once, so no answer should fail for lack of capacity.
-- **Up to 4 failed with `503`**, 1% of the questions, is throttling by Bedrock. Note the count
+- **Up to 8 failed with `503`**, 1% of the questions, is throttling by Bedrock. Note the count
   and go on: a failed answer counts as a failed answer in the pass rate, which is what a user
   would get.
-- **More than 4, or any other status** (`429`, `504`, `error`): stop and send back the stderr
+- **More than 8, or any other status** (`429`, `504`, `error`): stop and send back the stderr
   lines and `aws logs tail /ai-systems-lab-01/admission --since 30m | tail -30`.
 
 If the command exits with an error before `answered`, nothing was asked or written. Its one
@@ -190,7 +192,7 @@ Expect `split: test`, `model:` the id in `BEDROCK_MODEL_ID`, `provider-managed` 
 revision, quantization and engine version, `engine: bedrock`,
 `sampling: {'temperature': 'provider-default'}`,
 `settings: {'backend': 'bedrock', 'where': 'aws'}`, a commit without `-dirty`, and
-`answers: {'ok': 400}`, or the 503s counted above. Note the cut-off count. If R1.1 showed
+`answers: {'ok': 800}`, or the 503s counted above. Note the cut-off count. If R1.1 showed
 `reasoningContent`, the model's thinking counts against each question's `max_tokens` and can
 cut answers off. Don't raise `max_tokens` for one backend: the count is the result.
 
@@ -209,10 +211,10 @@ Scoring and the report need no stack, so they can wait until the stack is gone.
 make -s eval-score ARGS="$RUN_BEDROCK"
 ```
 
-Expect a table with `passed/total` for `extract` (80), `math` (80), `format` (60), `grounded`
-(50), `unanswerable` (30) and `total` (300), then `Answers with no reply:` with the failed count
-from E1.3, and `Open answers waiting for the judge:` with 100 less any open question that
-failed. The scores are saved into the run file. No pass rate is expected: this is the first
+Expect a table with `passed/total` for `extract` (160), `math` (160), `format` (120),
+`grounded` (100), `unanswerable` (60) and `total` (600), each question and its twin, then
+`Answers with no reply:` with the failed count from E1.3, and
+`Open answers waiting for the judge:` with 200 less any open question that failed. The scores are saved into the run file. No pass rate is expected: this is the first
 measurement of this model on these questions.
 
 **E1.6 Report.**
@@ -221,8 +223,9 @@ measurement of this model on these questions.
 make -s eval-report ARGS="$RUN_BEDROCK" > bedrock-report.md
 ```
 
-Expect a Markdown file with five sections: `Setup`, `Pass rate` with each category's 95% range,
-`Answers that never came`, with the row `cut off at max_tokens`, `Pass rate by answer length`
+Expect a Markdown file with six sections: `Setup`, `Pass rate` with each category's 95% range,
+`Clean and noisy` with each category's twins against their clean questions, `Answers that never
+came`, with the row `cut off at max_tokens`, `Pass rate by answer length`
 and `Failures`. Until the judge has graded the open answers, the row
 `open, graded by the AI judge` shows `-`, `open, not judged yet (not in the rate)` counts them,
 and the length section says `too few`. It names no prompt and no answer text, only ids. `bedrock-report.md` is not in the
@@ -325,7 +328,7 @@ back the output and `grep vllm_extra_args deploy/terraform/01-platform/terraform
 
 **E2.5 Ask the questions.** Copy every value from E2.1 into its flag, exactly as the baseline
 has it. Use one `--sampling KEY=VALUE` for each entry of its `sampling`. The image is the same
-one, so the two files differ only where the setup does. About 20 to 40 minutes.
+one, so the two files differ only where the setup does. About 40 to 80 minutes.
 
 ```bash
 RUN_VLLM="$(make -s eval-run ARGS="--split test --label aws-l4-qwen3.5-9b-16bit --model <model> \
@@ -335,7 +338,7 @@ RUN_VLLM="$(make -s eval-run ARGS="--split test --label aws-l4-qwen3.5-9b-16bit 
 echo "$RUN_VLLM"
 ```
 
-Expect `answered 400/400`, then `0 of 400 answers failed`, and a path that ends in
+Expect `answered 800/800`, then `0 of 800 answers failed`, and a path that ends in
 `-aws-l4-qwen3.5-9b-16bit.json`. **Any failed answer is a fault here:** the admission cap is 12,
 the engine runs 8 at once, and the run sends 4. Stop and send back the stderr lines and
 `aws logs tail /ai-systems-lab-01/admission --since 30m | tail -30`.
@@ -354,7 +357,7 @@ EOF
 ```
 
 Expect `settings: {'backend': 'vllm', 'gpu': 'g6.xlarge', 'where': 'aws'}`, a commit without
-`-dirty`, `answers: {'ok': 400}`, and `same` on all nine lines. A `DIFFERS` line on a flag you
+`-dirty`, `answers: {'ok': 800}`, and `same` on all nine lines. A `DIFFERS` line on a flag you
 typed means a typo: ask again with the right value, since run files are never edited. Note the
 cut-off count.
 
@@ -378,10 +381,11 @@ through make, so its exit status stays visible:
 uv run --locked python -m lab_evals gate "$RUN_VLLM"; echo "exit $?"
 ```
 
-Expect the comparison in Markdown, with `Questions compared: 300`, ending in
-`**Verdict: pass.**` and `exit 0`. Without a trusted judge, the 100 open questions are left out,
-and the line `Open questions: 100 left out of every number above` says so: the verdict is on
-the 300 code-graded questions.
+Expect the comparison in Markdown, with `Questions compared: 600`, the p-value
+`over 300 groups: a question and its noisy twin are one`, ending in `**Verdict: pass.**` and
+`exit 0`. Without a trusted judge, the 200 open questions are left out, and the line
+`Open questions: 200 left out of every number above` says so: the verdict is on the 600
+code-graded questions, the 300 and their twins.
 
 - **pass**, exit 0: the L4 grades as the 4090 does, within 5 points. Expected: same model,
   revision, image and temperature.
@@ -395,12 +399,12 @@ the 300 code-graded questions.
 
 ## No judge here
 
-The 100 open questions stay unjudged in both run files. They are judged later, on the machine
-with the judge that #251 picks and checks against grades a person gave by hand. `gate` counts
-judge grades only under the exact judge name that `judge-check` trusted, so a judge model run
-on this machine would grade under a name that nothing trusts. The run file keeps the answers,
-so judging later loses nothing. No hand grades are needed for this run: the kappa bar of 0.6
-belongs to the judge, not to a run.
+The 200 open questions, 100 and their twins, stay unjudged in both run files. They are judged
+later, on the machine with the judge that #251 picks and checks against grades a person gave by
+hand. `gate` counts judge grades only under the exact judge name that `judge-check` trusted, so
+a judge model run on this machine would grade under a name that nothing trusts. The run file
+keeps the answers, so judging later loses nothing. No hand grades are needed for this run: the
+kappa bar of 0.6 belongs to the judge, not to a run.
 
 ## Privacy
 
@@ -448,15 +452,15 @@ The stack without a GPU costs $0.118 an hour: the NAT gateway and its address $0
 balancer $0.031 and the Fargate tasks $0.037. A running GPU server adds $0.816: the
 `g6.xlarge` $0.805 and its volume $0.011.
 
-**Round 1, about $0.55.** About 3 hours of stack, from 01's preflight to the end of the
-teardown: $0.35. The 400 questions allow at most 173,520 output tokens in all, the sum of their
-`max_tokens`, so Bedrock's output costs at most $0.10 at $0.60 per 1M. Their prompts are
-203,118 characters, about 51,000 tokens, under $0.01 at $0.15 per 1M. Logs and NAT traffic add
-a few cents.
+**Round 1, about $0.85 at most.** About 3.5 hours of stack, from 01's preflight to the end of
+the teardown: $0.41. The 800 questions allow at most 651,680 output tokens in all, the sum of
+their `max_tokens`, so Bedrock's output costs at most $0.39 at $0.60 per 1M; most answers stop
+well before their limit. Their prompts are 405,865 characters, about 101,000 tokens, $0.02 at
+$0.15 per 1M. Logs and NAT traffic add a few cents.
 
-**Round 2, about $1.45.** About 3.5 hours of stack: $0.41. The GPU server up for about 1.25
-hours, $1.02: it starts during R2.4, boots in about 15 minutes, and runs through E2.3 and
-E2.4, E2.5's 20 to 40 minutes, and the teardown. Storage and logs add a few cents. A
+**Round 2, about $2.15.** About 4.25 hours of stack: $0.50. The GPU server up for about 2
+hours, $1.63: it starts during R2.4, boots in about 15 minutes, and runs through E2.3 and
+E2.4, E2.5's 40 to 80 minutes, and the teardown. Storage and logs add a few cents. A
 forgotten teardown costs $0.82 an hour more, until `platform` is destroyed.
 
 **Time.** If 01's teardown removed `base` and the weights, round 2 starts with 01's shared

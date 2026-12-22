@@ -10,8 +10,10 @@ from dataclasses import replace
 import pytest
 from lab_evals.__main__ import main
 from lab_evals.cases import dataset_sha256, write_cases
+from lab_evals.noise import make_twin
 from lab_evals.report import escape
 from lab_evals.runfile import run_to_json
+from lab_evals.stats import paired_difference
 from lab_evals.types import JUDGE, Answer, Case, Run, RunInfo, Score
 
 
@@ -547,3 +549,64 @@ def test_a_missing_file_exits_2(tmp_path, capsys):
     out, err = capsys.readouterr()
     assert (code, out) == (2, "")
     assert "can't read" in err
+
+
+# --- noisy twins ------------------------------------------------------------------------------
+
+
+def test_a_run_with_twins_compares_each_twin_with_its_clean_question(report):
+    clean = (extract(1), extract(2), extract(3), extract(4), math(1), open_case(1))
+    twins = tuple(make_twin(case, 1) for case in clean)
+    cases = clean + twins
+    e1, e2, e3, e4, m1, o1 = clean
+    n1, n2, n3, n4, nm1, no1 = twins
+    run = make_run(
+        info("twins", cases),
+        answers=[ok(no1)],
+        pairs=[
+            graded(e1, True), graded(n1, True),  # passes both
+            graded(e2, True), graded(n2, False),  # only clean
+            graded(e3, True), graded(n3, False),  # only clean
+            graded(e4, False), graded(n4, True),  # only noisy
+            graded(m1, True), graded(nm1, True),
+            graded(o1, True),  # its twin isn't judged yet, so the pair doesn't count
+        ],
+    )  # fmt: skip
+
+    code, out, err = report(cases, run)
+
+    assert (code, err) == (0, "")
+    extract_interval = paired_difference(1, 2, 4)
+    all_interval = paired_difference(1, 2, 5)
+    assert row(section(out, "Clean and noisy"), "extract") == (
+        "clean 3/4, noisy 2/4: -25.0 points "
+        f"({extract_interval.low * 100:+.1f} to {extract_interval.high * 100:+.1f}), "
+        "2 clean only, 1 noisy only, p 1"
+    )
+    assert row(section(out, "Clean and noisy"), "all code-graded") == (
+        "clean 4/5, noisy 3/5: -20.0 points "
+        f"({all_interval.low * 100:+.1f} to {all_interval.high * 100:+.1f}), "
+        "2 clean only, 1 noisy only, p 1"
+    )
+    assert row(section(out, "Clean and noisy"), "open, graded by the AI judge") == "-"
+    assert out.index("## Pass rate") < out.index("## Clean and noisy") < out.index("## Answers")
+
+
+def test_a_run_without_twins_has_no_clean_and_noisy_section(report):
+    run = make_run(info("plain", SMALL[:2]), pairs=[graded(SMALL[0], True), graded(SMALL[1], True)])
+    code, out, _ = report(SMALL[:2], run)
+    assert code == 0
+    assert "## Clean and noisy" not in out
+
+
+def test_a_run_with_samples_above_1_shows_no_pairs(report):
+    clean = (extract(1),)
+    cases = clean + (make_twin(clean[0], 1),)
+    run = make_run(
+        info("repeated", cases, samples=2),
+        pairs=[graded(case, True, sample=s) for case in cases for s in (0, 1)],
+    )
+    code, out, _ = report(cases, run)
+    assert code == 0
+    assert row(section(out, "Clean and noisy"), "extract") == "-"
+    assert "A run that asked each question more than once has no pairs" in out

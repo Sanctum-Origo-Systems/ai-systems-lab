@@ -22,7 +22,12 @@ UNITS = (
 
 
 def committed(split: str) -> tuple[Case, ...]:
-    return tuple(c for c in load_cases(CASES_ROOT, split, load_scorers()) if c.category == "math")
+    """The clean math questions of ``split``: their noisy twins are tested in test_noise."""
+    return tuple(
+        c
+        for c in load_cases(CASES_ROOT, split, load_scorers())
+        if c.category == "math" and not c.noisy
+    )
 
 
 def as_the_command_does() -> dict[str, tuple[Case, ...]]:
@@ -72,8 +77,8 @@ def test_check_cases_finds_no_problem_and_shows_80_and_20_for_math(capsys):
     assert main(["check-cases"]) == 0
 
     rows = [line.split() for line in capsys.readouterr().out.splitlines()]
-    assert ["test", "math", "80", "80"] in rows
-    assert ["dev", "math", "20", "20"] in rows
+    assert ["test", "math", "80", "80", "80"] in rows
+    assert ["dev", "math", "20", "20", "20"] in rows
 
 
 @pytest.mark.parametrize("split", SPLITS)

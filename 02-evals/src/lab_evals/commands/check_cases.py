@@ -34,7 +34,8 @@ def register(subparsers: argparse._SubParsersAction) -> None:
     parser.add_argument(
         "--complete",
         action="store_true",
-        help="also require every category to have exactly as many questions as COMPOSITION",
+        help="also require every category to have exactly as many clean questions as "
+        "COMPOSITION, and a noisy twin for each",
     )
     parser.set_defaults(func=run)
 
@@ -53,13 +54,24 @@ def run(args: argparse.Namespace) -> int:
         except CaseError as exc:
             problems.extend(str(problem) for problem in exc.problems)
 
-    print(f"{'split':<6}{'category':<14}{'cases':>6}{'complete':>10}")
+    print(f"{'split':<6}{'category':<14}{'clean':>6}{'noisy':>7}{'complete':>10}")
     for split, cases in loaded.items():
-        for category, count in count_by_category(cases).items():
-            wanted = COMPOSITION[split][category]
-            print(f"{split:<6}{category:<14}{count:>6}{wanted:>10}")
-            if args.complete and count != wanted:
-                problems.append(f"{split}: category {category} has {count} cases, not {wanted}")
+        clean = count_by_category(cases, noisy=False)
+        noisy = count_by_category(cases, noisy=True)
+        for category, wanted in COMPOSITION[split].items():
+            print(f"{split:<6}{category:<14}{clean[category]:>6}{noisy[category]:>7}{wanted:>10}")
+            if not args.complete:
+                continue
+            if clean[category] != wanted:
+                problems.append(
+                    f"{split}: category {category} has {clean[category]} clean cases, not {wanted}"
+                )
+            # Every twin names a clean question of its own, so equal counts mean one each.
+            if noisy[category] != clean[category]:
+                problems.append(
+                    f"{split}: category {category} has {noisy[category]} noisy twins, "
+                    f"not one per clean case ({clean[category]})"
+                )
     for split, cases in loaded.items():
         print(f"{split} dataset_sha256 {dataset_sha256(cases)}")
 
