@@ -267,20 +267,35 @@ The two changes, both for this run only:
 
   The first two entries are the variable's default, and the third passes its checks in
   `deploy/terraform/01-platform/gpu.tf`. It reaches only a GPU server that starts after the
-  apply, which R2.5 does. It goes into the launch template's `user_data`, which the plan
+  apply, which the R2.4 change below does. It goes into the launch template's `user_data`, which the plan
   shows only in base64. With the stack from round 1, the plan changes in place, as R2.3 says.
   From an empty stack it only adds.
 
-- **R2.4, a 2-hour cooldown.** In the `terraform.tfvars` R2.4 writes, set
-  `autoscaler_env = { LAB_AUTOSCALER_COOLDOWN_S = "7200" }` instead of `"1800"`. The
-  autoscaler stops the server once the backlog and the KV cache have stayed low for the
-  cooldown. At 4 questions at once on a server that runs 8, nothing waits, so they stay low
-  for the whole run, and with 30 minutes the server can stop in the middle of E2.5. The
-  teardown removes the server either way. If it is forgotten, the server runs at most 2 hours
-  idle before it stops.
+- **R2.4, the GPU server pinned on.** In the `terraform.tfvars` R2.4 writes, the autoscaler's
+  map gets a second key:
 
-Expect what 01 says for each step. R2.5's job proves the server is up. Go on to E2.3 within the
-next hour.
+  ```hcl
+  autoscaler_env = { LAB_AUTOSCALER_COOLDOWN_S = "1800", LAB_AUTOSCALER_MIN_REPLICAS = "1" }
+  ```
+
+  At 4 questions at once on a server that runs 8, nothing waits and the KV cache stays low,
+  so the autoscaler sees an idle server and its cooldown could stop it in the middle of E2.5.
+  A stop and a cold start in the middle of the run would also add noise to the very
+  comparison it measures. With a minimum of 1 the autoscaler never asks for fewer than 1. The
+  maximum is still `gpu_max_size`, 1 by default, which the app layer sets itself.
+
+  **This changes R2.5.** The autoscaler sets the group to 1 on its first decision, about 15
+  seconds after its task starts in R2.4, so the GPU server starts during R2.4, not when R2.5's
+  job arrives. In R2.5 the first check prints `1 0` or `1 1`, not `0 0`. The job still waits in
+  the queue until vLLM is up, so it still proves the server works, but the time from submitted
+  to done is no longer a cold start. The phase times are optional here: if you take them,
+  measure from the instance's `LaunchTime`, as R2.5 does.
+
+  The price: the server runs, at $0.82 an hour, until `platform` is destroyed. Destroying `app`
+  alone stops the autoscaler but leaves the group at 1. Tear down right after E2.5.
+
+Expect what 01 says for each step, apart from R2.5's first check. R2.5's job proves the server
+is up.
 
 **E2.3 The service names its backend.**
 
@@ -339,7 +354,9 @@ Expect `settings: {'backend': 'vllm', 'gpu': 'g6.xlarge', 'where': 'aws'}`, a co
 typed means a typo: ask again with the right value, since run files are never edited. Note the
 cut-off count.
 
-**E2.6 Close the tunnel and tear down,** as [Teardown](#teardown) says. The rest needs no stack.
+**E2.6 Close the tunnel and tear down now,** right after E2.5 and before scoring, as
+[Teardown](#teardown) says. The GPU server is pinned on and bills until `platform` is
+destroyed. The rest needs no stack.
 
 **E2.7 Score and report,** as E1.5 and E1.6:
 
@@ -411,7 +428,10 @@ For #282, as one message:
 ## Teardown
 
 As [01's Teardown](../01-inference-serving/AWS-RUN.md#teardown), with its checks that nothing is
-left. Stage 02 adds nothing to destroy. Between round 1 and a round 2 on another day, tear down
+left. Stage 02 adds nothing to destroy. After round 2, the check that matters most is 01's
+`aws ec2 describe-instances` line, which must print `0`: R2.4 pins the GPU server on, so only
+destroying `platform` stops it. Use `make tf-destroy-all`, which destroys `app` and `platform`
+together, not `app` alone. Between round 1 and a round 2 on another day, tear down
 everything, `base` included: the stack without a GPU costs about $2.80 a day, and round 2 may
 be days away. Keep the state bucket. If a weights bucket is left from 01's run, keep it until
 round 2: it costs $0.44 a month and saves R2.1's upload.
@@ -430,9 +450,10 @@ teardown: $0.35. The 400 questions allow at most 173,520 output tokens in all, t
 203,118 characters, about 51,000 tokens, under $0.01 at $0.15 per 1M. Logs and NAT traffic add
 a few cents.
 
-**Round 2, about $1.30.** About 3.5 hours of stack: $0.41. The GPU server up for about an hour,
-from R2.5's cold start of about 15 minutes, through E2.4, to E2.5's 20 to 40 minutes and the
-teardown: $0.82. Storage and logs add a few cents.
+**Round 2, about $1.45.** About 3.5 hours of stack: $0.41. The GPU server up for about 1.25
+hours, $1.02: it starts during R2.4, boots in about 15 minutes, and runs through E2.3 and
+E2.4, E2.5's 20 to 40 minutes, and the teardown. Storage and logs add a few cents. A
+forgotten teardown costs $0.82 an hour more, until `platform` is destroyed.
 
 **Time.** If 01's teardown removed `base` and the weights, round 2 starts with 01's shared
 setup and R2.1 and R2.2 again. The weights are the slow part: 19.3 GB through this machine,

@@ -125,3 +125,27 @@ def test_the_doc_has_one_mermaid_diagram_before_the_steps():
     text = doc()
     assert text.count("```mermaid\n") == 1
     assert text.index("```mermaid\n") < text.index("## E0.")
+
+
+def test_the_autoscaler_keys_are_settings_the_app_layer_leaves_alone():
+    from lab_serving.settings import ServingSettings, env_name
+
+    [line] = re.findall(r"^\s*autoscaler_env = \{(.*)\}$", doc(), re.MULTILINE)
+    doc_env = dict(re.findall(r'(LAB_[A-Z_]+) = "([^"]*)"', line))
+    assert doc_env["LAB_AUTOSCALER_MIN_REPLICAS"] == "1"
+    # Every key is a setting the autoscaler reads.
+    assert set(doc_env) <= {env_name(field) for field in ServingSettings.model_fields}
+    # 01's R2.4 values are kept: the doc only adds to them.
+    r2_4 = GUIDE_01.read_text().split("**R2.4 ", 1)[1]
+    guide_line = re.search(r"^autoscaler_env = \{(.*)\}$", r2_4, re.MULTILINE)
+    guide_env = dict(re.findall(r'(LAB_[A-Z_]+) = "([^"]*)"', guide_line.group(1)))
+    assert guide_env
+    assert {k: doc_env[k] for k in guide_env} == guide_env
+    # ecs.tf merges autoscaler_env first, so a key it sets itself would win.
+    ecs = (ROOT / "deploy" / "terraform" / "01-app" / "ecs.tf").read_text()
+    assert not set(re.findall(r"\b(LAB_[A-Z_]+)\s*=", ecs)) & set(doc_env)
+    # The minimum may not exceed the maximum, which the app layer sets from gpu_max_size.
+    assert "LAB_AUTOSCALER_MAX_REPLICAS = tostring(var.gpu_max_size)" in ecs
+    variable = GPU_TF.read_text().split('variable "gpu_max_size"', 1)[1]
+    max_size = int(re.search(r"default\s*=\s*(\d+)", variable).group(1))
+    assert int(doc_env["LAB_AUTOSCALER_MIN_REPLICAS"]) <= max_size
