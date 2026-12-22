@@ -12,7 +12,15 @@ import httpx
 import pytest
 from lab_evals.__main__ import build_parser
 from lab_evals.cases import CASES_ROOT, dataset_sha256, load_cases, write_cases
-from lab_evals.commands.run import RESULTS_ROOT, Environment, commit_of, http_client, run
+from lab_evals.commands.run import (
+    DATA_DIRS,
+    RESULTS_ROOT,
+    STATUS,
+    Environment,
+    commit_of,
+    http_client,
+    run,
+)
 from lab_evals.runfile import load_run
 from lab_evals.scorers import load_scorers
 from lab_evals.types import Case
@@ -99,7 +107,7 @@ def fake_git(*, head=HEAD, status=""):
 
     def git(*args):
         calls.append(args)
-        return {("rev-parse", "HEAD"): head + "\n", ("status", "--porcelain"): status}[args]
+        return {("rev-parse", "HEAD"): head + "\n", STATUS: status}[args]
 
     git.calls = calls
     return git
@@ -218,7 +226,7 @@ def test_a_clean_tree_records_the_bare_commit(lab):
     assert invoke(lab, git=git) == 0
     (path,) = written(lab)
     assert load_run(path).info.commit == HEAD
-    assert set(git.calls) == {("rev-parse", "HEAD"), ("status", "--porcelain")}
+    assert set(git.calls) == {("rev-parse", "HEAD"), STATUS}
 
 
 def test_the_run_id_is_in_utc_whatever_the_clocks_zone(lab):
@@ -444,6 +452,54 @@ def test_commit_is_unknown_when_git_fails():
     assert commit_of(missing) == "unknown"
     assert commit_of(fake_git(head="")) == "unknown"
     assert commit_of(fake_git(status="?? new.txt\n")) == f"{HEAD}-dirty"
+
+
+def git_repo(tmp_path):
+    """A repository with a workstream ``ws`` holding source and one committed run file."""
+    repo = tmp_path / "repo"
+    workstream = repo / "ws"
+    for name, text in {"src/a.py": "a = 1\n", "results/old.json": "{}\n", "top.md": "x\n"}.items():
+        path = repo / name if name == "top.md" else workstream / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+
+    def git(*args):
+        return subprocess.run(
+            ["git", *args], cwd=workstream, capture_output=True, text=True, check=True
+        ).stdout
+
+    subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
+    git("add", "-A", ":/")
+    git("-c", "user.name=Example", "-c", "user.email=example@example.com", "commit", "-qm", "i")
+    return workstream, git
+
+
+def test_run_files_and_grading_output_dont_make_the_commit_dirty(tmp_path):
+    workstream, git = git_repo(tmp_path)
+    head = git("rev-parse", "HEAD").strip()
+    assert DATA_DIRS == ("results", "grading")
+    assert commit_of(git) == head
+
+    (workstream / "results" / "new.json").write_text("{}\n")
+    (workstream / "results" / "old.json").write_text('{"scores": []}\n')
+    (workstream / "grading").mkdir()
+    (workstream / "grading" / "grades.jsonl").write_text("{}\n")
+    assert commit_of(git) == head
+
+
+@pytest.mark.parametrize(
+    "path",
+    ["ws/src/new.py", "ws/src/a.py", "top.md", "results/x.json", "ws/src/results/x.json"],
+    ids=["new-source", "changed-source", "outside-the-workstream", "results-at-the-root", "nested"],
+)
+def test_any_other_change_still_makes_it_dirty(tmp_path, path):
+    workstream, git = git_repo(tmp_path)
+    head = git("rev-parse", "HEAD").strip()
+    (workstream / "results" / "new.json").write_text("{}\n")
+    changed = workstream.parent / path
+    changed.parent.mkdir(parents=True, exist_ok=True)
+    changed.write_text("changed\n")
+    assert commit_of(git) == f"{head}-dirty"
 
 
 def test_the_dataset_hash_matches_the_loaded_split(lab):

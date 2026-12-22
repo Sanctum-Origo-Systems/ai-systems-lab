@@ -81,3 +81,25 @@ def test_the_only_defaults_are_must_pass_and_finish_reason():
 )
 def test_scorer_base_is_what_comes_before_the_first_at(name, base):
     assert scorer_base(name) == base
+
+
+@pytest.mark.parametrize(
+    ("status", "finish_reason", "cut_off"),
+    [
+        ("ok", "length", True),
+        ("ok", "stop", False),
+        ("ok", None, False),
+        ("timeout", "length", False),
+        ("503", "length", False),
+    ],
+)
+def test_only_an_answer_that_came_back_can_be_cut_off(status, finish_reason, cut_off):
+    answer = Answer(
+        case_id="math-dev-001",
+        sample=0,
+        status=status,
+        text="Answer: 13.7" if status == "ok" else "",
+        output_tokens=1024 if finish_reason == "length" else 12,
+        finish_reason=finish_reason,
+    )
+    assert answer.cut_off is cut_off

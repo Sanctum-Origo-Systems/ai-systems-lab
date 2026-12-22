@@ -199,7 +199,7 @@ async def record_wait(waits: list[float], seconds: float) -> None:
 
 
 def fake_git(*args: str) -> str:
-    return {("rev-parse", "HEAD"): HEAD + "\n", ("status", "--porcelain"): ""}[args]
+    return {("rev-parse", "HEAD"): HEAD + "\n", run_command.STATUS: ""}[args]
 
 
 @dataclass

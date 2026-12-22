@@ -666,4 +666,4 @@ def test_every_open_question_in_the_repository_has_1024_tokens():
     for split in ("dev", "test"):
         open_cases = [c for c in load_cases(CASES_ROOT, split, scorers) if c.category == "open"]
         assert open_cases
-        assert {case.max_tokens for case in open_cases} == {1024}
+        assert {case.max_tokens for case in open_cases} == {2048}

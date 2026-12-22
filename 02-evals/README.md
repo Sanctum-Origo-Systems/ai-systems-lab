@@ -289,7 +289,10 @@ so a fixed scorer can grade an old run again without asking the model again. The
 hash to the run's `dataset_sha256`. Every code-graded answer gets one score, and scoring again
 replaces the earlier code scores, so a new scorer version leaves no old ones behind. An answer
 that never came fails with the reason `no answer (<status>)`, without calling its scorer, and
-stays in the total. The open questions are the judge's: they are skipped, and the judge's
+stays in the total. So does an answer that stopped at its question's `max_tokens`, with the
+reason `cut off at max_tokens (<limit>)`: its text is unfinished, and a scorer could read a
+half-written number, such as `13.7` on its way to `13.74`, or pass a format rule the rest of
+the answer would have broken. The open questions are the judge's: they are skipped, and the judge's
 scores are kept. The same file and questions always give the same bytes.
 
 It prints passed/total per code-graded category and in total, how many answers had no reply,
@@ -306,7 +309,8 @@ and `format` (`format_rules`). Only `open`, where many answers are right, goes t
 
 A scorer with a bug is worse than none, so the scorers are strict. An answer that is right but
 badly formatted fails. They never raise on answer text, and an answer whose status isn't `ok`
-fails. The reason names the first check that failed and what the answer had instead.
+fails, as does one cut off at `max_tokens`. The reason names the first check that failed and
+what the answer had instead.
 
 | Scorer | `expected` | Passes when |
 |---|---|---|

@@ -19,7 +19,7 @@ from decimal import Decimal, Inexact, localcontext
 from lab_evals.templates import Draft, Template
 
 SCORER = "number_match"
-MAX_TOKENS = 400
+MAX_TOKENS = 1024
 TOLERANCE = "0"
 
 MAX_TRIES = 1000
