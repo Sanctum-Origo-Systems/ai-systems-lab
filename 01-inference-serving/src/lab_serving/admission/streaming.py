@@ -56,6 +56,7 @@ from lab_serving.backends.base import (
     GenerateRequest,
     InferenceBackend,
     StreamEvent,
+    error_code_of,
 )
 from lab_serving.clock import Clock
 
@@ -96,6 +97,10 @@ class StreamOutcome:
     """Type name of the exception the backend raised. None when it raised nothing:
     it yielded ``error`` or ended early, or the stream didn't fail. Always None for
     deadline_exceeded."""
+    error_code: str | None = None
+    """The ``code`` of the BackendError the backend raised: the upstream error code or the
+    type of its cause. None whenever error_type is None, and when the exception carried
+    no code."""
 
 
 class AdmittedStreamResponse(Response):
@@ -142,6 +147,7 @@ class AdmittedStreamResponse(Response):
         self._first_token_at: float | None = None
         self._last_token_at: float | None = None
         self._error_type: str | None = None
+        self._error_code: str | None = None
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         # Current until on_finish has returned, so the child spans and the log line belong to it.
@@ -184,6 +190,7 @@ class AdmittedStreamResponse(Response):
             first_token_at=self._first_token_at,
             last_token_at=self._last_token_at,
             error_type=None if expired else self._error_type,
+            error_code=None if expired else self._error_code,
         )
 
     def _open_stream(self) -> AsyncIterator[StreamEvent]:
@@ -285,7 +292,10 @@ class AdmittedStreamResponse(Response):
         if (cancellation := replaced_cancellation(failure)) is not None:
             raise cancellation
         self._error_type = type(failure).__name__
+        self._error_code = error_code_of(failure)
         set_error(self._stream_span, failure)
+        if self._error_code is not None:
+            self._stream_span.set_attribute("lab.error_code", self._error_code)
         if not isinstance(failure, BackendThrottled):
             return StreamEvent(kind="error", text=BACKEND_ERROR)
         on_throttled = getattr(self._policy, "on_throttled", None)

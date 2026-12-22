@@ -186,6 +186,12 @@ The pass criteria:
   would get.
 - **More than 8, or any other status** (`429`, `504`, `error`): stop and send back the stderr
   lines and `aws logs tail /ai-systems-lab-01/admission --since 30m | tail -30`.
+- **A few `error` answers right at the start, after the stack sat idle for more than about
+  6 minutes**, were a bug in stage 01, fixed by #327: the first calls went out on pooled
+  connections the NAT gateway had dropped. An admission image built from a later commit
+  retries them and logs `backend call retried`. With an older image, rebuild and redeploy
+  `app` (the steps are in the pull request that closes #327), or record the failures as
+  they are: they are what a user got.
 
 If the command exits with an error before `answered`, nothing was asked or written. Its one
 line says why, for example `the service is not ready`: check the tunnel.

@@ -473,6 +473,30 @@ async def test_a_generation_that_fails(lab, backend, tokens, description, attemp
     assert events == (["first_token"] if tokens else [])
 
 
+@pytest.mark.parametrize(("attempt", "outcome"), [(1, "retry"), (3, "failed")])
+async def test_a_backend_error_code_reaches_the_span_and_the_log(lab, caplog, attempt, outcome):
+    caplog.set_level(logging.INFO, logger="lab_serving.worker")
+    lab.enqueue(deliveries=attempt - 1)
+    backend = ScriptedBackend(BackendError(LEAK, code="ConnectionClosedError"))
+    assert await lab.worker(backend=backend).run_once() == outcome
+    coded = {"lab.error_code": "ConnectionClosedError"}
+    assert lab.described() == {
+        "worker.job": (job(outcome, attempt=attempt), UNSET),
+        "backend.stream": (stream(0) | coded, (StatusCode.ERROR, "BackendError")),
+    }
+    [record] = [r for r in caplog.records if r.getMessage() == "job message handled"]
+    assert (record.outcome, record.error_code) == (outcome, "ConnectionClosedError")
+    assert LEAK not in caplog.text
+
+
+async def test_a_job_without_a_backend_error_code_logs_none(lab, caplog):
+    caplog.set_level(logging.INFO, logger="lab_serving.worker")
+    lab.enqueue()
+    assert await lab.worker(backend=ScriptedBackend(BackendError(LEAK))).run_once() == "retry"
+    [record] = [r for r in caplog.records if r.getMessage() == "job message handled"]
+    assert not hasattr(record, "error_code")
+
+
 async def test_a_queue_that_raises_before_there_is_a_message_gives_no_span(lab):
     lab.enqueue()
     lab.hooks["receive"] = fail

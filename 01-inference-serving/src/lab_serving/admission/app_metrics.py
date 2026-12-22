@@ -17,7 +17,7 @@ from typing import Any, Literal
 from labkit.metrics import counter, gauge, histogram
 from prometheus_client import CollectorRegistry
 
-from lab_serving.backends.base import GenerateRequest
+from lab_serving.backends.base import GenerateRequest, safe_error_code
 
 TTFT_BUCKETS = (0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60)
 TPOT_BUCKETS = (0.001, 0.0025, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1)
@@ -119,11 +119,14 @@ def log_request(
     output_tokens: int = 0,
     reason: str | None = None,
     error_type: str | None = None,
+    error_code: str | None = None,
     log_payloads: bool = False,
 ) -> None:
     """Emit the request's one INFO record. Pass reason only for a rejection.
 
-    error_type is the exception's type name, which the caller extracts.
+    error_type is the exception's type name, which the caller extracts. error_code is the
+    backend's code for the failure, such as an AWS error code, and is checked again here:
+    anything but a short identifier is left out.
     """
     extra: dict[str, Any] = {
         "status": status,
@@ -136,6 +139,8 @@ def log_request(
         extra["reason"] = reason
     if error_type is not None:
         extra["error_type"] = error_type
+    if (code := safe_error_code(error_code)) is not None:
+        extra["error_code"] = code
     if log_payloads:
         extra["prompt"] = request.prompt
     _logger.info("request finished", extra=extra)

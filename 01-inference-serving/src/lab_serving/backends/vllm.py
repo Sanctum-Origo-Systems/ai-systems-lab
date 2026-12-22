@@ -64,8 +64,9 @@ def _status_error(status: int, retry_after: str | None) -> BackendError:
         return BackendThrottled(
             f"vLLM throttled the request with HTTP {status}",
             retry_after_s=parse_retry_after(retry_after),
+            code=f"http_{status}",
         )
-    return BackendError(f"vLLM returned HTTP {status}")
+    return BackendError(f"vLLM returned HTTP {status}", code=f"http_{status}")
 
 
 class VllmBackend:
@@ -104,7 +105,9 @@ class VllmBackend:
         try:
             response = await self._client.send(self._chat_request(request), stream=True)
         except httpx.HTTPError as exc:
-            raise BackendError(f"vLLM request failed: {type(exc).__name__}: {exc}") from exc
+            raise BackendError(
+                f"vLLM request failed: {type(exc).__name__}: {exc}", code=type(exc).__name__
+            ) from exc
         try:
             if not response.is_success:
                 raise _status_error(response.status_code, response.headers.get("Retry-After"))
