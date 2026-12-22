@@ -1,0 +1,5 @@
+{
+  "run": "results/20261222T201109Z-local-4090-qwen3.5-9b-bf16-a.json",
+  "approved": "2026-12-22",
+  "reason": "Run A of the noise-floor runs (#249) on the 800-question set with noisy twins: Qwen3.5-9B at 16-bit on vLLM 0.31.0, temperature 0, first engine start, main at b5054e3. A becomes the baseline whatever its score, so later changes aren't measured against the luckiest run. Its gates against B and C passed with 0 questions gained or lost."
+}
