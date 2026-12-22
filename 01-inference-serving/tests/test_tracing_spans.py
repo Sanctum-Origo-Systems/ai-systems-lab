@@ -576,6 +576,37 @@ async def test_a_backend_that_fails(make_lab, backend, tokens, description):
     assert events == (["first_token"] if tokens else [])
 
 
+CODED = {"lab.error_code": "ConnectionClosedError"}
+
+
+@pytest.mark.parametrize("where", ["stream() raises", "raises first"])
+async def test_a_backend_error_code_reaches_both_spans_and_the_log(make_lab, caplog, where):
+    failure = BackendError(LEAK, code="ConnectionClosedError")
+    backend = RefusingBackend(failure) if where == "stream() raises" else ScriptedBackend(failure)
+    caplog.set_level(logging.INFO)
+    lab = make_lab(backend=backend)
+    assert await lab.call() == 200
+    failed = (StatusCode.ERROR, "BackendError")
+    assert lab.described() == {
+        "admission.request": (request_attributes("error") | CODED, failed),
+        "admission.decide": ADMITTED,
+        "admission.queue_wait": WAITED,
+        "backend.stream": (stream(0) | CODED, failed),
+    }
+    [record] = finished_records(caplog)
+    assert (record.error_type, record.error_code) == ("BackendError", "ConnectionClosedError")
+    assert LEAK not in caplog.text
+
+
+async def test_a_backend_error_without_a_code_logs_no_error_code(make_lab, caplog):
+    caplog.set_level(logging.INFO)
+    lab = make_lab(backend=ScriptedBackend(BackendError(LEAK)))
+    assert await lab.call() == 200
+    [record] = finished_records(caplog)
+    assert record.error_type == "BackendError"
+    assert not hasattr(record, "error_code")
+
+
 async def test_a_client_that_leaves_before_it_hears_of_the_failure(make_lab):
     """The backend failed, but the request's one status is cancelled."""
     lab = make_lab(BackendError(LEAK))

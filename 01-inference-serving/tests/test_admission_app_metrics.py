@@ -282,6 +282,20 @@ def test_a_rejection_logs_its_reason(caplog):
     }
 
 
+@pytest.mark.parametrize(
+    ("code", "logged"),
+    [("ConnectionClosedError", "ConnectionClosedError"), (f"could not serve {PROMPT}", None)],
+    ids=["identifier", "free-text"],
+)
+def test_a_failure_logs_an_error_code_only_if_it_is_a_short_identifier(caplog, code, logged):
+    log_request(req(), status="error", backend=BACKEND, error_type="BackendError", error_code=code)
+
+    [record] = caplog.records
+    assert getattr(record, "error_code", None) == logged
+    assert PROMPT not in caplog.text
+    assert PROMPT not in repr(vars(record))
+
+
 def test_a_failure_logs_the_exception_type_name_only(caplog):
     try:
         raise BackendError(f"could not serve {PROMPT} after {OUTPUT}")

@@ -40,8 +40,9 @@ before the run, while health checks kept running. Bedrock is reached through the
 which drops a connection idle for 350 s and answers its next packet with a reset. The Bedrock
 client keeps its connections open for reuse and, on purpose, makes one attempt per call so that
 throttling reaches admission, so each request that drew a dead pooled connection failed. This
-is a stage 01 bug, not a property of the model, and its fix is tracked separately. The 4 still
-count as failed answers here, because a user would have got exactly that.
+is a stage 01 bug, not a property of the model, fixed by #327 (PR #328): the backend now makes
+such a call again on another connection. The 4 still count as failed answers here, because a
+user would have got exactly that.
 
 **Pass rate,** graded in code. The 200 open answers wait for the judge (#251) and aren't in it.
 

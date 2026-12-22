@@ -550,10 +550,12 @@ server-sent events and returns its reservation exactly once, however the respons
   at most 5 seconds, and its errors are ignored. The slot comes after the close so that the
   engine doesn't get a new request while it still runs the old one.
 - **`StreamOutcome`** has `status`, the number of token events sent, the first and last
-  token times on the injected clock, and `error_type`, the name of the exception type the
-  backend raised. `status` is `ok` once `done` was sent, and `error` once the `error` event
+  token times on the injected clock, `error_type`, the name of the exception type the
+  backend raised, and `error_code`, that exception's `code` if it was a `BackendError` that
+  had one. `status` is `ok` once `done` was sent, and `error` once the `error` event
   of a backend failure was sent. Before either, whatever ended the stream first decides:
-  `deadline_exceeded` if the deadline passed, always without an `error_type`, or
+  `deadline_exceeded` if the deadline passed, always without an `error_type` or
+  `error_code`, or
   `cancelled` if the client left or the task was cancelled. The module logs nothing and
   records no metrics. That is the caller's job.
 
@@ -653,8 +655,13 @@ reading the policy's `inflight_tokens`, so it also works under policies that res
 nothing.
 
 `log_request` writes one INFO record per request on the logger `lab_serving.admission`.
-A failure logs only the exception's type name, because an upstream error message can
-quote the prompt. The cost is that the log alone may not explain a failure. The prompt
+A failure logs only the exception's type name as `error_type`, because an upstream error
+message can quote the prompt, and the backend's code for it as `error_code` when there is
+one: the AWS error code, such as `ThrottlingException`, the type of the exception that
+caused it, such as `ConnectionClosedError`, or `http_<status>` from vLLM. A `BackendError`
+keeps a `code` only if it is a short identifier (a letter, then up to 63 letters, digits,
+`_` and `.`), and `log_request` checks it again, so free text can't get in. The cost is that
+the log alone may not explain a failure. The prompt
 is logged only when the caller passes `log_payloads=True` (from `LAB_LOG_PAYLOADS`), and
 generated text is never logged.
 
@@ -671,13 +678,13 @@ autoscaler has no spans, because its log lines already say why it decided someth
 
 | Span | Parent | Covers | Attributes |
 |---|---|---|---|
-| `admission.request` | none | A valid `POST /v1/generate`, from the start of the handler until its one status is counted | `lab.status`, `lab.backend`, `lab.priority`, `lab.prompt_tokens`, `lab.output_tokens` |
+| `admission.request` | none | A valid `POST /v1/generate`, from the start of the handler until its one status is counted | `lab.status`, `lab.backend`, `lab.priority`, `lab.prompt_tokens`, `lab.output_tokens`, and `lab.error_code` when the status is `error` and the backend gave a code |
 | `admission.decide` | `admission.request` | The admission policy's decision | `lab.admitted` |
 | `admission.queue_wait` | `admission.request` | Waiting for a dispatch slot, also when one is free at once | none |
-| `backend.stream` | `admission.request` | As in the worker, below | `lab.backend`, `lab.output_tokens` |
+| `backend.stream` | `admission.request` | As in the worker, below | `lab.backend`, `lab.output_tokens`, and `lab.error_code` as in the worker |
 | `jobs.submit` | none | A valid `POST /v1/jobs`, from the start of the handler | `lab.status`, `lab.priority`, and `lab.job_id` once accepted |
 | `worker.job` | none | One message, from receiving it to its outcome | `lab.job_id` if the message holds a valid one, `lab.attempt`, and `lab.outcome` unless `run_once` raised |
-| `backend.stream` | `worker.job` | One generation, from opening the stream until it is closed. The event `first_token` marks the first token | `lab.backend`, `lab.output_tokens` |
+| `backend.stream` | `worker.job` | One generation, from opening the stream until it is closed. The event `first_token` marks the first token | `lab.backend`, `lab.output_tokens`, and `lab.error_code` when the backend raised a `BackendError` with a code |
 
 `lab.status` and `lab.outcome` hold the same values as the logs of
 [requests](#metrics-and-request-logs) and [jobs](#async-jobs). `lab.output_tokens` counts the
@@ -839,7 +846,8 @@ retries.
   usage chunk has to end in `error`, and the contract forbids `error` after `usage`.
 - Before a 2xx response, failures raise. 429 and 503 raise `BackendThrottled`, with
   `retry_after_s` from a numeric `Retry-After` header or `None`. Other statuses and
-  transport failures raise `BackendError`. Messages name the status, never the body.
+  transport failures raise `BackendError`. Messages name the status, never the body. The
+  error's `code` is `http_<status>`, or the httpx exception type for a transport failure.
 - After a 2xx response, failures end the stream with an `error` event. That covers a
   transport failure, a malformed chunk, no `[DONE]`, or `[DONE]` without a usage chunk.
 - Closing the stream early closes the HTTP response, and vLLM aborts the request. The
@@ -856,8 +864,9 @@ format with fictitious content, through `httpx.MockTransport`. No server is need
 `backends/bedrock.py` holds `BedrockBackend(model_id, client, max_context_tokens=8192)`,
 the `InferenceBackend` for a managed model behind Amazon Bedrock's ConverseStream API.
 `composition.build_backend` builds it for `LAB_INFERENCE_BACKEND=bedrock` with a boto3
-`bedrock-runtime` client: 5 s to connect, 60 s to read, and one attempt per call. boto3's
-own retries are off because they would hide the throttling signal that admission acts on.
+`bedrock-runtime` client: 5 s to connect, 60 s to read, one attempt per call, and a pool of
+`POOL_CONNECTIONS` (10) connections kept for reuse. boto3's own retries are off because
+they would hide the throttling signal that admission acts on.
 
 - `stream(request)` sends the prompt as one user message with `max_tokens` as
   `inferenceConfig.maxTokens`. Each `contentBlockDelta` with non-empty text is one
@@ -871,7 +880,21 @@ own retries are off because they would hide the throttling signal that admission
 - Any other failure in the stream, and throttling after the first token, ends it with an
   `error` event. So does a stream with no `messageStop` or no integer usage counts.
 - Messages carry the AWS error code or the exception type, never AWS's message text,
-  which can quote the prompt.
+  which can quote the prompt. The raised errors carry the same as `code`, which the request
+  log and the spans show as `error_code`.
+- **A dead pooled connection is retried.** A NAT gateway drops a connection after 350 s
+  without traffic and answers its next packet with a reset. The service reaches Bedrock
+  through `base`'s NAT gateway, so after a quiet spell the pooled connections are dead, and
+  the first calls on them fail in milliseconds with `ConnectionClosedError`. Such a call is
+  made again, up to `POOL_CONNECTIONS` more times: each dead connection fails one call and is
+  then discarded, and with calls in flight together the next connection the pool hands out
+  can be dead too, but there can't be more dead ones than the pool holds. Each retry logs
+  `backend call retried` with `error_code`. Nothing has been streamed then, so a retry can't
+  duplicate output. If the reset came after Bedrock had read the whole request, which the
+  error can't tell apart, a retry may be billed twice for one answer. Nothing else is
+  retried: not throttling, which admission must see as it happened, not other AWS errors,
+  not a failed connect or a timeout, and nothing after the stream opened, when Bedrock may
+  already be generating.
 - `engine_metrics()` is always `None`, and capabilities report `engine_metrics=False` and
   `prefix_caching=False`, so `LAB_ADMISSION_POLICY=engine_metrics` is refused at startup.
   `max_context_tokens` is only reported. The backend doesn't reject on it.
@@ -889,7 +912,15 @@ interrupted. Its thread lives until the call returns, at most about 65 s, and th
 the stream. Those threads no longer count against the limit of 40.
 
 Tests drive the backend with a stub client and check the request arguments against
-botocore's bundled service model. No AWS account or network is needed.
+botocore's bundled service model. The dead-connection tests also run a real boto3 client
+against a local server that resets each connection when its second request arrives, as the
+NAT gateway does. No AWS account or network is needed.
+
+Not done: keeping the connections alive instead. TCP keepalive below 350 s would need
+`tcp_keepalive` in the client and a `net.ipv4.tcp_keepalive_time` system control on the
+task, and it would send packets forever to save a few milliseconds after each pause. The
+vLLM path doesn't have this problem: httpx closes a connection after 5 s idle, well before
+the load balancer's 60 s, and the traffic doesn't cross the NAT gateway.
 
 ## Async jobs
 
@@ -1024,8 +1055,10 @@ stays in the queue, or the next delivery finds the terminal record and deletes i
 `run_once` closes the backend stream and leaves the message.
 
 Each message that gets an outcome logs one INFO record on `lab_serving.worker` with `outcome`,
-`job_id`, `attempt` and `output_tokens`, under the request id of the submission. The prompt,
-the generated text and exception messages are never logged.
+`job_id`, `attempt` and `output_tokens`, under the request id of the submission, and
+`error_code` when this attempt's backend raised a `BackendError` with a code, as in the
+[request log](#metrics-and-request-logs). The prompt, the generated text and exception
+messages are never logged.
 
 Trade-offs:
 
@@ -1040,7 +1073,8 @@ Trade-offs:
 - `expired` and `failed` describe the attempt. If another attempt ended the job first, that
   attempt's record stays and only the outcome in the log differs. It isn't counted as a
   duplicate, because no second result was generated.
-- The log doesn't say why an attempt failed. Only the code of the last one is stored.
+- The log says why an attempt failed only as far as `error_code` does. Only the code of the
+  last one is stored.
 
 **The loop.** `python -m lab_serving.worker` runs `run` in `worker/service.py`, which handles
 one job at a time until the process gets SIGTERM or SIGINT. Each pass asks `backend.health()`

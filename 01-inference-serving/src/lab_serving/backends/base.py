@@ -10,6 +10,7 @@ Nothing may follow ``done`` or ``error``. check_stream_contract enforces this so
 the admission layer, the worker and the benchmarks can rely on it.
 """
 
+import re
 from collections.abc import AsyncIterator, Iterable
 from dataclasses import dataclass
 from typing import Literal, Protocol
@@ -54,16 +55,49 @@ class EngineMetrics:
     num_preemptions: int
 
 
+# What an error code may look like: an AWS error code such as ThrottlingException, an
+# exception type name such as ConnectionClosedError, or a short token such as http_503.
+_ERROR_CODE = re.compile(r"[A-Za-z][A-Za-z0-9_.]{0,63}")
+
+
+def safe_error_code(code: str | None) -> str | None:
+    """code if it is a short identifier, else None. It goes into logs and span attributes,
+    so it must never carry free text, which can quote a prompt."""
+    if code is not None and _ERROR_CODE.fullmatch(code):
+        return code
+    return None
+
+
 class BackendError(Exception):
-    """A backend failed to serve a request."""
+    """A backend failed to serve a request.
+
+    ``code`` names the failure for logs and traces: the upstream error code or the type of
+    the exception that caused it, never message text. It is None when the backend gave
+    none, or gave one that isn't a short identifier.
+    """
+
+    def __init__(self, message: str = "backend error", *, code: str | None = None) -> None:
+        super().__init__(message)
+        self.code = safe_error_code(code)
 
 
 class BackendThrottled(BackendError):
     """The backend refused the request because it is overloaded."""
 
-    def __init__(self, message: str = "backend throttled", retry_after_s: float | None = None):
-        super().__init__(message)
+    def __init__(
+        self,
+        message: str = "backend throttled",
+        retry_after_s: float | None = None,
+        *,
+        code: str | None = None,
+    ) -> None:
+        super().__init__(message, code=code)
         self.retry_after_s = retry_after_s
+
+
+def error_code_of(exc: BaseException) -> str | None:
+    """The code a BackendError carries, or None for any other exception."""
+    return exc.code if isinstance(exc, BackendError) else None
 
 
 class StreamContractError(Exception):

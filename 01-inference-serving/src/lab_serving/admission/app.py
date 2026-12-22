@@ -92,6 +92,7 @@ def create_app(
         output_tokens: int = 0,
         reason: str | None = None,
         error_type: str | None = None,
+        error_code: str | None = None,
     ) -> None:
         """Put the request's one status on its span and in its log record, and end the span.
 
@@ -100,6 +101,8 @@ def create_app(
         span.set_attributes({"lab.status": status, "lab.output_tokens": output_tokens})
         if status == "error":
             span.set_status(trace.StatusCode.ERROR, error_type)
+            if error_code is not None:
+                span.set_attribute("lab.error_code", error_code)
         log_request(
             request,
             status=status,
@@ -107,6 +110,7 @@ def create_app(
             output_tokens=output_tokens,
             reason=reason,
             error_type=error_type,
+            error_code=error_code,
             log_payloads=settings.log_payloads,
         )
         span.end()
@@ -146,6 +150,7 @@ def create_app(
                         outcome.status,
                         output_tokens=outcome.output_tokens,
                         error_type=outcome.error_type,
+                        error_code=outcome.error_code,
                     )
 
             return AdmittedStreamResponse(

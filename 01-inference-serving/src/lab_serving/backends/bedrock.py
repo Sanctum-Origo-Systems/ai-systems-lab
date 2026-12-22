@@ -14,7 +14,8 @@ StreamEvents:
   stream ends in ``error`` instead.
 
 Failures of the ``converse_stream`` call raise: ThrottlingException raises
-BackendThrottled, anything else BackendError. Once the stream is open, throttling
+BackendThrottled, anything else BackendError. Both carry the error code, or the exception
+type, as ``code``. Once the stream is open, throttling
 before the first token still raises BackendThrottled, because the caller has sent
 nothing yet and can act on it. Every other failure ends the stream with an ``error``
 event. Messages carry only the error code or the exception type: AWS's message text can
@@ -23,11 +24,22 @@ quote the request, and prompts must stay out of logs and responses.
 boto3 is synchronous, so the call, each event read and the close run in a worker
 thread and never block the event loop. A cancelled stream() abandons the thread instead
 of waiting for it: a read can be silent for 60 s. However the stream ends, the event
-stream is closed exactly once, so Bedrock stops generating. The adapter never retries;
-retry policy belongs to the caller.
+stream is closed exactly once, so Bedrock stops generating.
+
+The adapter retries one thing: a ``converse_stream`` call that fails with
+ConnectionClosedError, the error a pooled keep-alive connection gives when it died while
+idle. A NAT gateway drops a connection after 350 s without traffic and answers its next
+packet with a reset, so after a quiet spell the first calls on the old connections fail
+in milliseconds. Nothing has been streamed then, so another call can't duplicate output.
+Each failure discards its dead connection, but with calls in flight together the next
+connection the pool hands out can be dead too, so the call is made up to POOL_CONNECTIONS
+more times: there can't be more dead connections than the pool holds. Throttling, other
+errors, timeouts and anything after the stream opened are never retried: retry policy for
+those belongs to the caller, and throttling must reach admission as it happened.
 """
 
 import contextlib
+import logging
 import threading
 from collections.abc import AsyncIterator, Callable, Iterator
 from functools import partial
@@ -38,7 +50,7 @@ from anyio import CapacityLimiter, move_on_after, to_thread
 from botocore.client import BaseClient
 from botocore.config import Config
 from botocore.eventstream import ParserError
-from botocore.exceptions import BotoCoreError, ClientError
+from botocore.exceptions import BotoCoreError, ClientError, ConnectionClosedError
 from botocore.parsers import ResponseParserError
 from urllib3.exceptions import HTTPError
 
@@ -61,6 +73,18 @@ FINISH_REASONS = {"max_tokens": "length", "end_turn": "stop", "stop_sequence": "
 # errors come straight from the socket read, the parser errors from a corrupt frame.
 _STREAM_FAILURES = (ClientError, BotoCoreError, HTTPError, ParserError, ResponseParserError)
 
+# What a converse_stream call raises when it went out on a pooled connection that died
+# while idle: the reset arrives as urllib3's ProtocolError, which botocore wraps in this.
+# Nothing was streamed yet, so the call is made again.
+_DEAD_CONNECTION = (ConnectionClosedError,)
+
+# Connections the client keeps for reuse, botocore's default, set here so the retry bound
+# can't drift from it. Every dead connection fails one call and is then discarded, so
+# after this many retries a call must go out on a new connection.
+POOL_CONNECTIONS = 10
+
+_logger = logging.getLogger(__name__)
+
 # StopIteration can't cross a thread future, so next() returns this at the end instead.
 _END = object()
 
@@ -77,7 +101,12 @@ def bedrock_client(region: str) -> BaseClient:
     return boto3.client(
         "bedrock-runtime",
         region_name=region,
-        config=Config(connect_timeout=5, read_timeout=60, retries={"total_max_attempts": 1}),
+        config=Config(
+            connect_timeout=5,
+            read_timeout=60,
+            retries={"total_max_attempts": 1},
+            max_pool_connections=POOL_CONNECTIONS,
+        ),
     )
 
 
@@ -93,7 +122,7 @@ def _describe(exc: Exception) -> str:
 
 
 def _throttled(exc: Exception) -> BackendThrottled:
-    return BackendThrottled(f"Bedrock throttled the request: {_describe(exc)}")
+    return BackendThrottled(f"Bedrock throttled the request: {_describe(exc)}", code=_describe(exc))
 
 
 class BedrockBackend:
@@ -107,22 +136,37 @@ class BedrockBackend:
         )
 
     async def stream(self, request: GenerateRequest) -> AsyncIterator[StreamEvent]:
-        call = _StreamCall(
-            partial(
-                self._client.converse_stream,
-                modelId=self._model_id,
-                messages=[{"role": "user", "content": [{"text": request.prompt}]}],
-                inferenceConfig={"maxTokens": request.max_tokens},
-            )
+        converse = partial(
+            self._client.converse_stream,
+            modelId=self._model_id,
+            messages=[{"role": "user", "content": [{"text": request.prompt}]}],
+            inferenceConfig={"maxTokens": request.max_tokens},
         )
+        call = _StreamCall(converse)
         try:
             try:
-                source = await to_thread.run_sync(call.run, abandon_on_cancel=True)
+                retries = 0
+                while True:
+                    try:
+                        source = await to_thread.run_sync(call.run, abandon_on_cancel=True)
+                        break
+                    except _DEAD_CONNECTION as exc:
+                        if retries == POOL_CONNECTIONS:
+                            raise
+                        retries += 1
+                        _logger.info(
+                            "backend call retried",
+                            extra={"backend": self.name, "error_code": _describe(exc)},
+                        )
+                    # A failed call stored no stream, so it has nothing to close.
+                    call = _StreamCall(converse)
             except (ClientError, BotoCoreError) as exc:
                 # `from None` keeps AWS's message text out of logged tracebacks too.
                 if _error_code(exc) in THROTTLE_CODES:
                     raise _throttled(exc) from None
-                raise BackendError(f"Bedrock request failed: {_describe(exc)}") from None
+                raise BackendError(
+                    f"Bedrock request failed: {_describe(exc)}", code=_describe(exc)
+                ) from None
             async for event in _events(iter(source)):
                 yield event
         finally:

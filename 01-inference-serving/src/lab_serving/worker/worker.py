@@ -49,6 +49,7 @@ from lab_serving.backends.base import (
     GenerateRequest,
     InferenceBackend,
     StreamEvent,
+    error_code_of,
 )
 from lab_serving.clock import Clock
 from lab_serving.jobs.store import JobStore, TerminalRecord
@@ -119,40 +120,44 @@ class Worker:
             span.set_attribute("lab.attempt", message.receive_count)
             if job_id is not None:
                 span.set_attribute("lab.job_id", job_id)
-            outcome, output_tokens = await self._handle(message, job_id)
+            outcome, output_tokens, error_code = await self._handle(message, job_id)
             span.set_attribute("lab.outcome", outcome)
-            _logger.info(
-                "job message handled",
-                extra={
-                    "outcome": outcome,
-                    "job_id": job_id,
-                    "attempt": message.receive_count,
-                    "output_tokens": output_tokens,
-                },
-            )
+            extra = {
+                "outcome": outcome,
+                "job_id": job_id,
+                "attempt": message.receive_count,
+                "output_tokens": output_tokens,
+            }
+            if error_code is not None:
+                extra["error_code"] = error_code
+            _logger.info("job message handled", extra=extra)
         return outcome
 
-    async def _handle(self, message: Message, job_id: str | None) -> tuple[Outcome, int | None]:
-        """The outcome, and the number of tokens generated if a generation completed."""
+    async def _handle(
+        self, message: Message, job_id: str | None
+    ) -> tuple[Outcome, int | None, str | None]:
+        """The outcome, the number of tokens generated if a generation completed, and the
+        backend's error code if this attempt's generation raised one."""
         attempt = message.receive_count
         request = None
         if job_id is not None:
             request = await self._run_blocking(self._store.load, job_id)
         if request is None:
-            return "invalid", None  # The queue's dead-letter rule removes the message.
+            return "invalid", None, None  # The queue's dead-letter rule removes the message.
 
         if await self._run_blocking(self._store.terminal, job_id) is not None:
             await self._delete(message)
-            return "already_finished", None
+            return "already_finished", None, None
 
+        error_code = None
         if request.deadline is not None and self._clock.now() >= request.deadline:
             record = TerminalRecord(status="expired", attempt=attempt)
         else:
             # Two attempts can be open at once, and a backend may refuse an id in use.
             request = replace(request, request_id=f"{job_id}-{attempt}")
-            record = await self._generate(request, message)
+            record, error_code = await self._generate(request, message)
             if record.status == "failed" and attempt < self._max_attempts:
-                return "retry", None
+                return "retry", None, error_code
 
         committed = await self._run_blocking(self._store.commit_terminal, job_id, record)
         outcome: Outcome = record.status
@@ -160,7 +165,7 @@ class Worker:
             self._duplicates.inc()
             outcome = "duplicate"
         await self._delete(message)
-        return outcome, record.output_tokens
+        return outcome, record.output_tokens, error_code
 
     async def _delete(self, message: Message) -> None:
         # A stale receipt means the message was delivered again. That delivery finds the
@@ -168,14 +173,17 @@ class Worker:
         with contextlib.suppress(InvalidReceiptError):
             await self._run_blocking(self._queue.delete, message.receipt)
 
-    async def _generate(self, request: GenerateRequest, message: Message) -> TerminalRecord:
-        """Run the backend while the heartbeat keeps the lease. The record is done or failed."""
+    async def _generate(
+        self, request: GenerateRequest, message: Message
+    ) -> tuple[TerminalRecord, str | None]:
+        """Run the backend while the heartbeat keeps the lease. The record is done or failed,
+        and the code is the backend's error code if it raised one."""
         async with anyio.create_task_group() as tasks:
             tasks.start_soon(self._heartbeat, message.receipt)
             with start_span(self._tracer, "backend.stream") as span:
-                record = await self._collect(request, message.receive_count, span)
+                record, error_code = await self._collect(request, message.receive_count, span)
             tasks.cancel_scope.cancel()
-        return record
+        return record, error_code
 
     async def _heartbeat(self, receipt: str) -> None:
         """Extend the lease until cancelled, or until it is lost to another delivery."""
@@ -190,14 +198,16 @@ class Worker:
 
     async def _collect(
         self, request: GenerateRequest, attempt: int, span: trace.Span
-    ) -> TerminalRecord:
-        """Read the stream up to ``done``. Anything else it does is a failure."""
+    ) -> tuple[TerminalRecord, str | None]:
+        """Read the stream up to ``done``. Anything else it does is a failure. The code is
+        the error code of the BackendError the backend raised, if any."""
         if span.is_recording():
             span.set_attribute("lab.backend", self._backend.name)
         text: list[str] = []
         usage: StreamEvent | None = None
         error = BACKEND_ERROR
         stream: AsyncIterator[StreamEvent] | None = None
+        error_code: str | None = None
         try:
             stream = self._backend.stream(request)
             async for event in stream:
@@ -215,7 +225,7 @@ class Worker:
                         prompt_tokens=usage.prompt_tokens if usage else None,
                         output_tokens=usage.output_tokens if usage else None,
                         finish_reason=event.finish_reason,
-                    )
+                    ), None
                 elif event.kind == "error":
                     break
             span.set_status(trace.StatusCode.ERROR)  # It failed without an exception.
@@ -223,13 +233,16 @@ class Worker:
             if (cancellation := replaced_cancellation(exc)) is not None:
                 raise cancellation from None
             set_error(span, exc)
+            error_code = error_code_of(exc)
+            if error_code is not None:
+                span.set_attribute("lab.error_code", error_code)
             if isinstance(exc, BackendThrottled):
                 error = THROTTLED
         finally:
             span.set_attribute("lab.output_tokens", len(text))
             if stream is not None:
                 await _close(stream)
-        return TerminalRecord(status="failed", attempt=attempt, error=error)
+        return TerminalRecord(status="failed", attempt=attempt, error=error), error_code
 
 
 def _job_id(body: str) -> str | None:

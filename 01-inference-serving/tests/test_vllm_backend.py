@@ -181,6 +181,7 @@ async def test_throttle_statuses_raise_backend_throttled_with_retry_after(status
         await anext(stream)
     assert excinfo.value.retry_after_s == 2
     assert str(status) in str(excinfo.value)
+    assert excinfo.value.code == f"http_{status}"
 
 
 @pytest.mark.parametrize(
@@ -217,15 +218,17 @@ async def test_other_error_statuses_raise_backend_error_naming_the_status_not_th
     assert not isinstance(excinfo.value, BackendThrottled)
     assert str(status) in str(excinfo.value)
     assert secret not in str(excinfo.value)
+    assert excinfo.value.code == f"http_{status}"
 
 
 def _refuse(request):
     raise httpx.ConnectError("connection refused", request=request)
 
 
-async def test_connection_failure_raises_backend_error():
-    with pytest.raises(BackendError):
+async def test_connection_failure_raises_backend_error_with_the_type_as_code():
+    with pytest.raises(BackendError) as excinfo:
         await anext(make(_refuse).stream(REQUEST))
+    assert excinfo.value.code == "ConnectError"
 
 
 @pytest.mark.parametrize(
