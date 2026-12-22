@@ -22,6 +22,7 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import Any, get_args
 
+from lab_evals.noise import SUFFIX, twin_problems
 from lab_evals.types import JUDGE, Case, Category, Scorer, Split
 
 CATEGORIES: tuple[Category, ...] = get_args(Category)
@@ -55,8 +56,8 @@ CASES_ROOT = Path(__file__).resolve().parents[2] / "cases"
 """This workstream's own questions: ``02-evals/cases``."""
 
 _FIELDS = tuple(field.name for field in fields(Case) if field.name != "split")
-_OPTIONAL = {"must_pass"}
-_ID = re.compile(r"(?P<category>[a-z]+)-(?P<split>[a-z]+)-[0-9]{3}")
+_OPTIONAL = {"must_pass", "twin"}
+_ID = re.compile(r"(?P<category>[a-z]+)-(?P<split>[a-z]+)-[0-9]{3}(?P<noisy>" + SUFFIX + ")?")
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -170,6 +171,7 @@ _TYPES: dict[str, tuple[str, Any]] = {
     "scorer": ("a string", lambda value: isinstance(value, str)),
     "expected": ("an object", lambda value: isinstance(value, dict)),
     "must_pass": ("true or false", lambda value: isinstance(value, bool)),
+    "twin": ("a string", lambda value: isinstance(value, str)),
 }
 
 
@@ -196,8 +198,18 @@ def _check_line(
     if "id" in ok:
         match = _ID.fullmatch(ok["id"])
         if match is None:
-            wrong.append("id must be <category>-<split>-<three digits>")
+            wrong.append(f"id must be <category>-<split>-<three digits>, then {SUFFIX} for a twin")
         else:
+            clean_id = ok["id"].removesuffix(SUFFIX)
+            if match["noisy"] and "twin" in ok and ok["twin"] != clean_id:
+                wrong.append(f"twin must be {clean_id}, the id without {SUFFIX}")
+            elif match["noisy"] and "twin" in raw and "twin" not in ok:
+                pass  # its type is already wrong
+            elif match["noisy"] and "twin" not in raw:
+                wrong.append(f"a noisy twin needs twin {json.dumps(clean_id)}")
+            elif not match["noisy"] and "twin" in raw:
+                wrong.append(f"only a noisy twin, with an id ending in {SUFFIX}, has twin")
+
             if "category" in ok and match["category"] != ok["category"]:
                 wrong.append(f"id names category {match['category']}, not {ok['category']}")
             if match["split"] != split:
@@ -284,6 +296,15 @@ def _read_split(root: Path, split: Split, scorers: Mapping[str, Scorer]) -> _Spl
             found.problems.append(where.problem(f"id also on {first_id[case.id]}"))
         else:
             first_id[case.id] = where
+    by_id = {case.id: (case, where) for case, where in found.cases}
+    for case, where in found.cases:
+        if case.twin is None:
+            continue
+        clean = by_id.get(case.twin)
+        if clean is None:
+            found.problems.append(where.problem(f"twin {case.twin} isn't in this split"))
+            continue
+        found.problems.extend(where.problem(message) for message in twin_problems(clean[0], case))
     first_prompt: dict[str, _Line] = {}
     for key, where in found.prompts:
         if key in first_prompt:
@@ -320,6 +341,19 @@ def load_cases(root: Path, split: Split, scorers: Mapping[str, Scorer]) -> tuple
     return tuple(case for case, _ in sorted(found.cases, key=lambda item: item[0].id))
 
 
+def load_file(path: Path, split: Split, scorers: Mapping[str, Scorer]) -> tuple[Case, ...]:
+    """The questions of one file on their own, sorted by id, for a split named by the caller.
+
+    Checks each line as ``load_cases`` does, but nothing across files: no twins, repeats or the
+    other split. Raises CaseError with every problem of the file.
+    """
+    found = _Split(cases=[], problems=[], prompts=[])
+    _read_file(path, f"{split}/{path.name}", split, scorers, found)
+    if found.problems:
+        raise CaseError(found.problems)
+    return tuple(case for case, _ in sorted(found.cases, key=lambda item: item[0].id))
+
+
 def _plain(value: Any) -> Any:
     """``value`` as what ``json`` writes: any mapping becomes a dict, any tuple a list."""
     if isinstance(value, Mapping):
@@ -330,10 +364,13 @@ def _plain(value: Any) -> Any:
 
 
 def _encode(case: Case, *, with_split: bool) -> dict[str, Any]:
+    """The case as JSON. ``twin`` only on a noisy twin, so a clean question reads and hashes
+    as it did before twins existed."""
     return {
         field.name: _plain(getattr(case, field.name))
         for field in fields(case)
-        if with_split or field.name != "split"
+        if (with_split or field.name != "split")
+        and not (field.name == "twin" and case.twin is None)
     }
 
 
@@ -378,7 +415,10 @@ def write_cases(path: Path, cases: Iterable[Case]) -> None:
         partial.unlink(missing_ok=True)
 
 
-def count_by_category(cases: Iterable[Case]) -> dict[Category, int]:
-    """How many of ``cases`` each category has, zero included, in the order of ``Category``."""
-    counts = Counter(case.category for case in cases)
+def count_by_category(cases: Iterable[Case], *, noisy: bool | None = None) -> dict[Category, int]:
+    """How many of ``cases`` each category has, zero included, in the order of ``Category``.
+
+    ``noisy`` True counts only noisy twins, False only clean questions, None both.
+    """
+    counts = Counter(case.category for case in cases if noisy is None or case.noisy == noisy)
     return {category: counts[category] for category in CATEGORIES}

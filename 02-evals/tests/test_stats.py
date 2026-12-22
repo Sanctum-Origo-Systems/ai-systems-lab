@@ -1,7 +1,15 @@
 """The statistics reach published worked values, so a wrong formula can't go unnoticed."""
 
 import pytest
-from lab_evals.stats import Interval, Kappa, cohens_kappa, mcnemar_exact, paired_difference, wilson
+from lab_evals.stats import (
+    Interval,
+    Kappa,
+    cohens_kappa,
+    design_effect,
+    mcnemar_exact,
+    paired_difference,
+    wilson,
+)
 
 
 def close(expected: float, decimals: int = 4):
@@ -176,3 +184,79 @@ def test_kappa_limits_are_cut_to_minus_1_and_1():
 def test_kappa_refuses_a_malformed_table(table, message):
     with pytest.raises(ValueError, match=message):
         cohens_kappa(table)
+
+
+# --- design effect ----------------------------------------------------------------------------
+
+
+def test_groups_of_one_question_have_no_design_effect():
+    groups = [(1, 1)] * 3 + [(-1, 1)] * 2 + [(0, 1)] * 95
+    assert design_effect(groups, 3, 2) == 1.0
+
+
+def test_nothing_changed_has_no_design_effect():
+    assert design_effect([(0, 2)] * 50, 0, 0) == 1.0
+
+
+def test_twins_that_always_change_together_double_the_variance():
+    # 10 pairs gained both, 10 lost both, 180 pairs unchanged: like 20 independent changes
+    # counted twice, so the variance is about twice what 40 independent changes would give.
+    groups = [(2, 2)] * 10 + [(-2, 2)] * 10 + [(0, 2)] * 180
+    assert design_effect(groups, 20, 20) == pytest.approx(2 * (399 / 400) * (200 / 199))
+
+
+def test_twins_that_change_apart_have_about_no_design_effect():
+    # Every pair that changed, changed in one twin only.
+    groups = [(1, 2)] * 20 + [(-1, 2)] * 20 + [(0, 2)] * 160
+    assert design_effect(groups, 20, 20) == pytest.approx(1.0, abs=0.01)
+
+
+def test_twins_that_cancel_never_narrow_the_interval():
+    groups = [(0, 2)] * 20 + [(0, 2)] * 180
+    assert design_effect(groups, 20, 20) == 1.0
+
+
+def test_a_design_effect_widens_the_bonett_price_margin_by_its_square_root():
+    plain = paired_difference(12, 30, 400)
+    wide = paired_difference(12, 30, 400, design_effect=2.0)
+    centre = (plain.low + plain.high) / 2
+    assert (wide.low + wide.high) / 2 == pytest.approx(centre)
+    assert (wide.high - wide.low) == pytest.approx((plain.high - plain.low) * 2**0.5)
+    assert wide.estimate == plain.estimate
+
+
+@pytest.mark.parametrize(
+    ("groups", "gained", "lost", "message"),
+    [
+        ([(1, 1), (0, 1)], 2, 0, "don't add up"),
+        ([(1, 1), (0, 0)], 1, 0, "at least one question"),
+        ([(1, 1)], 2, 0, "the total is 1"),
+    ],
+)
+def test_a_design_effect_of_groups_that_dont_fit_the_counts_is_refused(
+    groups, gained, lost, message
+):
+    with pytest.raises(ValueError, match=message):
+        design_effect(groups, gained, lost)
+
+
+def test_a_design_effect_below_1_is_refused():
+    with pytest.raises(ValueError, match="at least 1"):
+        paired_difference(1, 1, 10, design_effect=0.5)
+
+
+def test_a_design_effect_centres_each_group_on_the_mean_change_times_its_size():
+    # 10 pairs gained both twins, 190 pairs didn't change: 20 gained of 400, a mean of 0.05.
+    # Worked by hand: grouped = 200/199 * (10 * (2 - 0.1)**2 + 190 * (0 - 0.1)**2) = 200/199 * 38,
+    # single = 400/399 * (20 * 0.95**2 + 380 * 0.05**2) = 400/399 * 19.
+    groups = [(2, 2)] * 10 + [(0, 2)] * 190
+    assert design_effect(groups, 20, 0) == pytest.approx((200 / 199 * 38) / (400 / 399 * 19))
+
+
+def test_a_design_effect_with_groups_of_different_sizes():
+    # 5 pairs lost both, 10 single questions gained, 90 pairs and 10 single questions unchanged:
+    # N = 210, K = 115, mean = (10 - 10) / 210 = 0, so each group counts its change squared.
+    groups = [(-2, 2)] * 5 + [(1, 1)] * 10 + [(0, 2)] * 90 + [(0, 1)] * 10
+    grouped = 115 / 114 * (5 * 4 + 10 * 1)
+    single = 210 / 209 * (10 + 10)
+    assert design_effect(groups, 10, 10) == pytest.approx(grouped / single)

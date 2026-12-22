@@ -1,6 +1,7 @@
 """A Markdown report of one or more runs over the same questions, one column per run.
 
-The report says how good each run was, how sure we can be, and where it failed. It never adds
+The report says how good each run was, how sure we can be, where it failed and, when the
+questions have noisy twins, how much careless typing costs. It never adds
 code-graded and judge-graded questions into one number, and it never prints a prompt or an
 answer. The output depends only on its inputs: the runs stay in the order given.
 """
@@ -11,7 +12,7 @@ from dataclasses import dataclass
 from typing import get_args
 
 from lab_evals.cases import CATEGORIES, dataset_sha256
-from lab_evals.stats import wilson
+from lab_evals.stats import mcnemar_exact, paired_difference, wilson
 from lab_evals.types import JUDGE, Answer, AnswerStatus, Case, Category, Run, Score
 
 MIN_FOR_THIRDS = 15
@@ -316,6 +317,65 @@ def _failures(columns: Sequence[_Column], cases: Sequence[Case]) -> list[str]:
     ]
 
 
+def _twins(columns: Sequence[_Column], cases: Sequence[Case]) -> list[str]:
+    """Each run's noisy twins against their clean questions, by category."""
+    by_id = {case.id: case for case in cases}
+    pairs = [(by_id[case.twin], case) for case in cases if case.twin in by_id]
+    code = [pair for pair in pairs if pair[0].scorer != JUDGE]
+    judged = [pair for pair in pairs if pair[0].scorer == JUDGE]
+
+    def cell(chosen: Sequence[tuple[Case, Case]]) -> Callable[[_Column], str]:
+        def text(column: _Column) -> str:
+            if not column.with_range:
+                return "-"
+            passed = {item.case.id: item.passed for item in column.graded}
+            graded = [
+                (passed[clean.id], passed[noisy.id])
+                for clean, noisy in chosen
+                if passed.get(clean.id) is not None and passed.get(noisy.id) is not None
+            ]
+            if not graded:
+                return "-"
+            total = len(graded)
+            clean_only = sum(1 for clean, noisy in graded if clean and not noisy)
+            noisy_only = sum(1 for clean, noisy in graded if noisy and not clean)
+            interval = paired_difference(noisy_only, clean_only, total)
+            clean_passed = sum(1 for clean, _ in graded if clean)
+            noisy_passed = sum(1 for _, noisy in graded if noisy)
+            return (
+                f"clean {clean_passed}/{total}, noisy {noisy_passed}/{total}: "
+                f"{interval.estimate * 100:+.1f} points ({interval.low * 100:+.1f} to "
+                f"{interval.high * 100:+.1f}), {clean_only} clean only, {noisy_only} noisy only, "
+                f"p {mcnemar_exact(noisy_only, clean_only):.2g}"
+            )
+
+        return text
+
+    rows: list[tuple[str, Callable[[_Column], str]]] = [
+        (category, cell([pair for pair in code if pair[0].category == category]))
+        for category in _categories(clean for clean, _ in code)
+    ]
+    if code:
+        rows.append(("all code-graded", cell(code)))
+    if judged:
+        rows.append(("open, graded by the AI judge", cell(judged)))
+    lines = [
+        "## Clean and noisy",
+        "",
+        "Every question has a noisy twin: the same task, typed carelessly, with the same right "
+        "answer. Each cell pairs them within one run: passed/total of the clean questions and of "
+        "their twins, the noisy pass rate minus the clean one with its 95% interval "
+        "(Bonett-Price), how many pairs passed only clean or only noisy, and the McNemar exact "
+        "p-value. A drop says careless typing costs answers. Only pairs with both answers "
+        "graded count.",
+        "",
+        *_table(columns, rows),
+    ]
+    if any(not column.with_range for column in columns):
+        lines.extend(["", "A run that asked each question more than once has no pairs: `-`."])
+    return lines
+
+
 def _categories(cases: Iterable[Case]) -> list[Category]:
     """The categories of cases, in the order of ``Category``."""
     present = {case.category for case in cases}
@@ -344,6 +404,7 @@ def render(runs: Sequence[Run], cases: Sequence[Case]) -> str:
         ["# Eval report"],
         _setup(columns),
         _pass_rate(columns, cases),
+        *([_twins(columns, cases)] if any(case.noisy for case in cases) else []),
         _never_came(columns),
         _by_length(columns),
         _failures(columns, cases),

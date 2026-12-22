@@ -15,8 +15,10 @@ from lab_evals.cases import (
     CaseError,
     dataset_sha256,
     load_cases,
+    load_file,
     write_cases,
 )
+from lab_evals.noise import make_twin
 from lab_evals.scorers import load_scorers
 from lab_evals.types import Case
 
@@ -266,7 +268,9 @@ def test_a_file_that_is_not_utf8_is_refused_at_the_bad_line(tmp_path):
 def test_an_id_of_the_wrong_shape_is_refused(tmp_path, case_id):
     put(tmp_path, "dev/a.jsonl", line(1, id=case_id))
 
-    assert only(tmp_path).endswith("id must be <category>-<split>-<three digits>")
+    assert only(tmp_path).endswith(
+        "id must be <category>-<split>-<three digits>, then -noisy for a twin"
+    )
 
 
 def test_an_id_must_agree_with_the_category(tmp_path):
@@ -468,6 +472,7 @@ def test_changing_any_field_changes_the_hash(name):
         "scorer": "other",
         "expected": {"value": 2},
         "must_pass": True,
+        "twin": "extract-dev-009",
     }[name]
 
     assert dataset_sha256([case]) != dataset_sha256([replace(case, **{name: other})])
@@ -592,9 +597,9 @@ def test_check_cases_returns_0_on_an_incomplete_valid_set(judged_set, capsys):
 
     out, err = capsys.readouterr()
     assert err == ""
-    assert re.search(r"^dev\s+open\s+2\s+25$", out, re.MULTILINE)
-    assert re.search(r"^test\s+open\s+1\s+100$", out, re.MULTILINE)
-    assert re.search(r"^test\s+extract\s+0\s+80$", out, re.MULTILINE)
+    assert re.search(r"^dev\s+open\s+2\s+0\s+25$", out, re.MULTILINE)
+    assert re.search(r"^test\s+open\s+1\s+0\s+100$", out, re.MULTILINE)
+    assert re.search(r"^test\s+extract\s+0\s+0\s+80$", out, re.MULTILINE)
     for split in ("dev", "test"):
         cases = load_cases(judged_set, split, {})
         assert f"{split} dataset_sha256 {dataset_sha256(cases)}\n" in out
@@ -608,8 +613,12 @@ def test_check_cases_complete_returns_1_and_names_each_short_category(judged_set
     for split, wanted in COMPOSITION.items():
         for category, count in wanted.items():
             has = held.get((split, category), 0)
-            assert f"{split}: category {category} has {has} cases, not {count}" in err
-    assert "12 problem(s):" in err
+            assert f"{split}: category {category} has {has} clean cases, not {count}" in err
+    for (split, category), has in held.items():
+        assert (
+            f"{split}: category {category} has 0 noisy twins, not one per clean case ({has})" in err
+        )
+    assert "14 problem(s):" in err
 
 
 @pytest.mark.parametrize(
@@ -618,6 +627,7 @@ def test_check_cases_complete_returns_1_and_names_each_short_category(judged_set
 def test_check_cases_complete_wants_exactly_the_composition(
     judged_set, capsys, monkeypatch, dev_open, result
 ):
+    with_twins(judged_set)
     composition = {split: dict.fromkeys(wanted, 0) for split, wanted in COMPOSITION.items()}
     composition["dev"]["open"] = dev_open
     composition["test"]["open"] = 1
@@ -625,7 +635,33 @@ def test_check_cases_complete_wants_exactly_the_composition(
 
     assert main(["check-cases", "--root", str(judged_set), "--complete"]) == result
     if result:
-        assert f"dev: category open has 2 cases, not {dev_open}" in capsys.readouterr().err
+        assert f"dev: category open has 2 clean cases, not {dev_open}" in capsys.readouterr().err
+
+
+def test_check_cases_complete_wants_a_twin_for_every_clean_question(
+    judged_set, capsys, monkeypatch
+):
+    with_twins(judged_set)
+    (judged_set / "dev/open-noisy.jsonl").write_text(
+        (judged_set / "dev/open-noisy.jsonl").read_text().splitlines()[0] + "\n"
+    )
+    composition = {split: dict.fromkeys(wanted, 0) for split, wanted in COMPOSITION.items()}
+    composition["dev"]["open"] = 2
+    composition["test"]["open"] = 1
+    monkeypatch.setattr("lab_evals.commands.check_cases.COMPOSITION", composition)
+
+    assert main(["check-cases", "--root", str(judged_set), "--complete"]) == 1
+    err = capsys.readouterr().err
+    assert "dev: category open has 1 noisy twins, not one per clean case (2)" in err
+    assert "1 problem(s):" in err
+
+
+def with_twins(root: Path) -> None:
+    """Add the noisy twin of every question under ``root``, as generate-cases would."""
+    for split, seed in (("dev", 1), ("test", 2)):
+        for path in sorted((root / split).glob("*.jsonl")):
+            twins = [make_twin(case, seed) for case in load_file(path, split, {})]
+            write_cases(root / split / f"{path.stem}-noisy.jsonl", twins)
 
 
 def test_check_cases_returns_1_with_every_problem_listed(judged_set, capsys):

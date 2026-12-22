@@ -30,6 +30,13 @@ class Case:
     expected: Mapping[str, Any]
     """What the scorer compares the answer with. Scorer.check_expected checks its shape."""
     must_pass: bool = False
+    twin: str | None = None
+    """For a noisy question, the id of the clean question it is a copy of. None for a clean one."""
+
+    @property
+    def noisy(self) -> bool:
+        """Whether this is the noisy twin of another question: the same task, typed carelessly."""
+        return self.twin is not None
 
 
 CUT_OFF = "length"

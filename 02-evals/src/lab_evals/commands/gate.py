@@ -171,6 +171,18 @@ def _ids(ids: tuple[str, ...]) -> str:
     return ", ".join(ids) if ids else "none"
 
 
+def _over_groups(c: Comparison) -> str:
+    if c.groups == c.questions:
+        return ""
+    return f", over {c.groups} groups: a question and its noisy twin are one"
+
+
+def _widened(c: Comparison) -> str:
+    if c.groups == c.questions:
+        return ""
+    return f", widened for twins that change together (design effect {c.design_effect:.2f})"
+
+
 def render(c: Comparison, verdict: Verdict, reason: str) -> str:
     """The comparison and the verdict as Markdown."""
     lines = [
@@ -185,9 +197,9 @@ def render(c: Comparison, verdict: Verdict, reason: str) -> str:
         f"- Gained, fail to pass: {c.gained}",
         f"- Lost, pass to fail: {c.lost}",
         f"- Answers with a different text: {c.changed_texts} of {c.answers}",
-        f"- McNemar exact p-value: {c.p_value:.3g}",
+        f"- McNemar exact p-value: {c.p_value:.3g}{_over_groups(c)}",
         f"- Difference in pass rate: {c.interval.estimate * 100:+.1f} points, 95% interval "
-        f"{c.interval.low * 100:+.1f} to {c.interval.high * 100:+.1f}",
+        f"{c.interval.low * 100:+.1f} to {c.interval.high * 100:+.1f}{_widened(c)}",
         f"- Must-pass questions the candidate fails: {_ids(c.must_pass_failed)}",
     ]
     if c.judge_counted:

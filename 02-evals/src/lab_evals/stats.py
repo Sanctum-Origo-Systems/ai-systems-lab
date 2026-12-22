@@ -1,4 +1,4 @@
-"""Tell a real difference from luck: exact McNemar, two intervals and Cohen's kappa.
+"""Tell a real difference from luck: exact McNemar, two intervals, a design effect and kappa.
 
 Every interval is a two-sided 95% one.
 """
@@ -39,15 +39,54 @@ def mcnemar_exact(gained: int, lost: int) -> float:
     return min(1.0, 2 * tail / 2**n)
 
 
-def paired_difference(gained: int, lost: int, total: int) -> Interval:
-    """The new pass rate minus the old one on the same questions (Bonett-Price interval)."""
+def paired_difference(
+    gained: int, lost: int, total: int, *, design_effect: float = 1.0
+) -> Interval:
+    """The new pass rate minus the old one on the same questions (Bonett-Price interval).
+
+    ``design_effect`` widens the margin by its square root, for questions that come in groups
+    whose changes go together: see ``design_effect``. 1 leaves it as it is.
+    """
     _check_counts(gained, lost)
     _check_total(gained + lost, total)
+    if not design_effect >= 1:
+        raise ValueError(f"the design effect must be at least 1: {design_effect}")
     up = (gained + 1) / (total + 2)
     down = (lost + 1) / (total + 2)
     d = up - down
-    margin = Z * sqrt((up + down - d * d) / (total + 2))
+    margin = Z * sqrt((up + down - d * d) / (total + 2)) * sqrt(design_effect)
     return Interval((gained - lost) / total, max(-1.0, d - margin), min(1.0, d + margin))
+
+
+def design_effect(clusters: Sequence[tuple[int, int]], gained: int, lost: int) -> float:
+    """How many times larger the variance of a paired difference is because questions come in
+    groups, such as a question and its noisy twin, whose changes go together. At least 1.
+
+    ``clusters`` holds one ``(gained minus lost, questions)`` per group, and ``gained`` and
+    ``lost`` count questions over all groups. The variance with groups is the cluster-robust
+    one of a ratio estimator, the variance without is the same formula with every question its
+    own group, and the result is their ratio (Rao and Scott, 1992). When every group is one
+    question, or nothing changed, it is exactly 1. It is never less than 1: groups whose
+    changes cancel don't narrow the interval.
+    """
+    _check_counts(gained, lost)
+    total = sum(size for _, size in clusters)
+    _check_total(gained + lost, total)
+    if any(size < 1 for _, size in clusters):
+        raise ValueError("every group must hold at least one question")
+    if sum(change for change, _ in clusters) != gained - lost:
+        raise ValueError("the groups' changes don't add up to gained minus lost")
+    count = len(clusters)
+    if count == total or count < 2 or gained + lost == 0:
+        return 1.0
+    mean = Fraction(gained - lost, total)
+    grouped = Fraction(count, count - 1) * sum(
+        (change - mean * size) ** 2 for change, size in clusters
+    )
+    single = Fraction(total, total - 1) * (
+        gained * (1 - mean) ** 2 + lost * (-1 - mean) ** 2 + (total - gained - lost) * mean**2
+    )
+    return max(1.0, float(grouped / single))
 
 
 def wilson(passed: int, total: int) -> Interval:

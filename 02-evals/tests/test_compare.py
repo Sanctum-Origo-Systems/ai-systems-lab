@@ -5,7 +5,7 @@ from dataclasses import replace
 import pytest
 from lab_evals.cases import dataset_sha256
 from lab_evals.compare import MARGIN, Verdict, compare, decide
-from lab_evals.stats import Interval
+from lab_evals.stats import Interval, design_effect, mcnemar_exact, paired_difference
 from lab_evals.types import Answer, Case, Run, RunInfo, Score
 
 JUDGE_NAME = "judge@example/grader/rev1/r1"
@@ -422,3 +422,93 @@ def test_a_score_from_another_scorer_than_the_cases_is_an_error_even_in_both_run
 
     with pytest.raises(ValueError, match="graded by json_match@1, but its scorer is text_match"):
         compare(other_scorer(baseline), other_scorer(candidate), cases, trusted_judge=None)
+
+
+# --- noisy twins ------------------------------------------------------------------------------
+
+
+def with_twins(cases):
+    """``cases`` and a noisy twin of each: the same question, typed carelessly."""
+    twins = [
+        replace(
+            case,
+            id=case.id + "-noisy",
+            prompt=case.prompt.replace("question", "qeustion"),
+            twin=case.id,
+            must_pass=False,
+        )
+        for case in cases
+    ]
+    return tuple(cases) + tuple(twins)
+
+
+def test_without_twins_every_question_is_its_own_group():
+    cases, baseline, candidate = make_pair(12, 30, 400)
+    c = compare(baseline, candidate, cases, trusted_judge=None)
+    assert c.groups == 400
+    assert c.design_effect == 1.0
+    assert c.p_value == mcnemar_exact(12, 30)
+    assert c.interval == paired_difference(12, 30, 400)
+
+
+def test_twins_that_change_together_count_once_for_p_and_widen_the_interval():
+    cases = with_twins(make_cases(200))
+    clean = [case.id for case in cases if case.twin is None]
+    lost = clean[:15]  # both twins of these pass in the baseline and fail in the candidate
+    gained = clean[15:20]
+    both = clean[20:170]
+    twins = lambda ids: {*ids, *(i + "-noisy" for i in ids)}  # noqa: E731
+    baseline = make_run(cases, twins(lost) | twins(both))
+    candidate = make_run(cases, twins(gained) | twins(both), run_id=CANDIDATE_ID)
+
+    c = compare(baseline, candidate, cases, trusted_judge=None)
+    assert (c.questions, c.gained, c.lost, c.groups) == (400, 10, 30, 200)
+    assert c.p_value == mcnemar_exact(5, 15)  # groups, not questions
+    assert c.p_value > mcnemar_exact(10, 30)
+    assert c.design_effect == pytest.approx(
+        design_effect([(2, 2)] * 5 + [(-2, 2)] * 15 + [(0, 2)] * 180, 10, 30)
+    )
+    assert c.design_effect > 1.9
+    assert c.interval == paired_difference(10, 30, 400, design_effect=c.design_effect)
+    plain = paired_difference(10, 30, 400)
+    assert c.interval.low < plain.low and c.interval.high > plain.high
+
+
+def test_a_twin_left_out_with_the_open_questions_leaves_its_clean_question_alone():
+    cases = with_twins(make_cases(20, open_questions=5))
+    passed = {case.id for case in cases}
+    c = compare(
+        make_run(cases, passed),
+        make_run(cases, passed, run_id=CANDIDATE_ID),
+        cases,
+        trusted_judge=None,
+    )
+    assert (c.questions, c.groups) == (30, 15)
+    assert c.left_out.questions == 10
+
+
+def test_the_gate_says_when_twins_are_counted_as_groups():
+    from lab_evals.commands.gate import render
+
+    cases = with_twins(make_cases(100))
+    clean = [case.id for case in cases if case.twin is None]
+    lost = {*clean[:6], *(i + "-noisy" for i in clean[:6])}
+    rest = {case.id for case in cases} - lost
+    c = compare(
+        make_run(cases, {case.id for case in cases}),
+        make_run(cases, rest, run_id=CANDIDATE_ID),
+        cases,
+        trusted_judge=None,
+    )
+    out = render(c, *decide(c))
+    assert (
+        "- McNemar exact p-value: 0.0312, over 100 groups: a question and its noisy twin are one\n"
+        in out
+    )
+    assert f"widened for twins that change together (design effect {c.design_effect:.2f})" in out
+
+    plain_cases, baseline, candidate = make_pair(2, 6, 100)
+    plain = render(
+        *(lambda c: (c, *decide(c)))(compare(baseline, candidate, plain_cases, trusted_judge=None))
+    )
+    assert "groups" not in plain and "design effect" not in plain

@@ -12,7 +12,7 @@ from decimal import Decimal
 import lab_evals.templates as templates_package
 import pytest
 from lab_evals.__main__ import main
-from lab_evals.cases import CASES_ROOT, COMPOSITION, SPLITS, load_cases, prompt_key
+from lab_evals.cases import CASES_ROOT, CATEGORIES, COMPOSITION, SPLITS, load_cases, prompt_key
 from lab_evals.commands.generate_cases import SEEDS
 from lab_evals.scorers import load_scorers
 from lab_evals.templates import MAX_REDRAWS, Draft, extract, generate, template_categories
@@ -22,8 +22,11 @@ DATE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 
 
 def committed(split: str) -> tuple[Case, ...]:
+    """The clean extract questions of ``split``: their noisy twins are tested in test_noise."""
     return tuple(
-        c for c in load_cases(CASES_ROOT, split, load_scorers()) if c.category == "extract"
+        c
+        for c in load_cases(CASES_ROOT, split, load_scorers())
+        if c.category == "extract" and not c.noisy
     )
 
 
@@ -53,15 +56,25 @@ def documents(monkeypatch) -> dict[str, tuple[str, extract.Document]]:
 
 
 def test_regenerating_gives_the_committed_files_byte_for_byte(tmp_path, capsys):
+    typed = [c for c in CATEGORIES if c not in template_categories()]
+    for split in SEEDS:
+        for category in typed:
+            name = f"{split}/{category}.jsonl"
+            (tmp_path / split).mkdir(exist_ok=True)
+            (tmp_path / name).write_bytes((CASES_ROOT / name).read_bytes())
+
     assert main(["generate-cases", "--root", str(tmp_path)]) == 0
 
-    wanted = [f"{split}/{c}.jsonl" for c in template_categories() for split in SEEDS]
+    made = [f"{split}/{c}.jsonl" for c in template_categories() for split in SEEDS]
+    twins = [f"{split}/{c}-noisy.jsonl" for c in CATEGORIES for split in SEEDS]
     written = sorted(str(p.relative_to(tmp_path)) for p in tmp_path.rglob("*.jsonl"))
-    assert written == sorted(wanted)
+    committed = sorted(str(p.relative_to(CASES_ROOT)) for p in CASES_ROOT.rglob("*.jsonl"))
+    assert written == committed
+    assert set(written) == set(made) | set(twins) | {f"{s}/{c}.jsonl" for c in typed for s in SEEDS}
     assert "extract" in template_categories()
-    for name in wanted:
+    for name in made + twins:
         assert (tmp_path / name).read_bytes() == (CASES_ROOT / name).read_bytes(), name
-    assert capsys.readouterr().out.split() == [str(tmp_path / name) for name in wanted]
+    assert capsys.readouterr().out.split() == [str(tmp_path / name) for name in made + twins]
 
 
 def test_the_command_uses_the_agreed_seeds_and_writes_test_before_dev():
@@ -72,8 +85,8 @@ def test_check_cases_finds_no_problem_and_shows_80_and_20_for_extract(capsys):
     assert main(["check-cases"]) == 0
 
     rows = [line.split() for line in capsys.readouterr().out.splitlines()]
-    assert ["test", "extract", "80", "80"] in rows
-    assert ["dev", "extract", "20", "20"] in rows
+    assert ["test", "extract", "80", "80", "80"] in rows
+    assert ["dev", "extract", "20", "20", "20"] in rows
 
 
 @pytest.mark.parametrize("split", SPLITS)
