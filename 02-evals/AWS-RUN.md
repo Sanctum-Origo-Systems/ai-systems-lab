@@ -153,6 +153,12 @@ own terminal.
 Expect what 01 says for each. Write down whether R1.1 printed a `reasoningContent` block: it
 explains answers cut off in E1.3.
 
+Optional: R1.4 and R2.4 set `enable_tracing = true`, so each question of an eval run is one
+trace in X-Ray. 01's R1.7 command counts them, and the CloudWatch console lists them under
+Traces. X-Ray bills per trace, and 800 questions are about 800 traces. To record fewer, set the sampling variables
+of [01's Tracing](../01-inference-serving/README.md#tracing) in `admission_env` and
+`worker_env`.
+
 **E1.2 The service names its backend.** `run` reads it from `/metrics` and records it.
 
 ```bash

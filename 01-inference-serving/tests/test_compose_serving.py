@@ -54,13 +54,16 @@ PASSED_ON = {
     "LAB_TOKEN_BUDGET_TOKENS": "1000",
     "LAB_TOKEN_BUDGET_CONCURRENCY": "5",
     "LAB_DISPATCH_CONCURRENCY": "3",
+    "OTEL_EXPORTER_OTLP_ENDPOINT": "http://collector.example.invalid:4318",
+    "OTEL_TRACES_SAMPLER": "parentbased_traceidratio",
+    "OTEL_TRACES_SAMPLER_ARG": "0.25",
 }
 PRESETS = [f"deploy/env/local-{name}.env" for name in ("fake", "gpu", "ec2")]
 
 
 def render(*env_files: Path | str, **env: str) -> subprocess.CompletedProcess[str]:
     """Render the file, with nothing from the caller's shell that could change the result."""
-    ours = (*KEYS, "LAB_", "COMPOSE_")
+    ours = (*KEYS, "LAB_", "COMPOSE_", "OTEL_")
     clean = {k: v for k, v in os.environ.items() if not k.startswith(ours)}
     flags = [arg for f in env_files or (".env.example",) for arg in ("--env-file", str(f))]
     return subprocess.run(

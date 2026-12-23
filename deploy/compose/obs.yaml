@@ -1,4 +1,4 @@
-# Observability stack, opt-in with `--profile obs`: Prometheus, Grafana, Loki and Alloy.
+# Observability stack, opt-in with `--profile obs`: Prometheus, Grafana, Loki, Alloy and Tempo.
 # `--profile obs-gpu` adds the GPU exporter. It is separate because it can't start on a
 # machine without an NVIDIA GPU, and would take the rest of the stack down with it.
 # Declares the `ai-systems-lab` network itself so this file parses on its own.
@@ -85,6 +85,28 @@ services:
     restart: unless-stopped
     logging: *logging
 
+  # Traces from stage 01 over OTLP HTTP (4318), read by Grafana on 3200. Neither port is
+  # published: both stay on the ai-systems-lab network. Off until a service sets
+  # OTEL_EXPORTER_OTLP_ENDPOINT=http://tempo:4318. No in-container healthcheck, on purpose:
+  # like Loki's, the image is distroless (no shell, no HTTP client, no health subcommand).
+  tempo:
+    image: grafana/tempo:3.1.2@sha256:9864b014568ad47fb5e8aab0a7b177c93fd4c0de73d80b2d7375a17cf0b0a731
+    profiles: ["obs"]
+    command: ["-target=all", "-config.file=/etc/tempo/tempo.yaml"]
+    user: "10001:10001"
+    read_only: true
+    tmpfs:
+      - /tmp:uid=10001,gid=10001,mode=0700
+    volumes:
+      - ./tempo/tempo.yaml:/etc/tempo/tempo.yaml:ro
+      - tempodata:/var/tempo
+    networks:
+      - ai-systems-lab
+    cpus: 0.5
+    mem_limit: 512m
+    restart: unless-stopped
+    logging: *logging
+
   # Receives gelf over UDP from the Docker daemon on the host's loopback and pushes to Loki.
   # The image is Ubuntu-based with bash but no wget or curl, hence the /dev/tcp healthcheck.
   alloy:
@@ -162,3 +184,4 @@ volumes:
   promdata:
   grafanadata:
   lokidata:
+  tempodata:

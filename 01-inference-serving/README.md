@@ -676,6 +676,14 @@ collector that accepts OTLP over HTTP. On AWS, `enable_tracing = true` in
 `deploy/terraform/01-app` sets it, and the collector in each task sends the spans to X-Ray. The
 autoscaler has no spans, because its log lines already say why it decided something.
 
+**Locally.** `make up WS=00 OBS=1` (or `OBS=gpu`) also starts Tempo, which keeps traces for
+72 hours on the `tempodata` volume. Set `OTEL_EXPORTER_OTLP_ENDPOINT=http://tempo:4318` in
+`.env`, as the commented line in `.env.example` shows, then start 01 with `make up WS=01`. In
+Grafana on `127.0.0.1:3000`, open Explore, pick Tempo and search by service name, `admission`
+or `worker`. A span links to the log lines of its trace in Loki, and a log line with a
+`trace_id` links back to its trace. Sampling works as on AWS, below. Without the variable
+nothing changes: the services have no exporter and never connect to Tempo.
+
 | Span | Parent | Covers | Attributes |
 |---|---|---|---|
 | `admission.request` | none | A valid `POST /v1/generate`, from the start of the handler until its one status is counted | `lab.status`, `lab.backend`, `lab.priority`, `lab.prompt_tokens`, `lab.output_tokens`, and `lab.error_code` when the status is `error` and the backend gave a code |
@@ -1417,9 +1425,10 @@ loop, so waiting under overload is understated compared with real traffic.
 
 ### Dashboard
 
-`make up WS=00 OBS=gpu` starts Prometheus, Loki and Grafana, plus NVIDIA's DCGM exporter for the
-GPU. `OBS=1` leaves the exporter out, for machines without an NVIDIA GPU. Grafana is on
+`make up WS=00 OBS=gpu` starts Prometheus, Loki, Tempo and Grafana, plus NVIDIA's DCGM exporter
+for the GPU. `OBS=1` leaves the exporter out, for machines without an NVIDIA GPU. Grafana is on
 `127.0.0.1:3000`, with the data sources and the dashboard "01 Inference serving" already there.
+Tempo holds traces only once 01 sends them, as [Tracing](#tracing) says.
 Both are files in `deploy/compose/grafana`, so change them there: Grafana can't save over them.
 
 The first panel names what holds requests up, from three patterns in the engine's metrics:

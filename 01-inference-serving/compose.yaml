@@ -44,6 +44,11 @@ x-environment: &environment
   LAB_TOKEN_BUDGET_TOKENS:
   LAB_TOKEN_BUDGET_CONCURRENCY:
   LAB_DISPATCH_CONCURRENCY:
+  # Tracing, off while the endpoint is unset (README "Tracing"). Locally, set it in .env to
+  # Tempo from `make up WS=00 OBS=1`: http://tempo:4318.
+  OTEL_EXPORTER_OTLP_ENDPOINT:
+  OTEL_TRACES_SAMPLER:
+  OTEL_TRACES_SAMPLER_ARG:
 
 # What the three services share. User, read-only root and /tmp match the ECS tasks.
 x-serving: &serving
