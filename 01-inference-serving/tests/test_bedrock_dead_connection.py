@@ -2,9 +2,10 @@
 
 A NAT gateway drops a connection after 350 s without traffic and answers the next packet
 on it with a reset. botocore keeps its connections for reuse, and the backend's client
-makes one attempt per call, so the first calls after the pause fail in milliseconds with
-ConnectionClosedError. The backend makes such a call again, at most POOL_CONNECTIONS
-times, and retries nothing else.
+makes one attempt per call, so the first calls after the pause fail in milliseconds: with
+ConnectionClosedError when the connection is reset, with SSLError when it is closed during
+the TLS handshake. The backend makes such a call again, at most POOL_CONNECTIONS times, and
+retries nothing else.
 """
 
 import logging
@@ -23,6 +24,7 @@ from botocore.exceptions import (
     ConnectTimeoutError,
     EndpointConnectionError,
     ReadTimeoutError,
+    SSLError,
 )
 from lab_serving.backends import bedrock
 from lab_serving.backends.base import (
@@ -50,9 +52,25 @@ EVENTS = [
 ]
 
 
+ENDPOINT = "https://bedrock-runtime.example.invalid"
+
+
 def dead_connection():
     """What botocore raises for a request sent on a connection the network has reset."""
-    return ConnectionClosedError(endpoint_url="https://bedrock-runtime.example.invalid")
+    return ConnectionClosedError(endpoint_url=ENDPOINT)
+
+
+def closed_in_handshake():
+    """What botocore raises when the peer closes the connection during the TLS handshake."""
+    return SSLError(endpoint_url=ENDPOINT, error="EOF occurred in violation of protocol")
+
+
+# Both ways a connection that died while idle fails, by the error_code they log.
+DEAD = pytest.mark.parametrize(
+    "dead",
+    [dead_connection, closed_in_handshake],
+    ids=["ConnectionClosedError", "SSLError"],
+)
 
 
 def call_error(code):
@@ -95,6 +113,11 @@ class SequenceClient:
         return {"stream": step}
 
 
+def code_of(dead):
+    """The error_code a dead-connection error logs: its exception type."""
+    return type(dead()).__name__
+
+
 async def collect(client):
     events = [event async for event in BedrockBackend(MODEL_ID, client).stream(REQUEST)]
     check_stream_contract(events)
@@ -104,8 +127,9 @@ async def collect(client):
 # --- what is retried ---
 
 
-async def test_a_dead_pooled_connection_is_retried_and_the_answer_streams(caplog):
-    client = SequenceClient(dead_connection(), Events())
+@DEAD
+async def test_a_dead_pooled_connection_is_retried_and_the_answer_streams(caplog, dead):
+    client = SequenceClient(dead(), Events())
     caplog.set_level(logging.INFO, logger="lab_serving.backends.bedrock")
 
     events = await collect(client)
@@ -114,14 +138,15 @@ async def test_a_dead_pooled_connection_is_retried_and_the_answer_streams(caplog
     assert len(client.calls) == 2
     assert client.calls[0] == client.calls[1]
     [record] = [r for r in caplog.records if r.getMessage() == "backend call retried"]
-    assert (record.backend, record.error_code) == ("bedrock", "ConnectionClosedError")
+    assert (record.backend, record.error_code) == ("bedrock", code_of(dead))
     assert PROMPT not in caplog.text
 
 
-async def test_dead_connections_are_retried_until_the_pool_is_used_up():
+@DEAD
+async def test_dead_connections_are_retried_until_the_pool_is_used_up(dead):
     """There can't be more dead connections than the pool holds, so a call after
     POOL_CONNECTIONS of them goes out on a new connection."""
-    client = SequenceClient(*[dead_connection()] * POOL_CONNECTIONS, Events())
+    client = SequenceClient(*[dead() for _ in range(POOL_CONNECTIONS)], Events())
 
     events = await collect(client)
 
@@ -129,16 +154,29 @@ async def test_dead_connections_are_retried_until_the_pool_is_used_up():
     assert len(client.calls) == POOL_CONNECTIONS + 1
 
 
-async def test_a_dead_connection_beyond_the_pool_size_is_a_backend_error():
-    """Resets on new connections too: the network is down, not just the pooled connections."""
-    client = SequenceClient(*[dead_connection()] * (POOL_CONNECTIONS + 1), Events())
+@DEAD
+async def test_a_dead_connection_beyond_the_pool_size_is_a_backend_error(dead):
+    """Failures on new connections too: the network is down, not just the pooled
+    connections. So is a certificate that fails validation, which also raises SSLError."""
+    client = SequenceClient(*[dead() for _ in range(POOL_CONNECTIONS + 1)], Events())
 
     with pytest.raises(BackendError) as excinfo:
         await collect(client)
 
     assert len(client.calls) == POOL_CONNECTIONS + 1
     assert not isinstance(excinfo.value, BackendThrottled)
-    assert excinfo.value.code == "ConnectionClosedError"
+    assert excinfo.value.code == code_of(dead)
+
+
+async def test_both_dead_connection_errors_share_one_retry_bound():
+    """Mixed failures count against the same bound: they are all dead connections."""
+    script = [dead_connection(), closed_in_handshake()] * (POOL_CONNECTIONS // 2 + 1)
+    client = SequenceClient(*script[: POOL_CONNECTIONS + 1], Events())
+
+    with pytest.raises(BackendError):
+        await collect(client)
+
+    assert len(client.calls) == POOL_CONNECTIONS + 1
 
 
 @pytest.mark.parametrize("pool", [POOL_CONNECTIONS, 3])
@@ -155,8 +193,9 @@ def test_the_retry_bound_is_the_clients_pool_size(monkeypatch, pool):
     assert client.meta.config.retries["total_max_attempts"] == 1
 
 
-async def test_a_throttle_after_a_dead_connection_is_still_throttling():
-    client = SequenceClient(dead_connection(), call_error("ThrottlingException"))
+@DEAD
+async def test_a_throttle_after_a_dead_connection_is_still_throttling(dead):
+    client = SequenceClient(dead(), call_error("ThrottlingException"))
 
     with pytest.raises(BackendThrottled) as excinfo:
         await collect(client)
@@ -201,10 +240,11 @@ async def test_other_call_failures_are_not_retried(failure, code):
     assert isinstance(excinfo.value, BackendThrottled) == (code == "ThrottlingException")
 
 
+@DEAD
 @pytest.mark.parametrize("tokens_first", [0, 1], ids=["before-the-first-token", "mid-stream"])
-async def test_a_connection_that_breaks_after_the_stream_opened_is_not_retried(tokens_first):
+async def test_a_connection_that_breaks_after_the_stream_opened_is_not_retried(tokens_first, dead):
     """The request reached Bedrock, so a second call could generate twice."""
-    source = Events(EVENTS[:tokens_first], fail_with=dead_connection())
+    source = Events(EVENTS[:tokens_first], fail_with=dead())
     client = SequenceClient(source, Events())
 
     events = await collect(client)
@@ -405,8 +445,92 @@ async def test_concurrent_calls_after_a_pause_all_reach_the_server(pooled, after
         server.close()
 
 
-async def test_events_are_unchanged_by_a_retry():
+@DEAD
+async def test_events_are_unchanged_by_a_retry(dead):
     plain = await collect(SequenceClient(Events()))
-    retried = await collect(SequenceClient(dead_connection(), Events()))
+    retried = await collect(SequenceClient(dead(), Events()))
     assert retried == plain
     assert retried[0] == StreamEvent(kind="token", text="Gullstone")
+
+
+class HandshakeClosingServer:
+    """Completes TCP, reads the TLS ClientHello, then closes the connection without an
+    answer: the peer side of a connection closed during the TLS handshake.
+
+    connections counts the TCP connections it accepted.
+    """
+
+    def __init__(self):
+        self._listener = socket.create_server(("127.0.0.1", 0))
+        self.port = self._listener.getsockname()[1]
+        self.connections = 0
+        self._lock = threading.Lock()
+        threading.Thread(target=self._accept, daemon=True).start()
+
+    def _accept(self):
+        while True:
+            try:
+                conn, _ = self._listener.accept()
+            except OSError:
+                return
+            with self._lock:
+                self.connections += 1
+            with conn:
+                conn.recv(65536)
+
+    def close(self):
+        self._listener.close()
+
+
+@pytest.fixture
+def handshake_server():
+    server = HandshakeClosingServer()
+    yield server
+    server.close()
+
+
+def tls_client(port):
+    """As real_client(), but over TLS. Nothing gets as far as checking a certificate."""
+    return boto3.client(
+        "bedrock-runtime",
+        region_name="us-east-1",
+        endpoint_url=f"https://127.0.0.1:{port}",
+        aws_access_key_id="AKIAEXAMPLEEXAMPLE",
+        aws_secret_access_key="example-secret",
+        config=Config(
+            connect_timeout=5,
+            read_timeout=60,
+            retries={"total_max_attempts": 1},
+            max_pool_connections=POOL_CONNECTIONS,
+        ),
+    )
+
+
+def test_a_close_during_the_tls_handshake_is_a_fast_ssl_error(handshake_server):
+    """Without the backend: what botocore itself raises, in its own exception branch."""
+    client = tls_client(handshake_server.port)
+
+    started = time.perf_counter()
+    with pytest.raises(SSLError) as excinfo:
+        client.converse_stream(
+            modelId=MODEL_ID,
+            messages=[{"role": "user", "content": [{"text": PROMPT}]}],
+            inferenceConfig={"maxTokens": 16},
+        )
+    assert time.perf_counter() - started < 1.0
+    assert not isinstance(excinfo.value, ConnectionClosedError)
+    assert handshake_server.connections == 1
+
+
+async def test_the_backend_retries_a_tls_handshake_close_up_to_the_bound(handshake_server, caplog):
+    caplog.set_level(logging.INFO, logger="lab_serving.backends.bedrock")
+    backend = BedrockBackend(MODEL_ID, tls_client(handshake_server.port))
+
+    with pytest.raises(BackendError) as excinfo:
+        [event async for event in backend.stream(REQUEST)]
+
+    assert excinfo.value.code == "SSLError"
+    assert handshake_server.connections == POOL_CONNECTIONS + 1
+    retried = [r for r in caplog.records if r.getMessage() == "backend call retried"]
+    assert [r.error_code for r in retried] == ["SSLError"] * POOL_CONNECTIONS
+    assert PROMPT not in caplog.text

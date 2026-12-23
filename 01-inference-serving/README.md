@@ -885,16 +885,19 @@ they would hide the throttling signal that admission acts on.
 - **A dead pooled connection is retried.** A NAT gateway drops a connection after 350 s
   without traffic and answers its next packet with a reset. The service reaches Bedrock
   through `base`'s NAT gateway, so after a quiet spell the pooled connections are dead, and
-  the first calls on them fail in milliseconds with `ConnectionClosedError`. Such a call is
-  made again, up to `POOL_CONNECTIONS` more times: each dead connection fails one call and is
-  then discarded, and with calls in flight together the next connection the pool hands out
-  can be dead too, but there can't be more dead ones than the pool holds. Each retry logs
+  the first calls on them fail in milliseconds: with `ConnectionClosedError` when the
+  connection is reset, or with `SSLError` when it is closed during the TLS handshake.
+  Neither comes with a response, so such a call is made again, up to `POOL_CONNECTIONS`
+  more times: each dead connection fails one call and is then discarded, and with calls in
+  flight together the next connection the pool hands out can be dead too, but there can't
+  be more dead ones than the pool holds. Each retry logs
   `backend call retried` with `error_code`. Nothing has been streamed then, so a retry can't
   duplicate output. If the reset came after Bedrock had read the whole request, which the
   error can't tell apart, a retry may be billed twice for one answer. Nothing else is
   retried: not throttling, which admission must see as it happened, not other AWS errors,
   not a failed connect or a timeout, and nothing after the stream opened, when Bedrock may
-  already be generating.
+  already be generating. A certificate that fails validation also raises `SSLError`, so it
+  is tried the same number of times, each failing in milliseconds, and then fails.
 - `engine_metrics()` is always `None`, and capabilities report `engine_metrics=False` and
   `prefix_caching=False`, so `LAB_ADMISSION_POLICY=engine_metrics` is refused at startup.
   `max_context_tokens` is only reported. The backend doesn't reject on it.
