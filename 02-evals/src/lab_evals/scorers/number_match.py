@@ -12,6 +12,16 @@ unless it starts with ``#`` or ``>``, is wrapped in math delimiters, or holds a 
 brace, and no line that ``number_match@1`` passed does. So an answer it passed fails now only if
 a later marked-up line gives another number, which is the last-line rule at work.
 
+Decoration before the marker is then ignored too: any run of characters that are neither letters
+nor digits, such as an emoji, a list bullet or a dash, as in ``✅ **Answer: 17.29**`` or
+``- Answer: -5``, both before unwrapping and after, so ``✅ $$\text{Answer: } 17.29$$`` reads
+too. The number is read after the colon, so a bullet never becomes its sign. Math delimiters,
+backslashes, braces, brackets and parentheses don't count as decoration: they are markup, and
+unwrapping alone decides them. A letter or digit before the marker still fails, as
+in ``Final Answer:`` or ``1. Answer:``. A line ``number_match@2`` counted as an ``Answer:`` line
+reads the same now, so an answer it passed fails only if a later decorated line gives another
+number, again the last-line rule.
+
 After the colon comes one number and nothing else: an optional currency sign, an
 optional sign, digits with correct thousands separators and an optional decimal part, then
 optionally a ``%`` or one word as a unit, then an optional full stop. Markdown characters and
@@ -39,6 +49,8 @@ _LEADING = re.compile(r"[ \t]*(?:[#>][ \t]*)+")
 _DELIMITERS = (("$$", "$$"), ("\\[", "\\]"), ("\\(", "\\)"), ("$", "$"))
 _COMMAND = re.compile(r"\\(?:textbf|text|boxed)\{([^{}\\]*)\}")
 _ESCAPES = (("\\$", "$"), ("\\%", "%"), ("{,}", ","))
+# Markup that _unwrap decides; never skipped as decoration before the marker.
+_NOT_DECORATION = frozenset("$\\{}[]()")
 _DECIMAL = re.compile(r"-?[0-9]+(?:\.[0-9]+)?", re.ASCII)
 _KEYS = ("tolerance", "value")
 _SHOWN = 40
@@ -77,11 +89,33 @@ def _unwrap(line: str) -> str:
         line = unwrapped
 
 
+def _undecorate(line: str) -> str:
+    """The line from its first letter, digit or piece of math markup on.
+
+    Skips what can only be decoration before an ``Answer:`` marker: emoji, bullets, dashes and
+    other symbols. Stops at a letter or digit, and at math markup, which ``_unwrap`` decides.
+    Run before unwrapping, so decoration can't hide math delimiters, and after, so markup can't
+    hide decoration.
+    """
+    start = 0
+    while start < len(line):
+        char = line[start]
+        if char.isalnum() or char in _NOT_DECORATION:
+            break
+        start += 1
+    return line[start:]
+
+
+def _marker(line: str) -> re.Match[str] | None:
+    """The ``Answer:`` marker and what follows its colon, if the line is an answer line."""
+    return _ANSWER.fullmatch(_undecorate(_unwrap(_undecorate(line))))
+
+
 def _last_answer(text: str) -> str | None:
     """What follows the colon on the last ``Answer:`` line, or None without one."""
     found = None
     for line in text.splitlines():
-        match = _ANSWER.fullmatch(_unwrap(line))
+        match = _marker(line)
         if match:
             found = match[1]
     return found
@@ -120,7 +154,7 @@ def check_expected(expected: Mapping[str, Any]) -> str | None:
 
 
 class NumberMatch:
-    name = "number_match@2"
+    name = "number_match@3"
 
     def check_expected(self, expected: Mapping[str, Any]) -> str | None:
         return check_expected(expected)

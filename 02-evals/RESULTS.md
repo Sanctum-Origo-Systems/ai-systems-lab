@@ -41,7 +41,9 @@ Neither earlier attempt was approved.
   question set's hash.
 - **This attempt** is also the first scored with `number_match@2` (#326), which reads an
   `Answer:` line written in LaTeX or a Markdown heading. It changes nothing for this model, which
-  writes a plain `Answer:` line.
+  writes a plain `Answer:` line. Every run file here was scored again under `number_match@3`,
+  which also reads past decoration such as an emoji before the marker, so that the gate compares
+  one scorer version. It changed no grade in any of them.
 
 ### Setup
 
@@ -204,7 +206,7 @@ that every run is on one question set; main can no longer load the old one.
 | split, questions | `test`, 400 and their 400 noisy twins, hash `fbaac85b…3777` |
 | settings | `where=aws` |
 | commit | `558f236`, clean |
-| scorers | `number_match@2`, the others `@1` |
+| scorers | `number_match@2`, the others `@1`; scored again under `number_match@3`, which changed no grade |
 | concurrency | 4, the runner's default |
 | date | 2026-12-22 |
 

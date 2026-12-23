@@ -9086,1120 +9086,1120 @@
     {
       "case_id": "math-test-001",
       "sample": 0,
-      "scorer": "number_match@2",
+      "scorer": "number_match@3",
       "passed": true,
       "reason": "52.08 is within 0 of 52.08"
     },
     {
       "case_id": "math-test-001-noisy",
       "sample": 0,
-      "scorer": "number_match@2",
+      "scorer": "number_match@3",
       "passed": true,
       "reason": "52.08 is within 0 of 52.08"
     },
     {
       "case_id": "math-test-002",
       "sample": 0,
-      "scorer": "number_match@2",
+      "scorer": "number_match@3",
       "passed": true,
       "reason": "205 is within 0 of 205"
     },
     {
       "case_id": "math-test-002-noisy",
       "sample": 0,
-      "scorer": "number_match@2",
+      "scorer": "number_match@3",
       "passed": true,
       "reason": "205 is within 0 of 205"
     },
     {
       "case_id": "math-test-003",
       "sample": 0,
-      "scorer": "number_match@2",
+      "scorer": "number_match@3",
       "passed": true,
       "reason": "2100 is within 0 of 2100"
     },
     {
       "case_id": "math-test-003-noisy",
       "sample": 0,
-      "scorer": "number_match@2",
+      "scorer": "number_match@3",
       "passed": true,
       "reason": "2100 is within 0 of 2100"
     },
     {
       "case_id": "math-test-004",
       "sample": 0,
-      "scorer": "number_match@2",
+      "scorer": "number_match@3",
       "passed": true,
       "reason": "262 is within 0 of 262"
     },
     {
       "case_id": "math-test-004-noisy",
       "sample": 0,
-      "scorer": "number_match@2",
+      "scorer": "number_match@3",
       "passed": false,
       "reason": "expected 262 ± 0, got 362"
     },
     {
       "case_id": "math-test-005",
       "sample": 0,
-      "scorer": "number_match@2",
+      "scorer": "number_match@3",
       "passed": true,
       "reason": "35.94 is within 0 of 35.94"
     },
     {
       "case_id": "math-test-005-noisy",
       "sample": 0,
-      "scorer": "number_match@2",
+      "scorer": "number_match@3",
       "passed": true,
       "reason": "35.94 is within 0 of 35.94"
     },
     {
       "case_id": "math-test-006",
       "sample": 0,
-      "scorer": "number_match@2",
+      "scorer": "number_match@3",
       "passed": true,
       "reason": "25.92 is within 0 of 25.92"
     },
     {
       "case_id": "math-test-006-noisy",
       "sample": 0,
-      "scorer": "number_match@2",
+      "scorer": "number_match@3",
       "passed": true,
       "reason": "25.92 is within 0 of 25.92"
     },
     {
       "case_id": "math-test-007",
       "sample": 0,
-      "scorer": "number_match@2",
+      "scorer": "number_match@3",
       "passed": true,
       "reason": "51.36 is within 0 of 51.36"
     },
     {
       "case_id": "math-test-007-noisy",
       "sample": 0,
-      "scorer": "number_match@2",
+      "scorer": "number_match@3",
       "passed": true,
       "reason": "51.36 is within 0 of 51.36"
     },
     {
       "case_id": "math-test-008",
       "sample": 0,
-      "scorer": "number_match@2",
+      "scorer": "number_match@3",
       "passed": true,
       "reason": "180 is within 0 of 180"
     },
     {
       "case_id": "math-test-008-noisy",
       "sample": 0,
-      "scorer": "number_match@2",
+      "scorer": "number_match@3",
       "passed": true,
       "reason": "180 is within 0 of 180"
     },
     {
       "case_id": "math-test-009",
       "sample": 0,
-      "scorer": "number_match@2",
+      "scorer": "number_match@3",
       "passed": true,
       "reason": "190 is within 0 of 190"
     },
     {
       "case_id": "math-test-009-noisy",
       "sample": 0,
-      "scorer": "number_match@2",
+      "scorer": "number_match@3",
       "passed": true,
       "reason": "190 is within 0 of 190"
     },
     {
       "case_id": "math-test-010",
       "sample": 0,
-      "scorer": "number_match@2",
+      "scorer": "number_match@3",
       "passed": true,
       "reason": "239 is within 0 of 239"
     },
     {
       "case_id": "math-test-010-noisy",
       "sample": 0,
-      "scorer": "number_match@2",
+      "scorer": "number_match@3",
       "passed": true,
       "reason": "239 is within 0 of 239"
     },
     {
       "case_id": "math-test-011",
       "sample": 0,
-      "scorer": "number_match@2",
+      "scorer": "number_match@3",
       "passed": true,
       "reason": "62.16 is within 0 of 62.16"
     },
     {
       "case_id": "math-test-011-noisy",
       "sample": 0,
-      "scorer": "number_match@2",
+      "scorer": "number_match@3",
       "passed": true,
       "reason": "62.16 is within 0 of 62.16"
     },
     {
       "case_id": "math-test-012",
       "sample": 0,
-      "scorer": "number_match@2",
+      "scorer": "number_match@3",
       "passed": true,
       "reason": "17.29 is within 0 of 17.29"
     },
     {
       "case_id": "math-test-012-noisy",
       "sample": 0,
-      "scorer": "number_match@2",
+      "scorer": "number_match@3",
       "passed": true,
       "reason": "17.29 is within 0 of 17.29"
     },
     {
       "case_id": "math-test-013",
       "sample": 0,
-      "scorer": "number_match@2",
+      "scorer": "number_match@3",
       "passed": true,
       "reason": "48.96 is within 0 of 48.96"
     },
     {
       "case_id": "math-test-013-noisy",
       "sample": 0,
-      "scorer": "number_match@2",
+      "scorer": "number_match@3",
       "passed": true,
       "reason": "48.96 is within 0 of 48.96"
     },
     {
       "case_id": "math-test-014",
       "sample": 0,
-      "scorer": "number_match@2",
+      "scorer": "number_match@3",
       "passed": true,
       "reason": "115 is within 0 of 115"
     },
     {
       "case_id": "math-test-014-noisy",
       "sample": 0,
-      "scorer": "number_match@2",
+      "scorer": "number_match@3",
       "passed": true,
       "reason": "115 is within 0 of 115"
     },
     {
       "case_id": "math-test-015",
       "sample": 0,
-      "scorer": "number_match@2",
+      "scorer": "number_match@3",
       "passed": true,
       "reason": "240 is within 0 of 240"
     },
     {
       "case_id": "math-test-015-noisy",
       "sample": 0,
-      "scorer": "number_match@2",
+      "scorer": "number_match@3",
       "passed": true,
       "reason": "240 is within 0 of 240"
     },
     {
       "case_id": "math-test-016",
       "sample": 0,
-      "scorer": "number_match@2",
+      "scorer": "number_match@3",
       "passed": true,
       "reason": "461 is within 0 of 461"
     },
     {
       "case_id": "math-test-016-noisy",
       "sample": 0,
-      "scorer": "number_match@2",
+      "scorer": "number_match@3",
       "passed": true,
       "reason": "461 is within 0 of 461"
     },
     {
       "case_id": "math-test-017",
       "sample": 0,
-      "scorer": "number_match@2",
+      "scorer": "number_match@3",
       "passed": true,
       "reason": "31.20 is within 0 of 31.2"
     },
     {
       "case_id": "math-test-017-noisy",
       "sample": 0,
-      "scorer": "number_match@2",
+      "scorer": "number_match@3",
       "passed": true,
       "reason": "31.20 is within 0 of 31.2"
     },
     {
       "case_id": "math-test-018",
       "sample": 0,
-      "scorer": "number_match@2",
+      "scorer": "number_match@3",
       "passed": true,
       "reason": "22.88 is within 0 of 22.88"
     },
     {
       "case_id": "math-test-018-noisy",
       "sample": 0,
-      "scorer": "number_match@2",
+      "scorer": "number_match@3",
       "passed": true,
       "reason": "22.88 is within 0 of 22.88"
     },
     {
       "case_id": "math-test-019",
       "sample": 0,
-      "scorer": "number_match@2",
+      "scorer": "number_match@3",
       "passed": true,
       "reason": "55.68 is within 0 of 55.68"
     },
     {
       "case_id": "math-test-019-noisy",
       "sample": 0,
-      "scorer": "number_match@2",
+      "scorer": "number_match@3",
       "passed": true,
       "reason": "55.68 is within 0 of 55.68"
     },
     {
       "case_id": "math-test-020",
       "sample": 0,
-      "scorer": "number_match@2",
+      "scorer": "number_match@3",
       "passed": true,
       "reason": "150 is within 0 of 150"
     },
     {
       "case_id": "math-test-020-noisy",
       "sample": 0,
-      "scorer": "number_match@2",
+      "scorer": "number_match@3",
       "passed": true,
       "reason": "150 is within 0 of 150"
     },
     {
       "case_id": "math-test-021",
       "sample": 0,
-      "scorer": "number_match@2",
+      "scorer": "number_match@3",
       "passed": true,
       "reason": "30 is within 0 of 30"
     },
     {
       "case_id": "math-test-021-noisy",
       "sample": 0,
-      "scorer": "number_match@2",
+      "scorer": "number_match@3",
       "passed": true,
       "reason": "30 is within 0 of 30"
     },
     {
       "case_id": "math-test-022",
       "sample": 0,
-      "scorer": "number_match@2",
+      "scorer": "number_match@3",
       "passed": true,
       "reason": "451 is within 0 of 451"
     },
     {
       "case_id": "math-test-022-noisy",
       "sample": 0,
-      "scorer": "number_match@2",
+      "scorer": "number_match@3",
       "passed": true,
       "reason": "451 is within 0 of 451"
     },
     {
       "case_id": "math-test-023",
       "sample": 0,
-      "scorer": "number_match@2",
+      "scorer": "number_match@3",
       "passed": true,
       "reason": "39.94 is within 0 of 39.94"
     },
     {
       "case_id": "math-test-023-noisy",
       "sample": 0,
-      "scorer": "number_match@2",
+      "scorer": "number_match@3",
       "passed": true,
       "reason": "39.94 is within 0 of 39.94"
     },
     {
       "case_id": "math-test-024",
       "sample": 0,
-      "scorer": "number_match@2",
+      "scorer": "number_match@3",
       "passed": true,
       "reason": "13.74 is within 0 of 13.74"
     },
     {
       "case_id": "math-test-024-noisy",
       "sample": 0,
-      "scorer": "number_match@2",
+      "scorer": "number_match@3",
       "passed": true,
       "reason": "13.74 is within 0 of 13.74"
     },
     {
       "case_id": "math-test-025",
       "sample": 0,
-      "scorer": "number_match@2",
+      "scorer": "number_match@3",
       "passed": true,
       "reason": "40.40 is within 0 of 40.4"
     },
     {
       "case_id": "math-test-025-noisy",
       "sample": 0,
-      "scorer": "number_match@2",
+      "scorer": "number_match@3",
       "passed": true,
       "reason": "40.40 is within 0 of 40.4"
     },
     {
       "case_id": "math-test-026",
       "sample": 0,
-      "scorer": "number_match@2",
+      "scorer": "number_match@3",
       "passed": true,
       "reason": "145 is within 0 of 145"
     },
     {
       "case_id": "math-test-026-noisy",
       "sample": 0,
-      "scorer": "number_match@2",
+      "scorer": "number_match@3",
       "passed": true,
       "reason": "145 is within 0 of 145"
     },
     {
       "case_id": "math-test-027",
       "sample": 0,
-      "scorer": "number_match@2",
+      "scorer": "number_match@3",
       "passed": true,
       "reason": "490 is within 0 of 490"
     },
     {
       "case_id": "math-test-027-noisy",
       "sample": 0,
-      "scorer": "number_match@2",
+      "scorer": "number_match@3",
       "passed": true,
       "reason": "490 is within 0 of 490"
     },
     {
       "case_id": "math-test-028",
       "sample": 0,
-      "scorer": "number_match@2",
+      "scorer": "number_match@3",
       "passed": true,
       "reason": "393 is within 0 of 393"
     },
     {
       "case_id": "math-test-028-noisy",
       "sample": 0,
-      "scorer": "number_match@2",
+      "scorer": "number_match@3",
       "passed": true,
       "reason": "393 is within 0 of 393"
     },
     {
       "case_id": "math-test-029",
       "sample": 0,
-      "scorer": "number_match@2",
+      "scorer": "number_match@3",
       "passed": true,
       "reason": "79.36 is within 0 of 79.36"
     },
     {
       "case_id": "math-test-029-noisy",
       "sample": 0,
-      "scorer": "number_match@2",
+      "scorer": "number_match@3",
       "passed": true,
       "reason": "79.36 is within 0 of 79.36"
     },
     {
       "case_id": "math-test-030",
       "sample": 0,
-      "scorer": "number_match@2",
+      "scorer": "number_match@3",
       "passed": true,
       "reason": "22.09 is within 0 of 22.09"
     },
     {
       "case_id": "math-test-030-noisy",
       "sample": 0,
-      "scorer": "number_match@2",
+      "scorer": "number_match@3",
       "passed": true,
       "reason": "22.09 is within 0 of 22.09"
     },
     {
       "case_id": "math-test-031",
       "sample": 0,
-      "scorer": "number_match@2",
+      "scorer": "number_match@3",
       "passed": true,
       "reason": "47.26 is within 0 of 47.26"
     },
     {
       "case_id": "math-test-031-noisy",
       "sample": 0,
-      "scorer": "number_match@2",
+      "scorer": "number_match@3",
       "passed": true,
       "reason": "47.26 is within 0 of 47.26"
     },
     {
       "case_id": "math-test-032",
       "sample": 0,
-      "scorer": "number_match@2",
+      "scorer": "number_match@3",
       "passed": true,
       "reason": "185 is within 0 of 185"
     },
     {
       "case_id": "math-test-032-noisy",
       "sample": 0,
-      "scorer": "number_match@2",
+      "scorer": "number_match@3",
       "passed": true,
       "reason": "185 is within 0 of 185"
     },
     {
       "case_id": "math-test-033",
       "sample": 0,
-      "scorer": "number_match@2",
+      "scorer": "number_match@3",
       "passed": true,
       "reason": "765 is within 0 of 765"
     },
     {
       "case_id": "math-test-033-noisy",
       "sample": 0,
-      "scorer": "number_match@2",
+      "scorer": "number_match@3",
       "passed": true,
       "reason": "765 is within 0 of 765"
     },
     {
       "case_id": "math-test-034",
       "sample": 0,
-      "scorer": "number_match@2",
+      "scorer": "number_match@3",
       "passed": true,
       "reason": "279 is within 0 of 279"
     },
     {
       "case_id": "math-test-034-noisy",
       "sample": 0,
-      "scorer": "number_match@2",
+      "scorer": "number_match@3",
       "passed": true,
       "reason": "279 is within 0 of 279"
     },
     {
       "case_id": "math-test-035",
       "sample": 0,
-      "scorer": "number_match@2",
+      "scorer": "number_match@3",
       "passed": true,
       "reason": "36.78 is within 0 of 36.78"
     },
     {
       "case_id": "math-test-035-noisy",
       "sample": 0,
-      "scorer": "number_match@2",
+      "scorer": "number_match@3",
       "passed": true,
       "reason": "36.78 is within 0 of 36.78"
     },
     {
       "case_id": "math-test-036",
       "sample": 0,
-      "scorer": "number_match@2",
+      "scorer": "number_match@3",
       "passed": true,
       "reason": "24.42 is within 0 of 24.42"
     },
     {
       "case_id": "math-test-036-noisy",
       "sample": 0,
-      "scorer": "number_match@2",
+      "scorer": "number_match@3",
       "passed": false,
       "reason": "not one number after Answer: \"24.42  m^2\""
     },
     {
       "case_id": "math-test-037",
       "sample": 0,
-      "scorer": "number_match@2",
+      "scorer": "number_match@3",
       "passed": true,
       "reason": "70.65 is within 0 of 70.65"
     },
     {
       "case_id": "math-test-037-noisy",
       "sample": 0,
-      "scorer": "number_match@2",
+      "scorer": "number_match@3",
       "passed": true,
       "reason": "70.65 is within 0 of 70.65"
     },
     {
       "case_id": "math-test-038",
       "sample": 0,
-      "scorer": "number_match@2",
+      "scorer": "number_match@3",
       "passed": true,
       "reason": "165 is within 0 of 165"
     },
     {
       "case_id": "math-test-038-noisy",
       "sample": 0,
-      "scorer": "number_match@2",
+      "scorer": "number_match@3",
       "passed": true,
       "reason": "165 is within 0 of 165"
     },
     {
       "case_id": "math-test-039",
       "sample": 0,
-      "scorer": "number_match@2",
+      "scorer": "number_match@3",
       "passed": true,
       "reason": "170 is within 0 of 170"
     },
     {
       "case_id": "math-test-039-noisy",
       "sample": 0,
-      "scorer": "number_match@2",
+      "scorer": "number_match@3",
       "passed": true,
       "reason": "170 is within 0 of 170"
     },
     {
       "case_id": "math-test-040",
       "sample": 0,
-      "scorer": "number_match@2",
+      "scorer": "number_match@3",
       "passed": true,
       "reason": "194 is within 0 of 194"
     },
     {
       "case_id": "math-test-040-noisy",
       "sample": 0,
-      "scorer": "number_match@2",
+      "scorer": "number_match@3",
       "passed": true,
       "reason": "194 is within 0 of 194"
     },
     {
       "case_id": "math-test-041",
       "sample": 0,
-      "scorer": "number_match@2",
+      "scorer": "number_match@3",
       "passed": true,
       "reason": "35.32 is within 0 of 35.32"
     },
     {
       "case_id": "math-test-041-noisy",
       "sample": 0,
-      "scorer": "number_match@2",
+      "scorer": "number_match@3",
       "passed": true,
       "reason": "35.32 is within 0 of 35.32"
     },
     {
       "case_id": "math-test-042",
       "sample": 0,
-      "scorer": "number_match@2",
+      "scorer": "number_match@3",
       "passed": true,
       "reason": "26.62 is within 0 of 26.62"
     },
     {
       "case_id": "math-test-042-noisy",
       "sample": 0,
-      "scorer": "number_match@2",
+      "scorer": "number_match@3",
       "passed": true,
       "reason": "26.62 is within 0 of 26.62"
     },
     {
       "case_id": "math-test-043",
       "sample": 0,
-      "scorer": "number_match@2",
+      "scorer": "number_match@3",
       "passed": true,
       "reason": "28.32 is within 0 of 28.32"
     },
     {
       "case_id": "math-test-043-noisy",
       "sample": 0,
-      "scorer": "number_match@2",
+      "scorer": "number_match@3",
       "passed": true,
       "reason": "28.32 is within 0 of 28.32"
     },
     {
       "case_id": "math-test-044",
       "sample": 0,
-      "scorer": "number_match@2",
+      "scorer": "number_match@3",
       "passed": true,
       "reason": "165 is within 0 of 165"
     },
     {
       "case_id": "math-test-044-noisy",
       "sample": 0,
-      "scorer": "number_match@2",
+      "scorer": "number_match@3",
       "passed": true,
       "reason": "165 is within 0 of 165"
     },
     {
       "case_id": "math-test-045",
       "sample": 0,
-      "scorer": "number_match@2",
+      "scorer": "number_match@3",
       "passed": true,
       "reason": "15 is within 0 of 15"
     },
     {
       "case_id": "math-test-045-noisy",
       "sample": 0,
-      "scorer": "number_match@2",
+      "scorer": "number_match@3",
       "passed": true,
       "reason": "15 is within 0 of 15"
     },
     {
       "case_id": "math-test-046",
       "sample": 0,
-      "scorer": "number_match@2",
+      "scorer": "number_match@3",
       "passed": true,
       "reason": "296 is within 0 of 296"
     },
     {
       "case_id": "math-test-046-noisy",
       "sample": 0,
-      "scorer": "number_match@2",
+      "scorer": "number_match@3",
       "passed": true,
       "reason": "296 is within 0 of 296"
     },
     {
       "case_id": "math-test-047",
       "sample": 0,
-      "scorer": "number_match@2",
+      "scorer": "number_match@3",
       "passed": true,
       "reason": "52.62 is within 0 of 52.62"
     },
     {
       "case_id": "math-test-047-noisy",
       "sample": 0,
-      "scorer": "number_match@2",
+      "scorer": "number_match@3",
       "passed": true,
       "reason": "52.62 is within 0 of 52.62"
     },
     {
       "case_id": "math-test-048",
       "sample": 0,
-      "scorer": "number_match@2",
+      "scorer": "number_match@3",
       "passed": true,
       "reason": "10.56 is within 0 of 10.56"
     },
     {
       "case_id": "math-test-048-noisy",
       "sample": 0,
-      "scorer": "number_match@2",
+      "scorer": "number_match@3",
       "passed": true,
       "reason": "10.56 is within 0 of 10.56"
     },
     {
       "case_id": "math-test-049",
       "sample": 0,
-      "scorer": "number_match@2",
+      "scorer": "number_match@3",
       "passed": true,
       "reason": "48.72 is within 0 of 48.72"
     },
     {
       "case_id": "math-test-049-noisy",
       "sample": 0,
-      "scorer": "number_match@2",
+      "scorer": "number_match@3",
       "passed": true,
       "reason": "48.72 is within 0 of 48.72"
     },
     {
       "case_id": "math-test-050",
       "sample": 0,
-      "scorer": "number_match@2",
+      "scorer": "number_match@3",
       "passed": true,
       "reason": "145 is within 0 of 145"
     },
     {
       "case_id": "math-test-050-noisy",
       "sample": 0,
-      "scorer": "number_match@2",
+      "scorer": "number_match@3",
       "passed": true,
       "reason": "145 is within 0 of 145"
     },
     {
       "case_id": "math-test-051",
       "sample": 0,
-      "scorer": "number_match@2",
+      "scorer": "number_match@3",
       "passed": true,
       "reason": "385 is within 0 of 385"
     },
     {
       "case_id": "math-test-051-noisy",
       "sample": 0,
-      "scorer": "number_match@2",
+      "scorer": "number_match@3",
       "passed": true,
       "reason": "385 is within 0 of 385"
     },
     {
       "case_id": "math-test-052",
       "sample": 0,
-      "scorer": "number_match@2",
+      "scorer": "number_match@3",
       "passed": true,
       "reason": "173 is within 0 of 173"
     },
     {
       "case_id": "math-test-052-noisy",
       "sample": 0,
-      "scorer": "number_match@2",
+      "scorer": "number_match@3",
       "passed": true,
       "reason": "173 is within 0 of 173"
     },
     {
       "case_id": "math-test-053",
       "sample": 0,
-      "scorer": "number_match@2",
+      "scorer": "number_match@3",
       "passed": true,
       "reason": "38.94 is within 0 of 38.94"
     },
     {
       "case_id": "math-test-053-noisy",
       "sample": 0,
-      "scorer": "number_match@2",
+      "scorer": "number_match@3",
       "passed": true,
       "reason": "38.94 is within 0 of 38.94"
     },
     {
       "case_id": "math-test-054",
       "sample": 0,
-      "scorer": "number_match@2",
+      "scorer": "number_match@3",
       "passed": true,
       "reason": "17.37 is within 0 of 17.37"
     },
     {
       "case_id": "math-test-054-noisy",
       "sample": 0,
-      "scorer": "number_match@2",
+      "scorer": "number_match@3",
       "passed": true,
       "reason": "17.37 is within 0 of 17.37"
     },
     {
       "case_id": "math-test-055",
       "sample": 0,
-      "scorer": "number_match@2",
+      "scorer": "number_match@3",
       "passed": true,
       "reason": "35.36 is within 0 of 35.36"
     },
     {
       "case_id": "math-test-055-noisy",
       "sample": 0,
-      "scorer": "number_match@2",
+      "scorer": "number_match@3",
       "passed": true,
       "reason": "35.36 is within 0 of 35.36"
     },
     {
       "case_id": "math-test-056",
       "sample": 0,
-      "scorer": "number_match@2",
+      "scorer": "number_match@3",
       "passed": true,
       "reason": "125 is within 0 of 125"
     },
     {
       "case_id": "math-test-056-noisy",
       "sample": 0,
-      "scorer": "number_match@2",
+      "scorer": "number_match@3",
       "passed": true,
       "reason": "125 is within 0 of 125"
     },
     {
       "case_id": "math-test-057",
       "sample": 0,
-      "scorer": "number_match@2",
+      "scorer": "number_match@3",
       "passed": true,
       "reason": "50 is within 0 of 50"
     },
     {
       "case_id": "math-test-057-noisy",
       "sample": 0,
-      "scorer": "number_match@2",
+      "scorer": "number_match@3",
       "passed": true,
       "reason": "50 is within 0 of 50"
     },
     {
       "case_id": "math-test-058",
       "sample": 0,
-      "scorer": "number_match@2",
+      "scorer": "number_match@3",
       "passed": true,
       "reason": "145 is within 0 of 145"
     },
     {
       "case_id": "math-test-058-noisy",
       "sample": 0,
-      "scorer": "number_match@2",
+      "scorer": "number_match@3",
       "passed": true,
       "reason": "145 is within 0 of 145"
     },
     {
       "case_id": "math-test-059",
       "sample": 0,
-      "scorer": "number_match@2",
+      "scorer": "number_match@3",
       "passed": true,
       "reason": "62.81 is within 0 of 62.81"
     },
     {
       "case_id": "math-test-059-noisy",
       "sample": 0,
-      "scorer": "number_match@2",
+      "scorer": "number_match@3",
       "passed": true,
       "reason": "62.81 is within 0 of 62.81"
     },
     {
       "case_id": "math-test-060",
       "sample": 0,
-      "scorer": "number_match@2",
+      "scorer": "number_match@3",
       "passed": true,
       "reason": "25.86 is within 0 of 25.86"
     },
     {
       "case_id": "math-test-060-noisy",
       "sample": 0,
-      "scorer": "number_match@2",
+      "scorer": "number_match@3",
       "passed": true,
       "reason": "25.86 is within 0 of 25.86"
     },
     {
       "case_id": "math-test-061",
       "sample": 0,
-      "scorer": "number_match@2",
+      "scorer": "number_match@3",
       "passed": true,
       "reason": "50.22 is within 0 of 50.22"
     },
     {
       "case_id": "math-test-061-noisy",
       "sample": 0,
-      "scorer": "number_match@2",
+      "scorer": "number_match@3",
       "passed": true,
       "reason": "50.22 is within 0 of 50.22"
     },
     {
       "case_id": "math-test-062",
       "sample": 0,
-      "scorer": "number_match@2",
+      "scorer": "number_match@3",
       "passed": true,
       "reason": "135 is within 0 of 135"
     },
     {
       "case_id": "math-test-062-noisy",
       "sample": 0,
-      "scorer": "number_match@2",
+      "scorer": "number_match@3",
       "passed": true,
       "reason": "135 is within 0 of 135"
     },
     {
       "case_id": "math-test-063",
       "sample": 0,
-      "scorer": "number_match@2",
+      "scorer": "number_match@3",
       "passed": true,
       "reason": "675 is within 0 of 675"
     },
     {
       "case_id": "math-test-063-noisy",
       "sample": 0,
-      "scorer": "number_match@2",
+      "scorer": "number_match@3",
       "passed": true,
       "reason": "675 is within 0 of 675"
     },
     {
       "case_id": "math-test-064",
       "sample": 0,
-      "scorer": "number_match@2",
+      "scorer": "number_match@3",
       "passed": false,
       "reason": "expected 167 ± 0, got 174"
     },
     {
       "case_id": "math-test-064-noisy",
       "sample": 0,
-      "scorer": "number_match@2",
+      "scorer": "number_match@3",
       "passed": true,
       "reason": "167 is within 0 of 167"
     },
     {
       "case_id": "math-test-065",
       "sample": 0,
-      "scorer": "number_match@2",
+      "scorer": "number_match@3",
       "passed": true,
       "reason": "55.83 is within 0 of 55.83"
     },
     {
       "case_id": "math-test-065-noisy",
       "sample": 0,
-      "scorer": "number_match@2",
+      "scorer": "number_match@3",
       "passed": true,
       "reason": "55.83 is within 0 of 55.83"
     },
     {
       "case_id": "math-test-066",
       "sample": 0,
-      "scorer": "number_match@2",
+      "scorer": "number_match@3",
       "passed": true,
       "reason": "32.42 is within 0 of 32.42"
     },
     {
       "case_id": "math-test-066-noisy",
       "sample": 0,
-      "scorer": "number_match@2",
+      "scorer": "number_match@3",
       "passed": true,
       "reason": "32.42 is within 0 of 32.42"
     },
     {
       "case_id": "math-test-067",
       "sample": 0,
-      "scorer": "number_match@2",
+      "scorer": "number_match@3",
       "passed": true,
       "reason": "31.92 is within 0 of 31.92"
     },
     {
       "case_id": "math-test-067-noisy",
       "sample": 0,
-      "scorer": "number_match@2",
+      "scorer": "number_match@3",
       "passed": true,
       "reason": "31.92 is within 0 of 31.92"
     },
     {
       "case_id": "math-test-068",
       "sample": 0,
-      "scorer": "number_match@2",
+      "scorer": "number_match@3",
       "passed": true,
       "reason": "175 is within 0 of 175"
     },
     {
       "case_id": "math-test-068-noisy",
       "sample": 0,
-      "scorer": "number_match@2",
+      "scorer": "number_match@3",
       "passed": true,
       "reason": "175 is within 0 of 175"
     },
     {
       "case_id": "math-test-069",
       "sample": 0,
-      "scorer": "number_match@2",
+      "scorer": "number_match@3",
       "passed": true,
       "reason": "655 is within 0 of 655"
     },
     {
       "case_id": "math-test-069-noisy",
       "sample": 0,
-      "scorer": "number_match@2",
+      "scorer": "number_match@3",
       "passed": true,
       "reason": "655 is within 0 of 655"
     },
     {
       "case_id": "math-test-070",
       "sample": 0,
-      "scorer": "number_match@2",
+      "scorer": "number_match@3",
       "passed": true,
       "reason": "214 is within 0 of 214"
     },
     {
       "case_id": "math-test-070-noisy",
       "sample": 0,
-      "scorer": "number_match@2",
+      "scorer": "number_match@3",
       "passed": false,
       "reason": "not one number after Answer: \"214**.\""
     },
     {
       "case_id": "math-test-071",
       "sample": 0,
-      "scorer": "number_match@2",
+      "scorer": "number_match@3",
       "passed": true,
       "reason": "35.34 is within 0 of 35.34"
     },
     {
       "case_id": "math-test-071-noisy",
       "sample": 0,
-      "scorer": "number_match@2",
+      "scorer": "number_match@3",
       "passed": true,
       "reason": "35.34 is within 0 of 35.34"
     },
     {
       "case_id": "math-test-072",
       "sample": 0,
-      "scorer": "number_match@2",
+      "scorer": "number_match@3",
       "passed": true,
       "reason": "8.17 is within 0 of 8.17"
     },
     {
       "case_id": "math-test-072-noisy",
       "sample": 0,
-      "scorer": "number_match@2",
+      "scorer": "number_match@3",
       "passed": false,
       "reason": "not one number after Answer: \"8.17 m^2\""
     },
     {
       "case_id": "math-test-073",
       "sample": 0,
-      "scorer": "number_match@2",
+      "scorer": "number_match@3",
       "passed": true,
       "reason": "50.49 is within 0 of 50.49"
     },
     {
       "case_id": "math-test-073-noisy",
       "sample": 0,
-      "scorer": "number_match@2",
+      "scorer": "number_match@3",
       "passed": true,
       "reason": "50.49 is within 0 of 50.49"
     },
     {
       "case_id": "math-test-074",
       "sample": 0,
-      "scorer": "number_match@2",
+      "scorer": "number_match@3",
       "passed": true,
       "reason": "165 is within 0 of 165"
     },
     {
       "case_id": "math-test-074-noisy",
       "sample": 0,
-      "scorer": "number_match@2",
+      "scorer": "number_match@3",
       "passed": true,
       "reason": "165 is within 0 of 165"
     },
     {
       "case_id": "math-test-075",
       "sample": 0,
-      "scorer": "number_match@2",
+      "scorer": "number_match@3",
       "passed": true,
       "reason": "130 is within 0 of 130"
     },
     {
       "case_id": "math-test-075-noisy",
       "sample": 0,
-      "scorer": "number_match@2",
+      "scorer": "number_match@3",
       "passed": true,
       "reason": "130 is within 0 of 130"
     },
     {
       "case_id": "math-test-076",
       "sample": 0,
-      "scorer": "number_match@2",
+      "scorer": "number_match@3",
       "passed": true,
       "reason": "244 is within 0 of 244"
     },
     {
       "case_id": "math-test-076-noisy",
       "sample": 0,
-      "scorer": "number_match@2",
+      "scorer": "number_match@3",
       "passed": true,
       "reason": "244 is within 0 of 244"
     },
     {
       "case_id": "math-test-077",
       "sample": 0,
-      "scorer": "number_match@2",
+      "scorer": "number_match@3",
       "passed": true,
       "reason": "62.76 is within 0 of 62.76"
     },
     {
       "case_id": "math-test-077-noisy",
       "sample": 0,
-      "scorer": "number_match@2",
+      "scorer": "number_match@3",
       "passed": true,
       "reason": "62.76 is within 0 of 62.76"
     },
     {
       "case_id": "math-test-078",
       "sample": 0,
-      "scorer": "number_match@2",
+      "scorer": "number_match@3",
       "passed": true,
       "reason": "44.5 is within 0 of 44.5"
     },
     {
       "case_id": "math-test-078-noisy",
       "sample": 0,
-      "scorer": "number_match@2",
+      "scorer": "number_match@3",
       "passed": true,
       "reason": "44.5 is within 0 of 44.5"
     },
     {
       "case_id": "math-test-079",
       "sample": 0,
-      "scorer": "number_match@2",
+      "scorer": "number_match@3",
       "passed": true,
       "reason": "52.80 is within 0 of 52.8"
     },
     {
       "case_id": "math-test-079-noisy",
       "sample": 0,
-      "scorer": "number_match@2",
+      "scorer": "number_match@3",
       "passed": true,
       "reason": "52.80 is within 0 of 52.8"
     },
     {
       "case_id": "math-test-080",
       "sample": 0,
-      "scorer": "number_match@2",
+      "scorer": "number_match@3",
       "passed": true,
       "reason": "180 is within 0 of 180"
     },
     {
       "case_id": "math-test-080-noisy",
       "sample": 0,
-      "scorer": "number_match@2",
+      "scorer": "number_match@3",
       "passed": true,
       "reason": "180 is within 0 of 180"
     },
