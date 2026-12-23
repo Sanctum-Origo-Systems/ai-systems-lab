@@ -1,0 +1,30 @@
+# Tempo for the local stack: one process (-target=all, no Kafka), traces on the tempodata
+# volume, kept 72 hours. It receives OTLP over HTTP on 4318 and answers Grafana on 3200, both
+# on the ai-systems-lab network only. Every path Tempo writes defaults to /var/tempo.
+server:
+  http_listen_port: 3200
+  log_level: info
+
+distributor:
+  receivers:
+    otlp:
+      protocols:
+        http:
+          endpoint: "0.0.0.0:4318"
+
+storage:
+  trace:
+    backend: local
+    wal:
+      path: /var/tempo/wal
+    local:
+      path: /var/tempo/blocks
+
+backend_scheduler:
+  provider:
+    compaction:
+      compaction:
+        block_retention: 72h
+
+usage_report:
+  reporting_enabled: false

@@ -75,8 +75,8 @@ def _all_services(configs: dict[str, dict]):
 
 
 def test_obs_declares_loki_and_alloy(obs):
-    assert {"prometheus", "grafana", "loki", "alloy"} <= set(obs)
-    for name in ("loki", "alloy"):
+    assert {"prometheus", "grafana", "loki", "alloy", "tempo"} <= set(obs)
+    for name in ("loki", "alloy", "tempo"):
         assert obs[name]["profiles"] == ["obs"]
         assert set(obs[name]["networks"]) == {"ai-systems-lab"}
 
@@ -124,7 +124,7 @@ def test_non_root_numeric_user_rule(user, ok):
 
 
 def test_collectors_run_as_non_root_numeric_users(obs):
-    for name in ("loki", "alloy"):
+    for name in ("loki", "alloy", "tempo"):
         assert _is_non_root_numeric(obs[name].get("user", "")), name
 
 

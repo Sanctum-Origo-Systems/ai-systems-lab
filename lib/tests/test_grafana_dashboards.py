@@ -59,6 +59,7 @@ def test_the_data_sources_are_the_stack_s_own_stores():
     assert {uid: (s["type"], s["url"]) for uid, s in datasources().items()} == {
         "prometheus": ("prometheus", "http://prometheus:9090"),
         "loki": ("loki", "http://loki:3100"),
+        "tempo": ("tempo", "http://tempo:3200"),
     }
     assert not any(s["editable"] for s in datasources().values())
 

@@ -1,4 +1,5 @@
-# The two stores of obs.yaml. Fixed uids, because the dashboards name them.
+# The three stores of obs.yaml. Fixed uids, because the dashboards and the links between
+# logs and traces name them.
 apiVersion: 1
 datasources:
   - name: Prometheus
@@ -16,3 +17,28 @@ datasources:
     access: proxy
     url: http://loki:3100
     editable: false
+    jsonData:
+      # A JSON log line written while a span was open carries its trace_id: link it to Tempo.
+      derivedFields:
+        - name: trace_id
+          matcherRegex: '"trace_id": ?"([0-9a-f]{32})"'
+          datasourceUid: tempo
+          url: "$${__value.raw}"
+          urlDisplayLabel: Trace
+  - name: Tempo
+    uid: tempo
+    type: tempo
+    access: proxy
+    url: http://tempo:3200
+    editable: false
+    jsonData:
+      # From a span to the log lines of its trace. Loki's service label is the container name,
+      # not the span's service.name, so the query takes the two services that trace and finds
+      # the trace id in the line. Tempo's own logs name trace ids too, so they stay out.
+      tracesToLogsV2:
+        datasourceUid: loki
+        spanStartTimeShift: "-1m"
+        spanEndTimeShift: "1m"
+        filterByTraceID: false
+        customQuery: true
+        query: '{service=~".*-(admission|worker)-[0-9]+"} |= "$${__trace.traceId}"'
