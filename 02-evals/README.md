@@ -116,16 +116,18 @@ From the repository root, with `.env` set up as for stage 01:
    ```
 
 7. Report on any runs of the same questions: `make eval-report ARGS="<run file> <run file>"`.
-8. Decide against the approved run:
+8. Read the failures as in [Reading the failures](#reading-the-failures), before running the
+   gate or writing results down.
+9. Decide against the approved run:
 
    ```bash
    make eval-gate ARGS="02-evals/results/<run id>.json --judge-check 02-evals/grading/judge-check.json"
    ```
 
-9. Optionally store the run in Langfuse, started with `make up WS=02`:
-   `make eval-push ARGS="02-evals/results/<run id>.json"`.
+10. Optionally store the run in Langfuse, started with `make up WS=02`:
+    `make eval-push ARGS="02-evals/results/<run id>.json"`.
 
-Steps 4 and 6 to 9 need no model, and any step after 2 can be run again on the same file.
+Steps 4 and 6 to 10 need no model, and any step after 2 can be run again on the same file.
 
 ### The gate's three results
 
@@ -447,6 +449,88 @@ splits or question sets, different backends or a backend on only some runs, ques
 `--cases` that don't hash to the runs' `dataset_sha256`, or a code-graded answer without a
 score. Values from the run file are escaped, so a pipe, newline or backtick can't break a row,
 and no prompt or answer text is printed.
+
+## Reading the failures
+
+A pass rate can look right and still be wrong. So far, every scorer or question problem this
+stage found gave a pass rate that looked plausible, and each one was found only by reading the
+failing answers. Before running the gate or writing a number into `RESULTS.md`, read the
+failures, in this order. The examples are invented, but each one has the shape of a problem
+this stage really found.
+
+1. **Group the failures by category and reason.** The report's failures table names the failed
+   questions. The run file holds the rest: each score in `scores` has a `reason`, and each
+   answer in `answers` has its `text`. This prints, for one category, every failed question
+   with its reason and the last line of its answer, and no prompt text:
+
+   ```bash
+   python3 -c '
+   import json, sys
+   run = json.load(open(sys.argv[1]))
+   text = {(a["case_id"], a["sample"]): a["text"] or "" for a in run["answers"]}
+   for s in run["scores"]:
+       if s["case_id"].startswith(sys.argv[2] + "-") and not s["passed"]:
+           last = (text[s["case_id"], s["sample"]].strip().splitlines() or [""])[-1]
+           print(s["case_id"], "|", s["reason"], "|", last[:100])
+   ' 02-evals/results/<run id>.json math
+   ```
+
+   When one reason dominates a category, suspect the scorer or the question before the model.
+
+   ```text
+   math-test-007 | no line starting with Answer: | $$\boxed{42}$$
+   math-test-019 | no line starting with Answer: | $$\boxed{1,250}$$
+   math-test-031 | no line starting with Answer: | $$\boxed{7.5}$$
+   ```
+
+   Here the model had the right number every time, in a form the scorer didn't read. That is
+   the case `number_match@2` fixed (#326), and `number_match@3` the same for an emoji before
+   the marker, as in `✅ Answer: 42` (#332).
+
+2. **Read the noisy twins that failed while their clean question passed.** Check that the noise
+   didn't change what the question asks. This prints those twins:
+
+   ```bash
+   python3 -c '
+   import json, sys
+   run = json.load(open(sys.argv[1]))
+   passed = {(s["case_id"], s["sample"]): s["passed"] for s in run["scores"]}
+   for (case, sample), ok in sorted(passed.items()):
+       clean = (case.removesuffix("-noisy"), sample)
+       if case.endswith("-noisy") and not ok and passed.get(clean):
+           print(case)
+   ' 02-evals/results/<run id>.json
+   ```
+
+   Then read each twin beside its clean question in `cases/`, matched by its `twin` field. A
+   clean question that asks about "three crates" whose twin reads "tree crates" asks something
+   else, so the twin's failure is the question's fault, not the model's. That is the case #324
+   fixed by protecting number words from noise.
+
+3. **Count the cut-offs.** The report's "Answers that never came" table counts the answers cut
+   off at `max_tokens`, and their reason in step 1 reads `cut off at max_tokens (<limit>)`. A
+   category whose failures are mostly cut-offs measures the limit, not the model: in an
+   invented run, 19 of 21 math failures read `cut off at max_tokens (400)`. That is the case
+   the limits in #318 fixed.
+
+4. **Separate failed requests from wrong answers.** A failed request reads
+   `no answer (<status>)` in step 1. It counts as a failed answer, rightly, since a user got
+   nothing. But it is a service problem, not the model's, so read stage 01's log lines from
+   that time by `error_code`. For example, the first 3 requests after a quiet spell all fail in
+   milliseconds with `no answer (error)`, and the log names `ConnectionClosedError`: connections
+   that died while idle. That is the case #328 and #330 fixed.
+
+5. **Only then compare pass rates or run the gate.** Write the groups into `RESULTS.md`'s
+   "What failed", with their counts, as its existing sections do.
+
+What not to do:
+
+- Don't change a scorer or a question because one run failed it. Change it when the failures
+  show the scorer or the question is wrong, for every model.
+- A changed scorer gets a new version (`@N`), and every committed run file is scored again,
+  the baseline included, since `gate` compares only runs scored under the same scorer names.
+- Changed questions get a new question-set hash and a new baseline, since runs of different
+  question sets can't be compared.
 
 ## The AI judge
 
