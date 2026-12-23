@@ -140,7 +140,7 @@ def sections(user_message):
 
 
 def test_the_name_holds_the_model_the_revision_and_the_rubric_version():
-    # 2 since the token comes from the texts: verdicts from the random token aren't mixed in.
+    # 3 since cut-off answers fail without a request: verdicts under the old rule aren't mixed in.
     assert RUBRIC_VERSION == 3
     assert judge_name("example:7b", "6f0a1c2d") == "judge@example:7b/6f0a1c2d/r3"
 
