@@ -3,6 +3,185 @@
 Measured runs, by hand from their run files. See the Experiments section of
 [README.md](README.md).
 
+## The noise floor and the first baseline (#249)
+
+Measured on 22 December 2026, on this PC's RTX 4090. The plan is in
+[#249](https://github.com/Sanctum-Origo-Systems/ai-systems-lab/issues/249). One setup asked the
+800 `test` questions, 400 and their noisy twins, four times, so whatever changed between the
+runs is noise. Run A is the baseline in [baseline.json](baseline.json).
+
+### What we learned
+
+1. **The noise floor is 2 of 600.** Across an engine restart, A to C, one code-graded question
+   passed that had failed and one failed that had passed. Both are word-count questions whose
+   answers sit at the limit. The gate passes all three comparisons, each with an interval inside
+   -0.7 to +0.7 points. The texts move far more than the grades: 168 to 230 of 800 changed
+   between two runs at temperature 0, most of them open answers.
+2. **Careless typing costs this model nothing measurable on these questions.** In run A the
+   clean questions passed 294 of 300 and their noisy twins 293 of 300: -0.3 points, 95%
+   interval -1.8 to +1.1, McNemar p = 1. Across the four runs the difference stays between
+   -0.3 and +0.3 points. An interval that narrow rules out a cost of 2 points or more.
+3. **Math was the token limit, not the math.** With 1,024 tokens, all 160 math questions pass in
+   every run and none is cut off. The first attempt, at 400 tokens, passed 55 of 80 with 24 cut
+   off.
+4. **Every failure is the model's.** With number words protected (#324), no noisy twin fails
+   because of damage to the question, unlike the second attempt.
+5. **No request failed** in any run, 4 at a time or 1.
+
+### What changed since the earlier attempts
+
+Neither earlier attempt was approved.
+
+- **First attempt (PR #316):** 400 questions, with math limited to 400 tokens. Math measured
+  answer length: 24 of 80 answers ran out before their `Answer:` line. #318 raised math to 1,024
+  and open to 2,048 tokens.
+- **Second attempt (PR #323):** 800 questions with the first noisy twins. 9 test twins had a
+  number written as a word changed by a typo, such as "four weeks" as "foru weeks", and one of
+  them caused a failure. #324 protects number words, which changed 42 test twins and the
+  question set's hash.
+- **This attempt** is also the first scored with `number_match@2` (#326), which reads an
+  `Answer:` line written in LaTeX or a Markdown heading. It changes nothing for this model, which
+  writes a plain `Answer:` line.
+
+### Setup
+
+| | |
+|---|---|
+| GPU | RTX 4090, 24 GB, nothing else on it |
+| Model | Qwen3.5-9B, revision `c202236235762e1c871ad0ccb60c8ee5ba337b9a`, 16-bit (`bf16`), text only, thinking off |
+| Engine | vLLM 0.31.0, the image pinned in `01-inference-serving/compose.yaml`, with `--override-generation-config.temperature=0` |
+| Serving | `make up WS=01 BACKEND=gpu`, the `local-gpu` preset unchanged |
+| Code | asked from `main` at `558f236`, recorded without `-dirty` in every run file; scored at `50ce905` |
+| Questions | `test`, 800: 400 and their noisy twins, of which 600 are graded in code; `dataset_sha256` `fbaac85ba51aede92951977ce05c0c63a0077f05305af2907c14ff916ec43777` |
+| Open questions | 200, not judged yet: no judge has passed `judge-check` (#251), so every number here is over the 600 code-graded questions |
+
+Temperature 0 applied: one prompt asked 10 times, one after another, gave one text 10 times.
+
+To repeat a run, start the engine as the README's [Temperature 0](README.md#temperature-0)
+section says, then:
+
+```bash
+make eval-run ARGS="--split test --label local-4090-qwen3.5-9b-bf16-a --model qwen3.5-9b \
+  --model-revision c202236235762e1c871ad0ccb60c8ee5ba337b9a --quantization bf16 --engine vllm \
+  --engine-version 0.31.0 --sampling temperature=0 --setting where=local --setting gpu=rtx-4090 \
+  --concurrency 4 --setting concurrency=4 --setting engine-start=1"
+```
+
+| Run | How | Concurrency | Engine start | Took | Run file |
+|---|---|---|---|---|---|
+| dev | the `dev` split, 200 questions, once | 4 | 1 | 3 min | [dev](results/20261222T222918Z-local-4090-qwen3.5-9b-bf16-dev.json) |
+| A | first engine start: the baseline | 4 | 1 | 14 min | [A](results/20261222T223231Z-local-4090-qwen3.5-9b-bf16-a.json) |
+| B | same start as A: noise from batching | 4 | 1 | 14 min | [B](results/20261222T224628Z-local-4090-qwen3.5-9b-bf16-b.json) |
+| C | after a restart: noise every later comparison includes | 4 | 2 | 14 min | [C](results/20261222T230202Z-local-4090-qwen3.5-9b-bf16-c.json) |
+| D | one request at a time, same start as C | 1 | 2 | 52 min | [D](results/20261222T231555Z-local-4090-qwen3.5-9b-bf16-d.json) |
+
+### The three comparisons
+
+From `gate`, with the earlier run as the baseline. A question and its noisy twin are one group
+for the p-value and the interval. Changed texts count all 800 answers, the open ones included.
+
+| Comparison | What it isolates | Gained | Lost | Changed texts | Difference, 95% interval | McNemar p, over 300 groups | Gate |
+|---|---|---|---|---|---|---|---|
+| A to B | batching | 0 | 1 | 168 of 800 | -0.2 points, -0.7 to +0.4 | 1 | pass |
+| **A to C** | **a restart: the noise floor** | **1** | **1** | **190 of 800** | **+0.0 points, -0.7 to +0.7** | **1** | **pass** |
+| C to D | batched against one at a time | 1 | 0 | 230 of 800 | +0.2 points, -0.4 to +0.7 | 1 | pass |
+
+The questions that moved: `format-test-018` (at most 30 words) failed in B and C and passed in A
+and D, and `format-test-058-noisy` (at least 20 words) passed only in C. The design effect is
+1.00 in all three. Changed texts by category, clean and noisy:
+
+| Category | A to B | A to C | C to D |
+|---|---|---|---|
+| extract | 0 and 0 of 80 | 0 and 0 of 80 | 0 and 0 of 80 |
+| math | 18 and 14 of 80 | 25 and 16 of 80 | 28 and 24 of 80 |
+| format | 10 and 6 of 60 | 14 and 8 of 60 | 16 and 17 of 60 |
+| grounded | 1 and 1 of 50 | 1 and 0 of 50 | 1 and 1 of 50 |
+| unanswerable | 3 and 0 of 30 | 1 and 0 of 30 | 2 and 0 of 30 |
+| open | 58 and 57 of 100 | 61 and 64 of 100 | 70 and 71 of 100 |
+
+### Pass rates
+
+Code-graded, passed/total, with the 95% Wilson range for A.
+
+| Category | A, the baseline | B | C | D |
+|---|---|---|---|---|
+| extract | 160/160, 100% (98% to 100%) | 160/160 | 160/160 | 160/160 |
+| math | 160/160, 100% (98% to 100%) | 160/160 | 160/160 | 160/160 |
+| format | 111/120, 92% (86% to 96%) | 110/120 | 111/120 | 112/120 |
+| grounded | 96/100, 96% (90% to 98%) | 96/100 | 96/100 | 96/100 |
+| unanswerable | 60/60, 100% (94% to 100%) | 60/60 | 60/60 | 60/60 |
+| all code-graded | 587/600, 98% (96% to 99%) | 586/600 | 587/600 | 588/600 |
+
+### Clean and noisy
+
+From the report's clean and noisy table for run A: each noisy twin against its clean question,
+within the run.
+
+| Category | Clean | Noisy | Noisy minus clean, 95% interval | Clean only | Noisy only | McNemar p |
+|---|---|---|---|---|---|---|
+| extract | 80/80 | 80/80 | +0.0 points, -3.4 to +3.4 | 0 | 0 | 1 |
+| math | 80/80 | 80/80 | +0.0 points, -3.4 to +3.4 | 0 | 0 | 1 |
+| format | 56/60 | 55/60 | -1.7 points, -8.7 to +5.4 | 2 | 1 | 1 |
+| grounded | 48/50 | 48/50 | +0.0 points, -5.3 to +5.3 | 0 | 0 | 1 |
+| unanswerable | 30/30 | 30/30 | +0.0 points, -8.7 to +8.7 | 0 | 0 | 1 |
+| **all code-graded** | **294/300** | **293/300** | **-0.3 points, -1.8 to +1.1** | **2** | **1** | **1** |
+
+In B, C and D the totals are 293 and 293, 293 and 294, and 294 and 294: only format moves.
+
+### Cut off at `max_tokens`
+
+| | A | B | C | D | First attempt (#316), A |
+|---|---|---|---|---|---|
+| math | 0 of 160 | 0 | 0 | 0 | 24 of 80, at 400 tokens |
+| open | 4 of 200 | 2 | 5 | 5 | 6 of 100, at 1,024 tokens |
+| the rest | 0 | 0 | 0 | 0 | 0 |
+| failed requests | 0 | 0 | 0 | 0 | 0 |
+
+The `dev` run: 147 of 150 code-graded questions passed, no request failed and no answer was cut
+off.
+
+### Must-pass questions
+
+The 20 `must_pass` questions (14 `unanswerable`, 3 `format`, 3 `grounded`) passed in all four
+runs. The flags were settled before the runs and are unchanged: `must_pass` is part of
+`dataset_sha256`. Noisy twins are never `must_pass`.
+
+### The failures
+
+Run A's 13 code-graded failures:
+
+| Question | Form | What went wrong |
+|---|---|---|
+| `format-test-036` | clean | 7 words where at most 6 were allowed |
+| `format-test-040` | both | a riddle that ends in `?`, where `?` was forbidden |
+| `format-test-043` | both | 23 and 27 words where at most 20 were allowed |
+| `format-test-058` | both | 16 and 14 words where at least 20 were needed |
+| `format-test-018` | noisy | 41 words where at most 30 were allowed |
+| `format-test-029` | noisy | 12 words where at least 15 were needed |
+| `grounded-test-039` | both | a wrong number read from the document, 31 and 41 where it gives 26 |
+| `grounded-test-041` | both | clean: 12:10 where the document gives 12:05; noisy: "Not in the document" |
+
+Three failure modes, all inside the six categories:
+
+- **Word counts.** 7 of the 13 failures miss a word limit, mostly by a few words, in either form:
+  the model doesn't count words exactly. These are also the only questions whose grade moved
+  between runs. A riddle with a question mark is the format rule against the genre.
+- **Reading the wrong number.** The wrong figure or time from the document.
+- **Giving up on a garbled question.** `grounded-test-041-noisy` answered "Not in the document"
+  where the clean question got an answer, though a wrong one.
+
+No failure points to something the categories miss. The open answers, a quarter of the set,
+wait for a judge.
+
+### Caveats
+
+- **One machine, one model, one day.** The noise floor holds for this setup. Another GPU or
+  engine version needs its own.
+- **The open questions aren't in any number yet.** Their texts change most, 57 to 71 of 100 in
+  each form between runs, so their grades may move once a judge grades them.
+- **The noise floor comes from the word-count questions.** Answers that land right at a limit
+  flip between runs, so a change of one or two format questions is noise, not a finding.
+
 ## Round 1 on AWS: Bedrock
 
 The 800 `test` questions asked through stage 01 on AWS with Bedrock answering, as
