@@ -149,3 +149,35 @@ def test_the_autoscaler_keys_are_settings_the_app_layer_leaves_alone():
     variable = GPU_TF.read_text().split('variable "gpu_max_size"', 1)[1]
     max_size = int(re.search(r"default\s*=\s*(\d+)", variable).group(1))
     assert int(doc_env["LAB_AUTOSCALER_MIN_REPLICAS"]) <= max_size
+
+
+def test_the_policies_r2_4_expects_destroyed_are_the_bedrock_only_ones():
+    iam = (ROOT / "deploy" / "terraform" / "01-app" / "iam.tf").read_text()
+    block = iam.split('resource "aws_iam_role_policy" "bedrock" {', 1)[1].split("\n}\n", 1)[0]
+    keys = re.search(
+        r'for_each = var\.inference_backend == "bedrock" \? toset\(\[(.*?)\]\) : toset\(\[\]\)',
+        block,
+    )
+    assert keys, "the policies must exist only for the Bedrock backend"
+    assert set(re.findall(r'"([a-z]+)"', keys.group(1))) == {"admission", "worker"}
+    name = re.search(r'name = "([^"]+)"', block).group(1)
+    r2_4 = GUIDE_01.read_text().split("**R2.4 ", 1)[1].split("**R2.5 ", 1)[0]
+    e2_2 = doc().split("**E2.2 ", 1)[1].split("**E2.3 ", 1)[0]
+    for text in (r2_4, e2_2):
+        for key in ("admission", "worker"):
+            assert f'`aws_iam_role_policy.bedrock["{key}"]`' in text
+        assert f"`{name}`" in text
+
+
+def test_the_capacity_check_asks_the_group_r2_5_names():
+    r2_5 = GUIDE_01.read_text().split("**R2.5 ", 1)[1].split("**R2.6 ", 1)[0]
+    asg = r2_5.index('asg="$(tf_out 01-platform gpu_asg_name)"')
+    check = r2_5.index(
+        'aws autoscaling describe-scaling-activities --auto-scaling-group-name "$asg"'
+    )
+    assert asg < check
+    e2_2 = doc().split("**E2.2 ", 1)[1].split("**E2.3 ", 1)[0]
+    # Both guides give the same wait before sending it back.
+    assert "up to 30 minutes" in " ".join(r2_5.split())
+    assert "up to 30 minutes" in " ".join(e2_2.split())
+    assert "01's R2.5" in e2_2
