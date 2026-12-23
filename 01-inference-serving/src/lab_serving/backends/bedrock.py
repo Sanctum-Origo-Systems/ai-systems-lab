@@ -26,16 +26,23 @@ thread and never block the event loop. A cancelled stream() abandons the thread 
 of waiting for it: a read can be silent for 60 s. However the stream ends, the event
 stream is closed exactly once, so Bedrock stops generating.
 
-The adapter retries one thing: a ``converse_stream`` call that fails with
-ConnectionClosedError, the error a pooled keep-alive connection gives when it died while
-idle. A NAT gateway drops a connection after 350 s without traffic and answers its next
-packet with a reset, so after a quiet spell the first calls on the old connections fail
-in milliseconds. Nothing has been streamed then, so another call can't duplicate output.
-Each failure discards its dead connection, but with calls in flight together the next
-connection the pool hands out can be dead too, so the call is made up to POOL_CONNECTIONS
-more times: there can't be more dead connections than the pool holds. Throttling, other
-errors, timeouts and anything after the stream opened are never retried: retry policy for
-those belongs to the caller, and throttling must reach admission as it happened.
+The adapter retries one thing: a ``converse_stream`` call that fails on a connection that
+died while idle. A NAT gateway drops a connection after 350 s without traffic, so after a
+quiet spell the first calls fail in milliseconds, in one of two ways. A reset of a pooled
+keep-alive connection raises ConnectionClosedError. A connection the peer closes during the
+TLS handshake raises SSLError. Neither comes with a response, and nothing has been
+streamed, so another call can't duplicate output. Each failure discards its
+connection, but with calls in flight together the next connection the pool hands out can
+be dead too, so the call is made up to POOL_CONNECTIONS more times: there can't be more
+dead connections than the pool holds. A certificate that fails validation also raises
+SSLError, so it is tried that many more times, each failing in milliseconds, and then fails
+as before.
+
+Nothing else is retried. Throttling must reach admission as it happened. A read timeout
+means the request went out and the model may be working, so a retry could wait 60 s again
+each time. A connect timeout or EndpointConnectionError means the network or the endpoint
+is really down, so the call fails fast. Anything after the stream opened may already be
+generating. Retry policy for those belongs to the caller.
 """
 
 import contextlib
@@ -50,7 +57,7 @@ from anyio import CapacityLimiter, move_on_after, to_thread
 from botocore.client import BaseClient
 from botocore.config import Config
 from botocore.eventstream import ParserError
-from botocore.exceptions import BotoCoreError, ClientError, ConnectionClosedError
+from botocore.exceptions import BotoCoreError, ClientError, ConnectionClosedError, SSLError
 from botocore.parsers import ResponseParserError
 from urllib3.exceptions import HTTPError
 
@@ -73,10 +80,12 @@ FINISH_REASONS = {"max_tokens": "length", "end_turn": "stop", "stop_sequence": "
 # errors come straight from the socket read, the parser errors from a corrupt frame.
 _STREAM_FAILURES = (ClientError, BotoCoreError, HTTPError, ParserError, ResponseParserError)
 
-# What a converse_stream call raises when it went out on a pooled connection that died
-# while idle: the reset arrives as urllib3's ProtocolError, which botocore wraps in this.
-# Nothing was streamed yet, so the call is made again.
-_DEAD_CONNECTION = (ConnectionClosedError,)
+# What a converse_stream call raises on a connection that died while idle: a reset arrives
+# as urllib3's ProtocolError, which botocore wraps in ConnectionClosedError, and a close
+# during the TLS handshake as urllib3's SSLError, which botocore wraps in its SSLError.
+# They sit in different branches of botocore's hierarchy (HTTPClientError and
+# ConnectionError), so both are named. Nothing was streamed yet, so the call is made again.
+_DEAD_CONNECTION = (ConnectionClosedError, SSLError)
 
 # Connections the client keeps for reuse, botocore's default, set here so the retry bound
 # can't drift from it. Every dead connection fails one call and is then discarded, so

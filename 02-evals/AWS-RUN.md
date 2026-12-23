@@ -188,8 +188,10 @@ The pass criteria:
   lines and `aws logs tail /ai-systems-lab-01/admission --since 30m | tail -30`.
 - **A few `error` answers right at the start, after the stack sat idle for more than about
   6 minutes**, were a bug in stage 01, fixed by #327: the first calls went out on pooled
-  connections the NAT gateway had dropped. An admission image built from a later commit
-  retries them and logs `backend call retried`. With an older image, rebuild and redeploy
+  connections the NAT gateway had dropped. They fail with `error_code` `ConnectionClosedError`
+  or `SSLError`. An admission image built from a later commit retries both and logs
+  `backend call retried`. One built from #328's merge retries only `ConnectionClosedError`,
+  so an `SSLError` can still fail there. With an older image, rebuild and redeploy
   `app` (the steps are in the pull request that closes #327), or record the failures as
   they are: they are what a user got.
 
