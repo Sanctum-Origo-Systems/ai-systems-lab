@@ -478,12 +478,12 @@ this stage really found.
    When one reason dominates a category, suspect the scorer or the question before the model.
 
    ```text
-   math-test-007 | no line starting with Answer: | $$\boxed{42}$$
-   math-test-019 | no line starting with Answer: | $$\boxed{1,250}$$
-   math-test-031 | no line starting with Answer: | $$\boxed{7.5}$$
+   math-test-007 | no line starting with Answer: | $$\text{Answer: } 42$$
+   math-test-019 | no line starting with Answer: | ### Answer: 1,250
+   math-test-031 | no line starting with Answer: | \[ \text{Answer: } \boxed{7.5} \]
    ```
 
-   Here the model had the right number every time, in a form the scorer didn't read. That is
+   Here the model had the right number every time, in a form `number_match@1` didn't read. That is
    the case `number_match@2` fixed (#326), and `number_match@3` the same for an emoji before
    the marker, as in `✅ Answer: 42` (#332).
 
