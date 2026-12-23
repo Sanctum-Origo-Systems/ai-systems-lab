@@ -10,6 +10,10 @@ When round 2 is complete, the person's round 1 grades against their round 2 grad
 items give the same numbers. That is the ceiling: no judge can be expected to agree with the
 person more than the person agrees with themselves.
 
+An item whose answer wasn't ``ok`` or was cut off at ``max_tokens`` is refused: the judge fails
+those without asking, so they would measure the rule, not the judge. ``draw_sheet`` never draws
+them, so only a sheet drawn before that rule (#335) can hold one.
+
 The result holds counts, rates and item numbers only, never an answer, a question or a note.
 """
 
@@ -20,7 +24,7 @@ from pathlib import Path
 from typing import Any
 
 from lab_evals.grading.grades import Grade, latest
-from lab_evals.grading.sheet import Key, Sheet
+from lab_evals.grading.sheet import Key, KeyEntry, Sheet
 from lab_evals.grading.worksheet import round_items
 from lab_evals.stats import cohens_kappa
 from lab_evals.types import JUDGE, Run, Score, scorer_base
@@ -170,6 +174,16 @@ def _judge_scores(sheet: Sheet, key: Key, runs: Mapping[str, Run]) -> dict[str, 
         for score in run.scores
         if scorer_base(score.scorer) == JUDGE
     }
+    fixed = sorted(
+        item.item
+        for item in sheet.items
+        if _fixed_grade(runs[key.items[item.item].run_id], key.items[item.item])
+    )
+    if fixed:
+        raise JudgeCheckError(
+            f"item(s) {_ids(fixed)} have an answer that wasn't ok or was cut off at max_tokens: "
+            "the judge fails those without asking, so they can't measure it. Draw the sheet again"
+        )
     found: dict[str, Score] = {}
     missing: list[str] = []
     for item in sheet.items:
@@ -193,6 +207,14 @@ def _judge_scores(sheet: Sheet, key: Key, runs: Mapping[str, Run]) -> dict[str, 
     return found
 
 
+def _fixed_grade(run: Run, entry: KeyEntry) -> bool:
+    """Whether the answer entry names has a grade fixed before any judging."""
+    for answer in run.answers:
+        if (answer.case_id, answer.sample) == (entry.case_id, entry.sample):
+            return answer.status != "ok" or answer.cut_off
+    return False
+
+
 def _bounds(count: int) -> list[int]:
     """Where the thirds of ``count`` ranked items start and end: n*k/3, rounded."""
     return [(count * part + 1) // 3 for part in range(4)]
@@ -207,8 +229,8 @@ def check_judge(sheet: Sheet, key: Key, grades: Sequence[Grade], runs: Sequence[
     """Compare the judge's scores in ``runs`` with the person's grades of ``sheet``.
 
     ``key`` must belong to ``sheet``. Raises JudgeCheckError when round 1 isn't complete, round 2
-    has grades but isn't complete, an item has no score from the AI judge, or the items were
-    graded under more than one judge name.
+    has grades but isn't complete, an item's answer wasn't ``ok`` or was cut off, an item has no
+    score from the AI judge, or the items were graded under more than one judge name.
     """
     person = _round_one(sheet, grades)
     retest = _round_two(sheet, grades)

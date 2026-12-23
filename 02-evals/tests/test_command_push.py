@@ -24,7 +24,7 @@ from lab_evals.types import JUDGE, Answer, Case, Run, RunInfo, Score
 RUN_ID = "20260304T050607Z-small-model-16bit"
 PUBLIC = "pk-lf-example-public"
 SECRET = "sk-lf-example-not-a-real-secret-7f3a"
-JUDGE_NAME = "judge@example:7b/6f0a1c2d/r2"
+JUDGE_NAME = "judge@example:7b/6f0a1c2d/r3"
 REPO = Path(__file__).resolve().parents[2]
 
 

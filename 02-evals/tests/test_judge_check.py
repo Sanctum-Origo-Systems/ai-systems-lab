@@ -13,8 +13,8 @@ from lab_evals.grading.sheet import sheet_id
 from lab_evals.runfile import run_to_json
 from lab_evals.types import Answer, Run, RunInfo, Score
 
-JUDGE_NAME = "judge@example/grader/rev1/r2"
-OTHER_JUDGE = "judge@example/other-grader/rev1/r2"
+JUDGE_NAME = "judge@example/grader/rev1/r3"
+OTHER_JUDGE = "judge@example/other-grader/rev1/r3"
 ALPHA = "20261201T090000Z-alpha-test"
 BETA = "20261202T090000Z-beta-test"
 MODELS = {ALPHA: "example/tiny", BETA: "example/small"}
@@ -51,6 +51,8 @@ class Bench:
         judge_names: dict[str, str] | None = None,
         unscored: tuple[str, ...] = (),
         ungraded: tuple[str, ...] = (),
+        cut_off: tuple[str, ...] = (),
+        failed: tuple[str, ...] = (),
     ) -> Sheet:
         items = [
             SheetItem(
@@ -88,17 +90,20 @@ class Bench:
                 for item, passed in zip(items, judge, strict=True)
                 if entries[item.item].run_id == run_id
             ]
-            self._write_run(run_id, mine, judge_names or {}, unscored)
+            self._write_run(run_id, mine, judge_names or {}, unscored, cut_off, failed)
         return sheet
 
-    def _write_run(self, run_id, items, judge_names, unscored) -> None:
+    def _write_run(self, run_id, items, judge_names, unscored, cut_off, failed) -> None:
         answers = tuple(
             Answer(
                 case_id=f"open-test-{item.item}",
                 sample=0,
-                status="ok",
-                text=item.answer,
-                output_tokens=12,
+                status="503" if item.item in failed else "ok",
+                text="" if item.item in failed else item.answer,
+                output_tokens=0 if item.item in failed else 12,
+                finish_reason=None
+                if item.item in failed
+                else ("length" if item.item in cut_off else "stop"),
             )
             for item, _ in items
         )
@@ -430,6 +435,16 @@ def test_by_length_counts_characters_not_bytes(bench):
             ),
             f"{JUDGE_NAME}, {OTHER_JUDGE}",
             id="two-judge-names",
+        ),
+        pytest.param(
+            lambda bench: bench.make(*table_grades(45, 5, 10, 40), cut_off=("017", "064")),
+            "item(s) 017, 064 have an answer that wasn't ok or was cut off at max_tokens",
+            id="cut-off-answer",
+        ),
+        pytest.param(
+            lambda bench: bench.make(*table_grades(45, 5, 10, 40), failed=("031",)),
+            "item(s) 031 have an answer that wasn't ok or was cut off at max_tokens",
+            id="answer-not-ok",
         ),
         pytest.param(
             lambda bench: bench.make(*table_grades(45, 5, 10, 40), ungraded=("042",)),

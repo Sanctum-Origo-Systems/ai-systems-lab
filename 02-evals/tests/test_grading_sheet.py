@@ -283,6 +283,50 @@ def test_failed_code_graded_and_excluded_never_drawn_over_200_seeds():
             assert (entry.run_id, entry.case_id, entry.sample) in ok
 
 
+def _cut_off(run: Run, case_ids) -> Run:
+    """run with the answers to case_ids cut off at their limit, mid-sentence."""
+    answers = tuple(
+        replace(answer, text=answer.text + ", and then the", finish_reason="length")
+        if answer.case_id in case_ids
+        else answer
+        for answer in run.answers
+    )
+    return replace(run, answers=answers)
+
+
+def test_cut_off_answers_are_never_drawn_over_200_seeds():
+    cases = make_cases(dev_open=25, test_open=40, closed=10)
+    cut_alpha = {f"open-test-{n:03d}" for n in range(1, 11)} | {"open-dev-001"}
+    cut_beta = {f"open-dev-{n:03d}" for n in range(2, 7)} | {"open-test-040"}
+    runs = [
+        *(_cut_off(run, cut_alpha) for run in make_runs(["alpha"], cases)),
+        *(_cut_off(run, cut_beta) for run in make_runs(["beta"], cases)),
+    ]
+    cut = {
+        (run.info.run_id, answer.case_id, answer.sample)
+        for run in runs
+        for answer in run.answers
+        if answer.cut_off
+    }
+    assert len(cut) == len(cut_alpha) + len(cut_beta)
+
+    for seed in range(200):
+        _, key = draw_sheet(runs, cases, count=30, rng=random.Random(seed))
+        for entry in key.items.values():
+            assert (entry.run_id, entry.case_id, entry.sample) not in cut
+
+
+def test_a_setup_whose_open_answers_were_all_cut_off_can_give_none():
+    cases = make_cases(dev_open=3, test_open=3, closed=1)
+    every_open = {case.id for split in cases.values() for case in split if case.scorer == JUDGE}
+    runs = [
+        *(_cut_off(run, every_open) for run in make_runs(["alpha"], cases)),
+        *make_runs(["beta"], cases),
+    ]
+    with pytest.raises(SheetError, match="alpha.* could give 0"):
+        draw_sheet(runs, cases, count=4, rng=random.Random(0))
+
+
 def test_several_samples_are_drawn_from_but_a_question_still_once():
     cases = make_cases(dev_open=5, test_open=5, closed=0)
     runs = [

@@ -28,7 +28,7 @@ from types import MappingProxyType
 from typing import Any
 
 from lab_evals.cases import JUDGED, SPLITS, dataset_sha256
-from lab_evals.types import Case, Run, Split
+from lab_evals.types import Answer, Case, Run, Split
 
 SCHEMA = 1
 SHEET_FILE = "sheet.json"
@@ -157,6 +157,15 @@ def _check_inputs(
     return cases
 
 
+def _gradable(answer: Answer) -> bool:
+    """Whether answer can be drawn: ``ok``, and not cut off at ``max_tokens``.
+
+    The judge fails the others without asking, so grading them by hand would measure the rule,
+    not the judge.
+    """
+    return answer.status == "ok" and not answer.cut_off
+
+
 def _candidates(
     runs: Sequence[Run], cases: Mapping[str, Case], exclude: Collection[str]
 ) -> dict[_Setup, dict[Split, dict[str, list[tuple[str, int]]]]]:
@@ -168,7 +177,7 @@ def _candidates(
             case = cases.get(answer.case_id)
             if case is None or case.split != run.info.split:
                 raise SheetError(f"run {run.info.run_id} answers {answer.case_id}, no question")
-            if case.category != JUDGED or answer.status != "ok" or case.id in exclude:
+            if case.category != JUDGED or not _gradable(answer) or case.id in exclude:
                 continue
             by_split[case.split].setdefault(case.id, set()).add((run.info.run_id, answer.sample))
     return {
@@ -215,11 +224,11 @@ def draw_sheet(
 ) -> tuple[Sheet, Key]:
     """Draw ``count`` open answers fairly from the runs' setups, blind to which wrote them.
 
-    Only open questions with an ``ok`` answer can be drawn, never an id in ``exclude``, and each
-    question at most once. ``cases_by_split`` must hash to every run's ``dataset_sha256``.
-    Raises SheetError for fewer than two setups, an unknown excluded id, a hash that doesn't
-    match, or a ``count`` the runs can't give. The result depends only on the inputs and
-    ``rng``.
+    Only open questions with an ``ok`` answer that wasn't cut off at ``max_tokens`` can be drawn,
+    never an id in ``exclude``, and each question at most once. ``cases_by_split`` must hash to
+    every run's ``dataset_sha256``. Raises SheetError for fewer than two setups, an unknown
+    excluded id, a hash that doesn't match, or a ``count`` the runs can't give. The result
+    depends only on the inputs and ``rng``.
     """
     if count < 1:
         raise SheetError(f"count must be at least 1, not {count}")

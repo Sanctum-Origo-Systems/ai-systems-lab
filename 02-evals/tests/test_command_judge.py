@@ -16,7 +16,7 @@ from lab_evals.runfile import FileSink, load_run
 from lab_evals.types import Answer, Case, Run, RunInfo, Score
 
 RUN_ID = "20260304T050607Z-small-model-16bit"
-JUDGE_NAME = "judge@example:7b/6f0a1c2d/r2"
+JUDGE_NAME = "judge@example:7b/6f0a1c2d/r3"
 OPEN_COUNT = 25
 
 
@@ -165,6 +165,48 @@ def test_grades_every_open_answer_in_case_id_order(lab, capsys):
     assert f"25 of 25 answers judged by {JUDGE_NAME}" in err
 
 
+def test_a_cut_off_answer_fails_without_a_request_and_is_counted(tmp_path, capsys):
+    root = tmp_path / "cases"
+    write_cases(root / "dev" / "open.jsonl", OPEN)
+    write_cases(root / "dev" / "extract.jsonl", EXTRACT)
+    answers = [answer_to(case) for case in CASES]
+    # open-dev-002 and open-dev-004 ran into their limit: their text is unfinished.
+    for index in (1, 3):
+        case = OPEN[index]
+        answers[index] = Answer(
+            case_id=case.id,
+            sample=0,
+            status="ok",
+            text=f"It turns gear {case.id[-3:]}, and then the",
+            output_tokens=case.max_tokens,
+            finish_reason="length",
+        )
+    results = tmp_path / "results"
+    FileSink(results).write(make_run(answers))
+    model = ChatModel()
+
+    code = invoke((root, results / f"{RUN_ID}.json"), model=model)
+
+    assert code == 0
+    # Gears 2 and 4 would pass if asked about; they are never sent.
+    assert model.graded() == [n for n in range(1, OPEN_COUNT + 1) if n not in (2, 4)]
+    scores = judge_scores(results / f"{RUN_ID}.json")
+    assert len(scores) == OPEN_COUNT
+    for case_id in ("open-dev-002", "open-dev-004"):
+        assert (scores[case_id].passed, scores[case_id].reason) == (
+            False,
+            "cut off at max_tokens (256)",
+        )
+    _, err = capsys.readouterr()
+    assert f"25 of 25 answers judged by {JUDGE_NAME}" in err
+    assert "2 cut off at max_tokens: failed without a request" in err
+
+
+def test_a_run_without_cut_off_answers_prints_no_cut_off_line(lab, capsys):
+    invoke(lab)
+    assert "cut off" not in capsys.readouterr().err
+
+
 def test_code_scores_are_untouched(lab):
     before = {s.case_id: s for s in load_run(lab[1]).scores}
     invoke(lab)
@@ -209,7 +251,7 @@ def test_another_revision_grades_everything_again_and_replaces_the_scores(lab):
     assert code == 0
     assert other.graded() == list(range(1, OPEN_COUNT + 1))
     assert judge_scores(lab[1]) == {}
-    assert len(judge_scores(lab[1], "judge@example:7b/9b8c7d6e/r2")) == OPEN_COUNT
+    assert len(judge_scores(lab[1], "judge@example:7b/9b8c7d6e/r3")) == OPEN_COUNT
     assert tuple(s for s in load_run(lab[1]).scores if s.case_id.startswith("extract")) == (
         CODE_SCORES
     )
@@ -266,9 +308,9 @@ def test_an_interrupted_run_keeps_every_tenth_verdict_and_continues(lab):
 
 @pytest.mark.parametrize(
     "scorer",
-    # The same model and revision under rubric 1, whose markers held a random token, is
-    # another judge too.
-    ["judge@example:3b/0000aaaa/r2", "judge@example:7b/6f0a1c2d/r1"],
+    # The same model and revision under rubric 2, which judged answers cut off at max_tokens,
+    # is another judge too.
+    ["judge@example:3b/0000aaaa/r3", "judge@example:7b/6f0a1c2d/r2"],
     ids=["another model", "an older rubric"],
 )
 def test_a_score_from_another_judge_is_replaced(lab, tmp_path, scorer):

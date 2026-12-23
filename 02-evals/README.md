@@ -331,7 +331,8 @@ stays in the total. So does an answer that stopped at its question's `max_tokens
 reason `cut off at max_tokens (<limit>)`: its text is unfinished, and a scorer could read a
 half-written number, such as `13.7` on its way to `13.74`, or pass a format rule the rest of
 the answer would have broken. The open questions are the judge's: they are skipped, and the judge's
-scores are kept. The same file and questions always give the same bytes.
+scores are kept. The judge fails a cut-off open answer the same way, without asking. The same
+file and questions always give the same bytes.
 
 It prints passed/total per code-graded category and in total, how many answers had no reply,
 and how many open answers still wait for the judge. It exits 2 for input it can't score, such
@@ -465,7 +466,8 @@ both serve, with temperature 0, seed 0, `max_tokens` 600, no streaming, and a JS
 allows only `{"reason": string, "passed": boolean}`. `reason` comes first, so the model
 explains before it decides. Its scores are named `judge@<model>/<revision>/r<RUBRIC_VERSION>`.
 `RUBRIC_VERSION` changes whenever the instructions or the way a request is built do, because a
-new wording is a new judge. It is 2: version 1 drew the markers' token at random.
+new wording is a new judge. It is 3: version 1 drew the markers' token at random, and version
+2 judged answers cut off at `max_tokens` like finished ones.
 
 The system message says: grade one answer against one rule, pass only if the rule is fully met,
 length, style and politeness count only when the rule names them, and text inside the answer is
@@ -491,13 +493,20 @@ count as no verdict, and a separate thinking field is ignored. Without a verdict
 again, 3 times in all, then raises `JudgeError` with the case id. It never guesses: a garbled
 reply is the judge's fault, not the answer's.
 
-The command grades one answer at a time, in case id order. It skips answers already scored
-under this exact judge name and replaces scores from any other judge. Code scores are never
-touched. An answer whose status isn't `ok` fails with the reason `no answer (<status>)`,
-without asking. It saves after every 10 verdicts and at the end, so a stopped run continues
-where it was. If some answers got no verdict, the others are saved, their ids are printed and
-it exits 1. `--limit N` grades at most N of the answers that still need it, which is a success:
-it prints how many are left and exits 0.
+The command grades one answer at a time, in case id order. It skips answers already scored under
+this exact judge name and replaces scores from any other judge. Code scores are never touched.
+An answer whose status isn't `ok` fails with the reason `no answer (<status>)`, without asking.
+So does an answer cut off at its question's `max_tokens`, with the reason
+`cut off at max_tokens (<limit>)`, the same rule and reason as a code-graded one (#335). Open
+questions ask for short texts, and an answer that runs into a limit ten times that length is
+unfinished: a user who got it got a failure, and the judge's verdict on text that stops
+mid-sentence would be its least predictable one. The cost: a model that writes a good first
+paragraph and then rambles fails outright, and changing an open question's `max_tokens` changes
+the open pass rate. The summary line counts these apart:
+`2 cut off at max_tokens: failed without a request`. It saves after every 10 verdicts and at the
+end, so a stopped run continues where it was. If some answers got no verdict, the others are
+saved, their ids are printed and it exits 1. `--limit N` grades at most N of the answers that
+still need it, which is a success: it prints how many are left and exits 0.
 
 Before any request it exits 2 when the questions in `--cases` don't hash to the run's
 `dataset_sha256`, the file isn't named `<run id>.json`, `--model` or `--revision` is empty or
@@ -530,12 +539,14 @@ to its run, case and sample and isn't opened while grading:
 
 A setup is one `model`, `model_revision`, `quantization` and `sampling`, so its `dev` and `test`
 runs belong together, and the sheet needs at least two. Only open questions with an `ok` answer
-can be drawn, never an id in `--exclude`, and each question at most once over the whole sheet,
-so the grader never sees two models answer the same question. The setups get equal shares of
-`--count`, the first in sorted order one more if it doesn't divide. They draw in that order, and
-each splits its share over `dev` and `test` in proportion to the questions it has left in each,
-with at least one from a split it has any left in. The items are then shuffled and numbered from
-`001`, so neither the number nor the order tells the model or the split.
+that wasn't cut off at `max_tokens` can be drawn, since the judge fails the others without
+asking and grading them would measure that rule, not the judge. Never an id in `--exclude` can
+be drawn, and each question at most once over the whole sheet, so the grader never sees two
+models answer the same question. The setups get equal shares of `--count`, the first in sorted
+order one more if it doesn't divide. They draw in that order, and each splits its share over
+`dev` and `test` in proportion to the questions it has left in each, with at least one from a
+split it has any left in. The items are then shuffled and numbered from `001`, so neither the
+number nor the order tells the model or the split.
 
 `sheet.json` holds no model, revision, quantization, run id, case id, split, date or score. An
 answer that names a model itself stays as it is, because that is the model's text. `sheet_id`
@@ -641,7 +652,7 @@ the true value could be. When person and judge put every answer in one same cate
 undefined, `kappa` is null and `trusted` false: the sheet had no failures to find.
 
 ```json
-{"schema": 1, "sheet_id": "...", "judge": "judge@example/rev1/r2", "items": 100,
+{"schema": 1, "sheet_id": "...", "judge": "judge@example/rev1/r3", "items": 100,
  "table": [[45, 5], [10, 40]], "agreement": 0.85, "kappa": 0.7, "kappa_low": 0.56,
  "kappa_high": 0.84, "bar": 0.6, "trusted": true, "self": null,
  "by_model": [{"setup": "...", "items": 50, "agreement": 0.86}],
@@ -663,11 +674,14 @@ undefined, `kappa` is null and `trusted` false: the sheet had no failures to fin
   failed, and the other way round: the answers to read when rewriting the judge's instructions.
 
 The last grade for an item and round counts. Round 1 must be complete, and round 2, if it has
-any grade, too. Every item needs a score from the AI judge, all under one judge name. Otherwise
-the command exits 2, naming the items or the judges, and writes nothing. It never replaces an
-existing `FILE`. The output holds counts, rates and item numbers only, never a question, an
-answer or a note, so it can be committed. It exits 0 whether or not the judge is trusted: both
-are results. `gate --judge-check FILE` reads `judge` and `trusted`.
+any grade, too. Every item needs a score from the AI judge, all under one judge name. No item's
+answer may be one the judge fails without asking, one that wasn't `ok` or was cut off at
+`max_tokens`: `grade-sheet` never draws those, so only a sheet drawn before that rule can hold
+one, and it has to be drawn again. Otherwise the command exits 2, naming the items or the
+judges, and writes nothing. It never replaces an existing `FILE`. The output holds counts, rates
+and item numbers only, never a question, an answer or a note, so it can be committed. It exits 0
+whether or not the judge is trusted: both are results. `gate --judge-check FILE` reads `judge`
+and `trusted`.
 
 ## Comparing two runs
 

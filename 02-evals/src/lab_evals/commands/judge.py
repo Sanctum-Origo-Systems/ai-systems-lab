@@ -4,7 +4,8 @@ The judge runs after the model under test has stopped, because both don't fit on
 grades one answer at a time, in case id order, and saves after every ``SAVE_EVERY`` verdicts
 and at the end, so a stopped run continues where it was. Answers already scored under this
 exact judge name are skipped, and scores from any other judge are replaced. Code scores are
-never touched.
+never touched. An answer cut off at ``max_tokens`` fails without a request, and the summary
+counts those apart.
 
 Exit code 0 when every answer that needed it has a verdict, or ``--limit`` was reached; 1 when
 some got none, after saving the others; 2, before any request, for input that is refused.
@@ -142,6 +143,9 @@ def _run(args: argparse.Namespace, env: Environment) -> int:
     session.save()
     graded = len(chosen) - len(failed)
     print(f"{graded} of {len(chosen)} answers judged by {name}", file=sys.stderr)
+    cut = sum(answer.cut_off for answer in chosen)
+    if cut:
+        print(f"{cut} cut off at max_tokens: failed without a request", file=sys.stderr)
     if failed:
         print("no verdict: " + ", ".join(sorted(set(failed))), file=sys.stderr)
         return 1
