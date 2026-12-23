@@ -318,7 +318,16 @@ The two changes, both for this run only:
   alone stops the autoscaler but leaves the group at 1. Tear down right after E2.5.
 
 Expect what 01 says for each step, apart from R2.5's first check. R2.5's job proves the server
-is up.
+is up. Two things in it look like faults and aren't:
+
+- **R2.4's plan destroys two Bedrock policies,** `aws_iam_role_policy.bedrock["admission"]` and
+  `aws_iam_role_policy.bedrock["worker"]`, both named `invoke-bedrock-model`. They exist only
+  for the Bedrock backend of round 1. Any other destroy or replace: stop, as 01 says.
+- **The GPU server can wait for capacity.** With the server pinned on, the group asks for it
+  during R2.4, and AWS may have no `g6.xlarge` to give in the stack's two zones for a while:
+  one run waited about 18 minutes. R2.5's job then stays `queued`. After 15 minutes with no
+  instance, ask the group why, as 01's R2.5 says, and wait up to 30 minutes from the first
+  capacity message. Only the stack bills meanwhile.
 
 **E2.3 The service names its backend.**
 

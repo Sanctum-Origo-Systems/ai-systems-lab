@@ -637,6 +637,11 @@ Expect new task definitions with `LAB_INFERENCE_BACKEND=vllm`, `LAB_VLLM_BASE_UR
 `LAB_AUTOSCALER_ACTUATOR=asg` in the plan, and stable services. The admission task is
 replaced, so open the R1.5 tunnel again.
 
+Coming from round 1, the plan also destroys `aws_iam_role_policy.bedrock["admission"]` and
+`aws_iam_role_policy.bedrock["worker"]`, both named `invoke-bedrock-model`. That is expected:
+they exist only while `inference_backend` is `bedrock`. Any other destroy or replace: stop and
+send back the plan's summary lines.
+
 **R2.5 Experiment 6: cold start.** The group is at 0. One job is the only backlog the
 autoscaler acts on from 0: a stream needs a running engine to queue in.
 
@@ -653,6 +658,19 @@ t_done="$(date -u +%FT%TZ)"; echo "submitted $t0, done $t_done"
 
 Expect `done` within about 15 minutes. The worker doesn't take a job until vLLM passes its
 health check, so the job stays `queued` while the server starts and uses none of its attempts.
+
+If the group still has no instance after 15 minutes, ask it why:
+
+```bash
+aws autoscaling describe-scaling-activities --auto-scaling-group-name "$asg" --max-items 3 \
+  --query 'Activities[].StatusMessage' --output text
+```
+
+A message that there is insufficient `g6.xlarge` capacity means AWS has none to give in the
+stack's two zones right now. That is not a fault of the stack: the group keeps trying by
+itself, the job keeps waiting in the queue, and only the stack bills meanwhile. Wait up to 30
+minutes from the first such message. Still none: stop and send back the messages. Any other
+message: stop and send it back.
 A `failed` job means vLLM came up and then failed it: send back
 `aws logs tail /ai-systems-lab-01/worker --since 30m | tail -30`. Then find where the time went:
 

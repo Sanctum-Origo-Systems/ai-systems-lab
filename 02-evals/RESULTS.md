@@ -187,15 +187,17 @@ wait for a judge.
 ## Round 1 on AWS: Bedrock
 
 The 800 `test` questions asked through stage 01 on AWS with Bedrock answering, as
-[AWS-RUN.md](AWS-RUN.md) round 1 describes (#282). The run file is
-[`results/20261222T222939Z-aws-bedrock.json`](results/20261222T222939Z-aws-bedrock.json). It is
+[AWS-RUN.md](AWS-RUN.md) round 1 describes (#282). The run of record is
+[`results/20261223T034810Z-aws-bedrock.json`](results/20261223T034810Z-aws-bedrock.json). It is
 reported alone and never compared with a run from a GPU: it is another model, and stage 01's
 Bedrock backend sends only `maxTokens`, so the provider's default sampling applies, not
 temperature 0.
 
-A first run the same day, on the question set before #324 fixed the noisy twins' number words,
-scored 576/600 under `number_match@2` with no failed answers. It was replaced by this one so
-that every run is on one question set; main can no longer load the old one.
+Two earlier runs on the same question set are kept as the evidence for the two fixes they led
+to, in [The three runs](#the-three-runs) below. A first run, on the question set before #324
+fixed the noisy twins' number words, scored 576/600 under `number_match@2` with no failed
+answers. It was replaced so that every run is on one question set; main can no longer load the
+old one.
 
 | Setup | |
 |---|---|
@@ -205,76 +207,185 @@ that every run is on one question set; main can no longer load the old one.
 | sampling | `temperature=provider-default` |
 | split, questions | `test`, 400 and their 400 noisy twins, hash `fbaac85b…3777` |
 | settings | `where=aws` |
-| commit | `558f236`, clean |
-| scorers | `number_match@2`, the others `@1`; scored again under `number_match@3`, which changed no grade |
+| commit | `0d9733f`, clean: both connection fixes, #328 and #330, are in |
+| scorers | `number_match@3`, the others `@1` |
 | concurrency | 4, the runner's default |
-| date | 2026-12-22 |
+| date | 2026-12-23 |
 
-**Answering.** 796 of 800 answers came back. 4 failed with status `error`, no `429`, `503` or
-`504`. 2 answers stopped at `max_tokens` (`format-test-019` and its twin). The answers held
-132,970 output tokens in all, about $0.08 of Bedrock output.
+**Answering.** All 800 answers came back: no failed request, no `429`, `503` or `504`, and none
+stopped at `max_tokens`. The answers held 130,654 output tokens in all. The run took about 4
+minutes.
 
-**The 4 failed answers** were the first 4 requests of the run, `extract-test-001`, its twin,
-`extract-test-003` and `extract-test-004`, each failing 20 to 90 ms after it arrived, with
-`BackendError` and no output. The stack had served no generate request for about 1 h 47 min
-before the run, while health checks kept running. Bedrock is reached through the NAT gateway,
-which drops a connection idle for 350 s and answers its next packet with a reset. The Bedrock
-client keeps its connections open for reuse and, on purpose, makes one attempt per call so that
-throttling reaches admission, so each request that drew a dead pooled connection failed. This
-is a stage 01 bug, not a property of the model, fixed by #327 (PR #328): the backend now makes
-such a call again on another connection. The 4 still count as failed answers here, because a
-user would have got exactly that.
+**The idle start, on purpose.** The stack served no generate request for 7 min 30 s before the
+run, longer than the NAT gateway's 350 s idle timeout, so the first requests met dead pooled
+connections. The admission log showed 3 `backend call retried` lines, all with `error_code`
+`ConnectionClosedError` and all in the run's first second, and each of those requests answered.
+This is the check the two fixes needed.
 
 **Pass rate,** graded in code. The 200 open answers wait for the judge (#251) and aren't in it.
 
 | Category | Passed | 95% range (Wilson) |
 |---|---|---|
-| extract | 156/160, 98% | 94% to 99% |
-| math | 155/160, 97% | 93% to 99% |
-| format | 102/120, 85% | 78% to 90% |
-| grounded | 97/100, 97% | 92% to 99% |
-| unanswerable | 57/60, 95% | 86% to 98% |
-| all code-graded | 567/600, 94% | 92% to 96% |
+| extract | 160/160, 100% | 98% to 100% |
+| math | 159/160, 99% | 97% to 100% |
+| format | 104/120, 87% | 79% to 92% |
+| grounded | 94/100, 94% | 88% to 97% |
+| unanswerable | 56/60, 93% | 84% to 97% |
+| all code-graded | 573/600, 96% | 94% to 97% |
 
-All 4 extract failures are the failed requests above; every extract answer that came back
-passed.
+All 20 `must_pass` questions passed.
 
 **Clean and noisy,** each question paired with its noisy twin in the same run. Noisy minus
 clean in points, with its 95% interval (Bonett-Price), and McNemar's exact p:
 
 | Category | Clean | Noisy | Noisy minus clean | Clean only, noisy only | p |
 |---|---|---|---|---|---|
-| extract | 77/80 | 79/80 | +2.5 (-2.3 to +7.2) | 0, 2 | 0.5 |
-| math | 79/80 | 76/80 | -3.8 (-9.9 to +2.6) | 4, 1 | 0.38 |
-| format | 49/60 | 53/60 | +6.7 (-3.4 to +16.3) | 2, 6 | 0.29 |
-| grounded | 49/50 | 48/50 | -2.0 (-10.3 to +6.5) | 2, 1 | 1 |
-| unanswerable | 29/30 | 28/30 | -3.3 (-13.7 to +7.4) | 1, 0 | 1 |
-| all code-graded | 283/300 | 284/300 | +0.3 (-2.6 to +3.3) | 9, 10 | 1 |
+| extract | 80/80 | 80/80 | +0.0 (-3.4 to +3.4) | 0, 0 | 1 |
+| math | 80/80 | 79/80 | -1.2 (-5.4 to +2.9) | 1, 0 | 1 |
+| format | 52/60 | 52/60 | +0.0 (-8.9 to +8.9) | 3, 3 | 1 |
+| grounded | 47/50 | 47/50 | +0.0 (-9.2 to +9.2) | 2, 2 | 1 |
+| unanswerable | 29/30 | 27/30 | -6.7 (-18.3 to +5.8) | 2, 0 | 0.5 |
+| all code-graded | 288/300 | 285/300 | -1.0 (-3.5 to +1.5) | 8, 5 | 0.58 |
 
-No difference is significant. Extract's clean side carries 3 of the 4 failed requests, so its
-+2.5 is the connection bug, not the typing. With sampling that isn't temperature 0, part of
-every flip between twins is the sampler, so this run can't separate sampler from typing. The
-interval still bounds the cost: careless typing cost this setup at most about 3 points overall.
+No difference is significant. With sampling that isn't temperature 0, part of every flip
+between twins is the sampler, so a run can't separate sampler from typing. The interval still
+bounds the cost: careless typing cost this setup at most about 3.5 points overall.
 
 ### What failed
 
-33 code-graded answers failed. Read one by one:
+27 code-graded answers failed. Read one by one:
 
-- **Extract, 4: the failed requests** above. No extract answer that came back was wrong.
-- **Format, 18: real.** 7 went over a word limit, 1 under one, 5 had too few lines, 3 missed a
-  required word, and 2 were cut off at `max_tokens` (one question and its twin).
-- **Math, 5: 2 real errors and 3 form errors.** Two answers have a wrong number: 362 for 262,
-  and 174 for 167. Three have the right number in a form the scorer refuses: a unit after the
-  number in a LaTeX line (`\text{Answer: } 24.42 \text{ m}^2` and `\text{Answer: 8.17 m}^2`),
-  which a plain `Answer: 24.42 m^2` line fails too, and `**Answer: 214**.`, where a full stop
-  follows the closing bold. On the number alone math would be 158/160.
-- **Grounded, 3: real reading errors.** `$10` where `$11` was right, `30 minutes` for 45, and on
-  a noisy twin `Not in the document.` where the answer, 26, was there.
-- **Unanswerable, 3: real.** The model answered from the document where it should have said
-  `Not in the document.`: a name on one question and its twin, and a price on another twin.
+- **Format, 16: real.** 6 went over a word limit, 6 had too few lines, 2 missed a required word
+  (`format-test-015` and its twin wrote "stalls" or neither where "stall" was required), 1 had a
+  lower-case letter where upper case was required, and 1 used a forbidden apostrophe.
+  `format-test-059`, over its limit by one word, also has two Chinese characters in its English
+  answer.
+- **Math, 1: real.** `math-test-006-noisy` gives 25.56 where 25.92 is right. `math-test-012`
+  passes only under `number_match@3`: its last line is `✅ **Answer: 17.29**`, and @2 didn't read
+  past the emoji (#331).
+- **Grounded, 6: 4 real reading errors and 2 sentence answers.** `7` and `$10` where `$11` was
+  right, `30 minutes` for 45, and `07:49` for 07:39. Two noisy twins have the right answer inside
+  a sentence (`Each cake will cost 50 cents.`, `Glass is collected on Wednesday.`), which the
+  scorer refuses, as the question asks for the answer alone.
+- **Unanswerable, 4: real.** The model answered from the document where it should have said
+  `Not in the document.`: a name on one question and its twin, a time, and a price.
 
-The six categories covered every failure. Outside them are the connection bug and the three
-math form errors.
+The six categories covered every failure.
 
-**Time, cost and teardown:** the run's duration wasn't recorded. Cost and teardown are pending,
-run by the maintainer.
+### The three runs
+
+All three on the same question set, under the same scorers, with the same setup. Only the code
+on the path to Bedrock changed between them.
+
+| Run | Commit | Idle before | Failed requests | Cut off | All code-graded | Run file |
+|---|---|---|---|---|---|---|
+| 1 | `558f236` | about 1 h 47 min | 4, `ConnectionClosedError` | 2 | 567/600 | [222939Z](results/20261222T222939Z-aws-bedrock.json) |
+| 2 | `50ce905`, with #328 | 7 min 30 s | 1, `SSLError` | 2 | 567/600 | [235023Z](results/20261222T235023Z-aws-bedrock.json) |
+| **3, of record** | **`0d9733f`, with #330** | **7 min 30 s** | **0** | **0** | **573/600** | [034810Z](results/20261223T034810Z-aws-bedrock.json) |
+
+The failed requests count as failed answers, because a user would have got exactly that. The
+totals move by 6, 1%, inside each other's 95% ranges: that is the spread at the provider's
+default temperature, not a change in the model.
+
+**Run 1, the first 4 requests failed** (`extract-test-001`, its twin, `extract-test-003` and
+`extract-test-004`), each 20 to 90 ms after it arrived, with `BackendError` and no output.
+Bedrock is reached through the NAT gateway, which drops a connection idle for 350 s and answers
+its next packet with a reset. The Bedrock client keeps its connections open for reuse and, on
+purpose, makes one attempt per call so that throttling reaches admission, so each request that
+drew a dead pooled connection failed. This is a stage 01 bug, not a property of the model,
+fixed by #327 (PR #328): the backend now makes such a call again on another connection, up to
+the pool's size.
+
+**Run 2, one request failed** (`extract-test-002`). After the idle start, 2 requests met a reset
+and were retried and answered, as #328 intended. A third met a connection the peer closed during
+the TLS handshake, which botocore raises as `SSLError`, a different branch of its exceptions
+from `ConnectionClosedError`, so #328 didn't retry it. PR #330 retries both, and nothing else:
+read timeouts, connect timeouts, an unreachable endpoint, throttling and anything after the
+stream opened still fail at once.
+
+Run 1's math also shows three right numbers in a form the scorer refuses: a unit after the
+number in a LaTeX line (`\text{Answer: } 24.42 \text{ m}^2`), which a plain `Answer: 24.42 m^2`
+line fails too, and `**Answer: 214**.`, where a full stop follows the closing bold. They still
+fail under `number_match@3`: units stay a failure, and a full stop after the bold is text after
+the answer, not decoration before the marker.
+
+**Cost and teardown:** pending, run by the maintainer. Each run's output tokens cost about
+$0.08 to $0.10 at Bedrock's list price.
+
+## Round 2 on AWS: vLLM on the L4
+
+The 800 `test` questions asked through stage 01 on AWS with vLLM on a `g6.xlarge`, as
+[AWS-RUN.md](AWS-RUN.md) round 2 describes (#282). The run file is
+[`results/20261223T050109Z-aws-l4-qwen3.5-9b-16bit.json`](results/20261223T050109Z-aws-l4-qwen3.5-9b-16bit.json).
+It is the baseline's setup on other hardware: the same model, revision, engine version and
+temperature 0 as run A, with the GPU and the network path changed. So it is gated against
+[baseline.json](baseline.json), run A, and the result reads against the noise floor above.
+
+| Setup | |
+|---|---|
+| GPU | NVIDIA L4, 24 GB, on a `g6.xlarge`, pinned on for the run |
+| Model | Qwen3.5-9B, revision `c202236235762e1c871ad0ccb60c8ee5ba337b9a`, 16-bit (`bf16`), text only, thinking off |
+| Engine | vLLM 0.31.0, the same image as at home, with `--override-generation-config.temperature=0` |
+| Serving | stage 01 on AWS: admission on Fargate behind the internal load balancer, the GPU server behind it |
+| Code | asked from `main` at `0d9733f`, clean; scored under `number_match@3` at `11d18ef` |
+| Questions | `test`, 800, of which 600 are graded in code; `dataset_sha256` `fbaac85b…3777` |
+| Settings | `where=aws`, `gpu=g6.xlarge`, `backend=vllm` |
+| Concurrency | 4, the runner's default |
+| Date | 2026-12-23 |
+
+Temperature 0 applied: E2.4's prompt, asked 10 times, gave one text 10 times.
+
+**Answering.** All 800 answers came back: no failed request, no `429`, `503` or `504`. 4 open
+answers stopped at `max_tokens` (`open-test-045` and its twin, and the twins of `open-test-048`
+and `open-test-053`), as run A had 4. The answers held 171,411 output tokens. The run took 49
+minutes, against run A's 14 on the 4090: the L4 has about 30% of its memory bandwidth.
+
+**The gate,** from `gate`, beside #249's noise floor:
+
+| Comparison | Gained | Lost | Changed texts | Difference, 95% interval | McNemar p, over 300 groups | Gate |
+|---|---|---|---|---|---|---|
+| A to C, the noise floor | 1 | 1 | 190 of 800 | +0.0 points, -0.7 to +0.7 | 1 | pass |
+| **A to the L4** | **1** | **0** | **249 of 800** | **+0.2 points, -0.4 to +0.7** | **1** | **pass** |
+
+The design effect is 1.00, and the candidate fails no `must_pass` question. The verdict: the
+interval rules out a drop of 5 points or more, and the L4 is inside the noise floor.
+
+The one question that moved is `format-test-058-noisy` (at least 20 words). Run A wrote one
+sentence of 14 words; the L4 wrote two, 26 words. It is the question that passed only in run C
+in #249: a known borderline answer, not a difference the L4 makes. Every other failure is the
+same question as in run A.
+
+The texts moved more than between two runs at home, 249 of 800 against 168 to 230, as
+another GPU's kernels round differently. Changed texts by category, clean and noisy:
+
+| Category | A to the L4 |
+|---|---|
+| extract | 0 and 0 of 80 |
+| math | 28 and 33 of 80 |
+| format | 18 and 13 of 60 |
+| grounded | 1 and 1 of 50 |
+| unanswerable | 2 and 0 of 30 |
+| open | 72 and 81 of 100 |
+
+**Pass rates,** code-graded, passed/total, with the 95% Wilson range for the L4:
+
+| Category | A, the baseline | The L4 |
+|---|---|---|
+| extract | 160/160 | 160/160, 100% (98% to 100%) |
+| math | 160/160 | 160/160, 100% (98% to 100%) |
+| format | 111/120 | 112/120, 93% (87% to 97%) |
+| grounded | 96/100 | 96/100, 96% (90% to 98%) |
+| unanswerable | 60/60 | 60/60, 100% (94% to 100%) |
+| all code-graded | 587/600 | 588/600, 98% (97% to 99%) |
+
+**Clean and noisy:** 294 of 300 clean and 294 of 300 noisy passed, +0.0 points, 95% interval
+-1.6 to +1.6, McNemar p = 1. Only format and grounded have failures, 4 clean and 4 noisy in
+format, 2 and 2 in grounded.
+
+**Time.** From R2.1, the weights to S3, to E2.6, closing the tunnel: about 1 h 58 min. The weights took
+20 minutes and the vLLM image 9. The GPU server took 31 minutes to serve the first job, of which
+about 18 were spent waiting for `g6.xlarge` capacity in the stack's two zones: 13 launches failed
+before one succeeded. The questions took 49 minutes.
+
+**Cost and teardown:** pending, run by the maintainer. Cost Explorer hadn't shown these days yet
+when the run was sent back.
