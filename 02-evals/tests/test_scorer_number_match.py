@@ -213,7 +213,7 @@ async def test_the_score_names_the_answer_and_the_scorer():
     assert score == Score(
         case_id="math-012",
         sample=1,
-        scorer="number_match@2",
+        scorer="number_match@3",
         passed=True,
         reason="42 is within 0 of 42",
     )
@@ -263,7 +263,7 @@ async def test_scoring_a_case_with_a_wrong_expected_raises():
 
 def test_load_scorers_finds_number_match():
     assert load_scorers()["number_match"] is SCORER
-    assert SCORER.name == "number_match@2"
+    assert SCORER.name == "number_match@3"
 
 
 # Markup around the Answer: line, as models write it (#325). The shapes from the Bedrock run come
@@ -367,3 +367,144 @@ async def test_deeply_nested_markup_unwraps_in_time():
     score = await grade("\\boxed{" * 2_000 + "Answer: 42" + "}" * 2_000)
 
     assert score.passed, score.reason
+
+
+# The shape that failed under number_match@2: working, then a last line with an emoji before the
+# bold marker. The number here is fictitious.
+DECORATED = [
+    WORKING + "✅ **Answer: 42**",
+    "✅ Answer: 42",
+    "✅Answer: 42",
+    "→**Answer:**42",
+    "✔️ Answer: 42",
+    "👉 **Answer:** 42",
+    "- Answer: 42",
+    "* Answer: 42",
+    "+ Answer: 42",
+    "• Answer: 42",
+    "→ Answer: 42",
+    "— Answer: 42",
+    "=> Answer: 42",
+    "~ Answer: 42",
+    "\u00a0✅\u200d Answer: 42",
+    "> ✅ **Answer: 42**",
+    "### ✅ **Answer: 42**",
+    "✅ ### Answer: 42",
+    "- **Answer**: 42",
+    # decoration before math delimiters, and inside them
+    "✅ $$\\text{Answer: } 42$$",
+    "- $\\text{Answer: } 42$",
+    "✅ \\boxed{Answer: 42}",
+    "$$ ✅ \\text{Answer: } 42 $$",
+    "\\text{✅ Answer: } 42",
+]
+
+
+@pytest.mark.parametrize("text", DECORATED)
+async def test_decoration_before_the_marker_is_ignored(text):
+    score = await grade(text)
+
+    assert score.passed, score.reason
+    assert score.reason == "42 is within 0 of 42"
+
+
+@pytest.mark.parametrize("text", DECORATED)
+async def test_decoration_around_a_wrong_number_still_fails(text):
+    score = await grade(text.replace("42", "41"))
+
+    assert not score.passed
+    assert score.reason == "expected 42 ± 0, got 41"
+
+
+@pytest.mark.parametrize(
+    ("text", "value"),
+    [
+        ("- Answer: -5", "-5"),
+        ("- Answer: 5", "5"),
+        ("– Answer: \u22125", "-5"),
+        ("✅ Answer: $-5", "-5"),
+    ],
+)
+async def test_a_bullet_never_becomes_the_sign(text, value):
+    score = await grade(text, value=value)
+
+    assert score.passed, score.reason
+
+
+async def test_a_dash_bullet_before_a_positive_answer_is_not_a_minus():
+    score = await grade("- Answer: 5", value="-5")
+
+    assert not score.passed
+    assert score.reason == "expected -5 ± 0, got 5"
+
+
+@pytest.mark.parametrize(
+    ("text", "reason"),
+    [
+        # a letter or digit before the marker still fails
+        ("✅ Final Answer: 42", "no line starting with Answer:"),
+        ("### ✅ Final Answer: 42", "no line starting with Answer:"),
+        ("✅ The Answer: 42", "no line starting with Answer:"),
+        ("1. Answer: 42", "no line starting with Answer:"),
+        ("1) Answer: 42", "no line starting with Answer:"),
+        ("① Answer: 42", "no line starting with Answer:"),
+        ("a) Answer: 42", "no line starting with Answer:"),
+        ("✅ Step 3 Answer: 42", "no line starting with Answer:"),
+        ("✅ 最终 Answer: 42", "no line starting with Answer:"),
+        ("é Answer: 42", "no line starting with Answer:"),
+        # math markup is unwrapping's to decide, never skipped as decoration
+        ("$$ \\text{Answer: } 42", "no line starting with Answer:"),
+        ("$Answer: 42", "no line starting with Answer:"),
+        ("(Answer: 42", "no line starting with Answer:"),
+        ("[Answer: 42", "no line starting with Answer:"),
+        ("{Answer: 42", "no line starting with Answer:"),
+        (")Answer: 42", "no line starting with Answer:"),
+        ("]Answer: 42", "no line starting with Answer:"),
+        ("}Answer: 42", "no line starting with Answer:"),
+        ("\\, Answer: 42", "no line starting with Answer:"),
+        ("✅ $$Answer: 42", "no line starting with Answer:"),
+        ("✅ \\boxed{42}", "no line starting with Answer:"),
+        # the number rules after the colon are unchanged
+        ("✅ Answer: 42 US dollars", "not one number"),
+        ("✅ Answer: 42 ✅", "not one number"),
+        ("- Answer: --42", "not one number"),
+        ("✅ Answer:", 'not one number after Answer: ""'),
+        # the marker must still be the last Answer: line
+        ("✅ Answer: 42\nAnswer: 41", "got 41"),
+        ("Answer: 42\n✅ Answer: 41", "got 41"),
+        ("✅ Answer: 42\n- Answer: 41", "got 41"),
+        # decoration alone is no marker
+        (WORKING + "✅ 42", "no line starting with Answer:"),
+        ("✅" * 10_000, "no line starting with Answer:"),
+        ("✅" * 10_000 + "Answer: " + "[" * 10_000, "not one number"),
+    ],
+)
+async def test_decoration_never_passes_what_plain_text_would_fail(text, reason):
+    score = await grade(text)
+
+    assert not score.passed
+    assert reason in score.reason
+
+
+@pytest.mark.parametrize(("text", "value"), PASS)
+async def test_every_line_version_2_passed_reads_the_same(text, value):
+    from lab_evals.scorers.number_match import _ANSWER, _marker, _unwrap
+
+    for line in text.splitlines():
+        before = _ANSWER.fullmatch(_unwrap(line))
+        if before:
+            after = _marker(line)
+            assert after is not None
+            assert after[1] == before[1]
+
+
+@pytest.mark.parametrize("text", MARKUP)
+async def test_every_marked_up_line_version_2_passed_reads_the_same(text):
+    from lab_evals.scorers.number_match import _ANSWER, _marker, _unwrap
+
+    for line in text.splitlines():
+        before = _ANSWER.fullmatch(_unwrap(line))
+        if before:
+            after = _marker(line)
+            assert after is not None
+            assert after[1] == before[1]

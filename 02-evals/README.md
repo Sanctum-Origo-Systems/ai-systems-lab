@@ -353,7 +353,7 @@ what the answer had instead.
 | Scorer | `expected` | Passes when |
 |---|---|---|
 | `json_match@1` | `{"value": <object>}` | The whole answer is one JSON object equal to `value`. One code fence around it is allowed |
-| `number_match@2` | `{"value": "<decimal>", "tolerance": "<decimal>"}` | The number on the last `Answer:` line, read through LaTeX and Markdown, is within `tolerance` of `value` |
+| `number_match@3` | `{"value": "<decimal>", "tolerance": "<decimal>"}` | The number on the last `Answer:` line, read through LaTeX, Markdown and decoration before the marker, is within `tolerance` of `value` |
 | `text_match@1` | `{"accept": ["Tuesday", "on Tuesday"]}` | The whole answer, normalized, equals one accepted text, normalized |
 | `abstains@1` | `{}` | The whole answer, normalized, is `Not in the document` |
 | `format_rules@1` | `{"rules": [...]}` | Every rule holds |
@@ -372,7 +372,12 @@ and blockquote markers (`#`, `>`) at the start, one pair of math delimiters arou
 `### **Answer: 52.08**` all read as `Answer: 52.08`. The marker is still required: `\boxed{52.08}`
 alone fails, because a box can hold a step of the working. Version 1 failed every such line
 with `no line starting with Answer:`. A line that version 1 passed holds none of this markup and
-reads the same. After the colon there must be exactly one number. It may have a currency sign, a sign,
+reads the same. Decoration before the marker is ignored as well: characters that are neither
+letters nor digits, such as an emoji or a list bullet, so `✅ **Answer: 17.29**` and
+`- Answer: -5` read as `Answer: 17.29` and `Answer: -5`. Math delimiters, backslashes, braces,
+brackets and parentheses aren't decoration, and a letter or digit before the marker still fails:
+`Final Answer: 52.08` and `1. Answer: 52.08` do. Version 2 failed a decorated line with
+`no line starting with Answer:`, and every line it counted reads the same. After the colon there must be exactly one number. It may have a currency sign, a sign,
 correct thousands commas, and one `%` or unit word after it. Exponents, fractions and a second
 number all fail. The comparison runs in `Decimal` with enough digits that it never rounds.
 

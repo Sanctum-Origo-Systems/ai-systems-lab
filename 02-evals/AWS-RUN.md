@@ -411,7 +411,10 @@ code-graded questions, the 300 and their twins.
 - **fail**, exit 1: a real drop, or a `must_pass` question failed. Something differs that
   shouldn't, such as temperature not applied or answers cut off. Send it back with
   `run_info` of both runs.
-- **exit 2**, one line: the runs can't be compared. The line names the difference.
+- **exit 2**, one line: the runs can't be compared. The line names the difference. If it says a
+  question was graded by one scorer version in the baseline and another in the candidate, a
+  `git pull` brought a new scorer version and its rescored baseline: run E2.7's
+  `make -s eval-score ARGS="$RUN_VLLM"` again, then the gate. Scoring asks the model nothing.
 
 ## No judge here
 
