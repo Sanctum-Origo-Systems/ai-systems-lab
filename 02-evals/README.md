@@ -4,8 +4,9 @@ Repeatable tests of how good a model's answers are. The question this workstream
 did a change make the answers better or worse, or can't we tell?
 
 Status: in progress. Every step works and is tested as one chain, offline, against stage 01's
-real admission service in front of a scripted engine (`tests/test_end_to_end.py`). No run has
-been measured yet. Measured numbers go in [RESULTS.md](RESULTS.md), by hand.
+real admission service in front of a scripted engine (`tests/test_end_to_end.py`). The noise
+floor is measured and the first baseline set; no AI judge has been checked yet, so the open
+questions aren't graded. Measured numbers go in [RESULTS.md](RESULTS.md), by hand.
 
 ## Layout
 
@@ -801,6 +802,10 @@ the same with Langfuse never started.
 
 ## Experiments
 
-None has been run yet. Each will be a set of runs made with the steps in
-[Run it](#run-it), and its numbers will go into [RESULTS.md](RESULTS.md) by hand, with the run
-files they come from.
+Each is a set of runs made with the steps in [Run it](#run-it), and its numbers go into
+[RESULTS.md](RESULTS.md) by hand, with the run files they come from.
+
+- **The noise floor and the first baseline** (#249), done: the same setup asked the 800 `test`
+  questions four times. Across an engine restart 2 of 600 code-graded questions changed grade,
+  both word-count questions at their limit, and the noisy twins cost -0.3 points (-1.8 to
+  +1.1). Run A is the baseline.

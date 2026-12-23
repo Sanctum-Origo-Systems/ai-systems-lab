@@ -1,0 +1,2680 @@
+{
+  "schema": 1,
+  "info": {
+    "run_id": "20261222T222918Z-local-4090-qwen3.5-9b-bf16-dev",
+    "started_at": "2026-12-22T22:29:18Z",
+    "split": "dev",
+    "dataset_sha256": "ed20549f937725cc08691b707cea1304b24dabea84c26903446f7ad29fe1be80",
+    "model": "qwen3.5-9b",
+    "model_revision": "c202236235762e1c871ad0ccb60c8ee5ba337b9a",
+    "quantization": "bf16",
+    "engine": "vllm",
+    "engine_version": "0.31.0",
+    "sampling": {
+      "temperature": "0"
+    },
+    "samples": 1,
+    "commit": "558f236ad10c1de655819bd802bcd5fc18146ad4",
+    "settings": {
+      "backend": "vllm",
+      "concurrency": "4",
+      "engine-start": "1",
+      "gpu": "rtx-4090",
+      "where": "local"
+    }
+  },
+  "answers": [
+    {
+      "case_id": "extract-dev-001",
+      "sample": 0,
+      "status": "ok",
+      "text": "{\n  \"order_number\": \"ORD-74937\",\n  \"customer\": \"Cleo Fenwhistle\",\n  \"placed_on\": \"2025-05-01\",\n  \"total\": 68.27\n}",
+      "output_tokens": 60,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "extract-dev-001-noisy",
+      "sample": 0,
+      "status": "ok",
+      "text": "{\n  \"order_number\": \"ORD-74937\",\n  \"customer\": \"Cleo Fenwhistle\",\n  \"placed_on\": \"2025-05-01\",\n  \"total\": 68.27\n}",
+      "output_tokens": 60,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "extract-dev-002",
+      "sample": 0,
+      "status": "ok",
+      "text": "{\n  \"reference\": \"BK976363\",\n  \"guest\": \"Mira Larkhollow\",\n  \"check_in\": \"2025-02-07\",\n  \"check_out\": \"2025-02-10\",\n  \"adults\": 2\n}",
+      "output_tokens": 75,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "extract-dev-002-noisy",
+      "sample": 0,
+      "status": "ok",
+      "text": "{\n  \"reference\": \"BK976363\",\n  \"guest\": \"Mira Larkhollow\",\n  \"check_in\": \"2025-02-07\",\n  \"check_out\": \"2025-02-10\",\n  \"adults\": 2\n}",
+      "output_tokens": 75,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "extract-dev-003",
+      "sample": 0,
+      "status": "ok",
+      "text": "{\n  \"note_number\": \"DN-2674\",\n  \"recipient\": \"Ada Ambermoss\",\n  \"town\": \"Quillby\",\n  \"parcels\": 7,\n  \"weight_kg\": 37.6,\n  \"delivery_date\": \"2025-02-04\"\n}",
+      "output_tokens": 80,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "extract-dev-003-noisy",
+      "sample": 0,
+      "status": "ok",
+      "text": "{\n  \"note_number\": \"DN-2674\",\n  \"recipient\": \"Ada Ambermoss\",\n  \"town\": \"Quillby\",\n  \"parcels\": 7,\n  \"weight_kg\": 37.6,\n  \"delivery_date\": \"2025-02-04\"\n}",
+      "output_tokens": 80,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "extract-dev-004",
+      "sample": 0,
+      "status": "ok",
+      "text": "{\n  \"meeting_date\": \"2026-07-24\",\n  \"note_taker\": \"Pim Dunmerrow\",\n  \"present\": 6,\n  \"next_meeting\": \"2026-08-08\",\n  \"room\": \"A11\"\n}",
+      "output_tokens": 73,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "extract-dev-004-noisy",
+      "sample": 0,
+      "status": "ok",
+      "text": "{\n  \"meeting_date\": \"2026-07-24\",\n  \"note_taker\": \"Pim Dunmerrow\",\n  \"present\": 6,\n  \"next_meeting\": \"2026-08-08\",\n  \"room\": \"A11\"\n}",
+      "output_tokens": 73,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "extract-dev-005",
+      "sample": 0,
+      "status": "ok",
+      "text": "{\n  \"ticket\": \"RT-75640\",\n  \"technician\": \"Ines Dunmerrow\",\n  \"visit_date\": \"2026-02-12\",\n  \"part\": \"fan motor\",\n  \"total\": 230.65\n}",
+      "output_tokens": 70,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "extract-dev-005-noisy",
+      "sample": 0,
+      "status": "ok",
+      "text": "{\n  \"ticket\": \"RT-75640\",\n  \"technician\": \"Ines Dunmerrow\",\n  \"visit_date\": \"2026-02-12\",\n  \"part\": \"fan motor\",\n  \"total\": 230.65\n}",
+      "output_tokens": 70,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "extract-dev-006",
+      "sample": 0,
+      "status": "ok",
+      "text": "{\n  \"member_number\": \"M675457\",\n  \"title\": \"Notes on Penmarrow Pottery\",\n  \"due_date\": \"2026-12-27\",\n  \"days_late\": 13,\n  \"fine\": 1.3\n}",
+      "output_tokens": 71,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "extract-dev-006-noisy",
+      "sample": 0,
+      "status": "ok",
+      "text": "{\n  \"member_number\": \"M675457\",\n  \"title\": \"Notes on Penmarrow Pottery\",\n  \"due_date\": \"2026-12-27\",\n  \"days_late\": 13,\n  \"fine\": 1.3\n}",
+      "output_tokens": 71,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "extract-dev-007",
+      "sample": 0,
+      "status": "ok",
+      "text": "{\n  \"order_number\": \"ORD-61544\",\n  \"customer\": \"Dov Copperleigh\",\n  \"placed_on\": \"2026-06-18\",\n  \"total\": 67.3\n}",
+      "output_tokens": 58,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "extract-dev-007-noisy",
+      "sample": 0,
+      "status": "ok",
+      "text": "{\n  \"order_number\": \"ORD-61544\",\n  \"customer\": \"Dov Copperleigh\",\n  \"placed_on\": \"2026-06-18\",\n  \"total\": 67.3\n}",
+      "output_tokens": 58,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "extract-dev-008",
+      "sample": 0,
+      "status": "ok",
+      "text": "{\n  \"reference\": \"BK778592\",\n  \"guest\": \"Finn Copperleigh\",\n  \"check_in\": \"2025-10-11\",\n  \"check_out\": \"2025-10-13\",\n  \"adults\": 2\n}",
+      "output_tokens": 73,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "extract-dev-008-noisy",
+      "sample": 0,
+      "status": "ok",
+      "text": "{\n  \"reference\": \"BK778592\",\n  \"guest\": \"Finn Copperleigh\",\n  \"check_in\": \"2025-10-11\",\n  \"check_out\": \"2025-10-13\",\n  \"adults\": 2\n}",
+      "output_tokens": 73,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "extract-dev-009",
+      "sample": 0,
+      "status": "ok",
+      "text": "{\n  \"note_number\": \"DN-7626\",\n  \"recipient\": \"Lev Pennyfold\",\n  \"town\": \"Harrowmere\",\n  \"parcels\": 1,\n  \"weight_kg\": 20.1,\n  \"delivery_date\": \"2026-06-11\"\n}",
+      "output_tokens": 80,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "extract-dev-009-noisy",
+      "sample": 0,
+      "status": "ok",
+      "text": "{\n  \"note_number\": \"DN-7626\",\n  \"recipient\": \"Lev Pennyfold\",\n  \"town\": \"Harrowmere\",\n  \"parcels\": 1,\n  \"weight_kg\": 20.1,\n  \"delivery_date\": \"2026-06-11\"\n}",
+      "output_tokens": 80,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "extract-dev-010",
+      "sample": 0,
+      "status": "ok",
+      "text": "{\n  \"meeting_date\": \"2026-02-28\",\n  \"note_taker\": \"Nils Pennyfold\",\n  \"present\": 4,\n  \"next_meeting\": \"2026-03-16\",\n  \"room\": \"C20\"\n}",
+      "output_tokens": 72,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "extract-dev-010-noisy",
+      "sample": 0,
+      "status": "ok",
+      "text": "{\n  \"meeting_date\": \"2026-02-28\",\n  \"note_taker\": \"Nils Pennyfold\",\n  \"present\": 4,\n  \"next_meeting\": \"2026-03-16\",\n  \"room\": \"C20\"\n}",
+      "output_tokens": 72,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "extract-dev-011",
+      "sample": 0,
+      "status": "ok",
+      "text": "{\n  \"ticket\": \"RT-90275\",\n  \"technician\": \"Hugo Ambermoss\",\n  \"visit_date\": \"2025-04-09\",\n  \"part\": \"door seal\",\n  \"total\": 280.59\n}",
+      "output_tokens": 70,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "extract-dev-011-noisy",
+      "sample": 0,
+      "status": "ok",
+      "text": "{\n  \"ticket\": \"RT-90275\",\n  \"technician\": \"Hugo Ambermoss\",\n  \"visit_date\": \"2025-04-09\",\n  \"part\": \"door seal\",\n  \"total\": 280.59\n}",
+      "output_tokens": 70,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "extract-dev-012",
+      "sample": 0,
+      "status": "ok",
+      "text": "{\n  \"member_number\": \"M115267\",\n  \"title\": \"Moths of the Ostlebury Marshes\",\n  \"due_date\": \"2025-10-18\",\n  \"days_late\": 10,\n  \"fine\": 1.0\n}",
+      "output_tokens": 74,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "extract-dev-012-noisy",
+      "sample": 0,
+      "status": "ok",
+      "text": "{\n  \"member_number\": \"M115267\",\n  \"title\": \"Moths of the Ostlebury Marshes\",\n  \"due_date\": \"2025-10-18\",\n  \"days_late\": 10,\n  \"fine\": 1.0\n}",
+      "output_tokens": 74,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "extract-dev-013",
+      "sample": 0,
+      "status": "ok",
+      "text": "{\n  \"order_number\": \"ORD-19111\",\n  \"customer\": \"Finn Gorsebrook\",\n  \"placed_on\": \"2025-10-25\",\n  \"total\": 97.97\n}",
+      "output_tokens": 60,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "extract-dev-013-noisy",
+      "sample": 0,
+      "status": "ok",
+      "text": "{\n  \"order_number\": \"ORD-19111\",\n  \"customer\": \"Finn Gorsebrook\",\n  \"placed_on\": \"2025-10-25\",\n  \"total\": 97.97\n}",
+      "output_tokens": 60,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "extract-dev-014",
+      "sample": 0,
+      "status": "ok",
+      "text": "{\n  \"reference\": \"BK836756\",\n  \"guest\": \"Kaia Marrowby\",\n  \"check_in\": \"2025-05-18\",\n  \"check_out\": \"2025-05-22\",\n  \"adults\": 3\n}",
+      "output_tokens": 74,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "extract-dev-014-noisy",
+      "sample": 0,
+      "status": "ok",
+      "text": "{\n  \"reference\": \"BK836756\",\n  \"guest\": \"Kaia Marrowby\",\n  \"check_in\": \"2025-05-18\",\n  \"check_out\": \"2025-05-22\",\n  \"adults\": 3\n}",
+      "output_tokens": 74,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "extract-dev-015",
+      "sample": 0,
+      "status": "ok",
+      "text": "{\n  \"note_number\": \"DN-7896\",\n  \"recipient\": \"Ines Brindlecombe\",\n  \"town\": \"Fennick Cross\",\n  \"parcels\": 1,\n  \"weight_kg\": 12.0,\n  \"delivery_date\": \"2025-01-23\"\n}",
+      "output_tokens": 82,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "extract-dev-015-noisy",
+      "sample": 0,
+      "status": "ok",
+      "text": "{\n  \"note_number\": \"DN-7896\",\n  \"recipient\": \"Ines Brindlecombe\",\n  \"town\": \"Fennick Cross\",\n  \"parcels\": 1,\n  \"weight_kg\": 12.0,\n  \"delivery_date\": \"2025-01-23\"\n}",
+      "output_tokens": 82,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "extract-dev-016",
+      "sample": 0,
+      "status": "ok",
+      "text": "{\n  \"meeting_date\": \"2026-07-12\",\n  \"note_taker\": \"Finn Nettlefold\",\n  \"present\": 3,\n  \"next_meeting\": \"2026-07-28\",\n  \"room\": \"B19\"\n}",
+      "output_tokens": 73,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "extract-dev-016-noisy",
+      "sample": 0,
+      "status": "ok",
+      "text": "{\n  \"meeting_date\": \"2026-07-12\",\n  \"note_taker\": \"Finn Nettlefold\",\n  \"present\": 3,\n  \"next_meeting\": \"2026-07-28\",\n  \"room\": \"B19\"\n}",
+      "output_tokens": 73,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "extract-dev-017",
+      "sample": 0,
+      "status": "ok",
+      "text": "{\n  \"ticket\": \"RT-52106\",\n  \"technician\": \"Ada Fenwhistle\",\n  \"visit_date\": \"2025-03-15\",\n  \"part\": \"heating element\",\n  \"total\": 223.34\n}",
+      "output_tokens": 70,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "extract-dev-017-noisy",
+      "sample": 0,
+      "status": "ok",
+      "text": "{\n  \"ticket\": \"RT-52106\",\n  \"technician\": \"Ada Fenwhistle\",\n  \"visit_date\": \"2025-03-15\",\n  \"part\": \"heating element\",\n  \"total\": 223.34\n}",
+      "output_tokens": 70,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "extract-dev-018",
+      "sample": 0,
+      "status": "ok",
+      "text": "{\n  \"member_number\": \"M991841\",\n  \"title\": \"The Lantern Keeper of Vellmoor\",\n  \"due_date\": \"2026-10-02\",\n  \"days_late\": 8,\n  \"fine\": 2.0\n}",
+      "output_tokens": 71,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "extract-dev-018-noisy",
+      "sample": 0,
+      "status": "ok",
+      "text": "{\n  \"member_number\": \"M991841\",\n  \"title\": \"The Lantern Keeper of Vellmoor\",\n  \"due_date\": \"2026-10-02\",\n  \"days_late\": 8,\n  \"fine\": 2.0\n}",
+      "output_tokens": 71,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "extract-dev-019",
+      "sample": 0,
+      "status": "ok",
+      "text": "{\n  \"order_number\": \"ORD-55472\",\n  \"customer\": \"Bram Larkhollow\",\n  \"placed_on\": \"2025-07-25\",\n  \"total\": 150.05\n}",
+      "output_tokens": 62,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "extract-dev-019-noisy",
+      "sample": 0,
+      "status": "ok",
+      "text": "{\n  \"order_number\": \"ORD-55472\",\n  \"customer\": \"Bram Larkhollow\",\n  \"placed_on\": \"2025-07-25\",\n  \"total\": 150.05\n}",
+      "output_tokens": 62,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "extract-dev-020",
+      "sample": 0,
+      "status": "ok",
+      "text": "{\n  \"reference\": \"BK798307\",\n  \"guest\": \"Mira Fenwhistle\",\n  \"check_in\": \"2026-06-18\",\n  \"check_out\": \"2026-06-23\",\n  \"adults\": 4\n}",
+      "output_tokens": 74,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "extract-dev-020-noisy",
+      "sample": 0,
+      "status": "ok",
+      "text": "{\n  \"reference\": \"BK798307\",\n  \"guest\": \"Mira Fenwhistle\",\n  \"check_in\": \"2026-06-18\",\n  \"check_out\": \"2026-06-23\",\n  \"adults\": 4\n}",
+      "output_tokens": 74,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "format-dev-001",
+      "sample": 0,
+      "status": "ok",
+      "text": "- Wrap yourself in a thick, insulated blanket or sleeping bag.\n- Drink a warm, non-alcoholic beverage like herbal tea or hot chocolate.\n- Move to a room with better insulation or use a space heater safely.",
+      "output_tokens": 47,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "format-dev-001-noisy",
+      "sample": 0,
+      "status": "ok",
+      "text": "- Wear multiple layers of clothing to trap body heat effectively.\n- Use a warm blanket or sleeping bag to insulate against the cold air.\n- Drink a hot beverage like tea or soup to warm your body from the inside.",
+      "output_tokens": 48,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "format-dev-002",
+      "sample": 0,
+      "status": "ok",
+      "text": "Gentle breeze spins the windmill's blades, painting a rhythmic dance against the bright blue sky.",
+      "output_tokens": 23,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "format-dev-002-noisy",
+      "sample": 0,
+      "status": "ok",
+      "text": "The windmill spins lazily on the breezy day, its blades dancing gently in the warm, golden air.",
+      "output_tokens": 24,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "format-dev-003",
+      "sample": 0,
+      "status": "ok",
+      "text": "People keep diaries to record their daily thoughts, feelings, and experiences. This practice helps them process emotions, track personal growth over time, and preserve memories for future reflection or nostalgia.",
+      "output_tokens": 38,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "format-dev-003-noisy",
+      "sample": 0,
+      "status": "ok",
+      "text": "People keep diaries to record their daily thoughts, track personal growth, and process complex emotions. This private practice helps individuals organize their minds, reduce stress, and preserve valuable memories for future reflection and self-discovery.",
+      "output_tokens": 44,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "format-dev-004",
+      "sample": 0,
+      "status": "ok",
+      "text": "Hey! My goldfish needs food while I am away. Could you please feed him twice daily? Thanks so much for your help with this task.",
+      "output_tokens": 31,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "format-dev-004-noisy",
+      "sample": 0,
+      "status": "ok",
+      "text": "Hey! Please feed my goldfish while I am away. It needs fresh water too. Thanks so much for helping me out with this task.",
+      "output_tokens": 30,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "format-dev-005",
+      "sample": 0,
+      "status": "ok",
+      "text": "Stepping inside the old bookshop feels like crossing a threshold into a forgotten century. The air is thick and still, carrying the distinct, earthy scent of decaying paper and vanilla. Sunlight filters through high, grimy windows, illuminating swirling clouds of **dust** that dance in the quiet atmosphere like tiny, suspended stars. Shelves made of dark, polished wood stretch from floor to ceiling, groaning under the weight of leather-bound classics, tattered encyclopedias, and forgotten manuscripts. The floorboards creak softly underfoot, a rhythmic accompaniment to the silence, while the occasional rustle of a turning page breaks the hush, inviting the visitor to lose themselves in stories waiting to be rediscovered.",
+      "output_tokens": 153,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "format-dev-005-noisy",
+      "sample": 0,
+      "status": "ok",
+      "text": "The old bookshop stood tucked away in a narrow alley, its windows fogged with age and framed by peeling yellow paint. Inside, the air was thick and heavy, smelling of vanilla, decaying paper, and the distinct, dry scent of **dust** that settled on every surface. Shelves stretched from floor to ceiling, crammed with leather-bound classics, tattered paperbacks, and forgotten encyclopedias, creating a labyrinth of knowledge where the light barely penetrated. The floorboards creaked underfoot, echoing the soft rustle of turning pages, while the silence felt less like an absence of sound and more like a living thing, waiting for a curious soul to disturb it.",
+      "output_tokens": 144,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "format-dev-006",
+      "sample": 0,
+      "status": "ok",
+      "text": "Sunlight warms the grass as laughter fills the air. Crisp sandwiches, cold lemonade, and sweet berries await on the checkered blanket under a vast blue sky.",
+      "output_tokens": 36,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "format-dev-006-noisy",
+      "sample": 0,
+      "status": "ok",
+      "text": "Sunlight warms the grass as laughter fills the air. Crisp sandwiches, cool lemonade, and sweet berries await on the checkered blanket under a vast blue sky.",
+      "output_tokens": 36,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "format-dev-007",
+      "sample": 0,
+      "status": "ok",
+      "text": "happy birthday to our wonderful neighbour! hope you have a fantastic day filled with joy and laughter.",
+      "output_tokens": 20,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "format-dev-007-noisy",
+      "sample": 0,
+      "status": "ok",
+      "text": "happy birthday to our wonderful neighbour! hope your day is filled with joy, laughter, and all the things you love. wishing you a fantastic year ahead.",
+      "output_tokens": 32,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "format-dev-008",
+      "sample": 0,
+      "status": "ok",
+      "text": "WET FLOOR. SLIPPERY. WATCH YOUR STEP.",
+      "output_tokens": 15,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "format-dev-008-noisy",
+      "sample": 0,
+      "status": "ok",
+      "text": "WET FLOOR. SLIPPERY. WATCH YOUR STEP.",
+      "output_tokens": 15,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "format-dev-009",
+      "sample": 0,
+      "status": "ok",
+      "text": "a flicker dances in the quiet room\nthe wax begins to melt and bloom\na warm light chases off the dark\nuntil the final wick is sparked",
+      "output_tokens": 34,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "format-dev-009-noisy",
+      "sample": 0,
+      "status": "ok",
+      "text": "a flicker dances in the quiet room\nthe wax begins to melt and bloom\na gentle warmth against the cold\nuntil the flame is softly told",
+      "output_tokens": 31,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "format-dev-010",
+      "sample": 0,
+      "status": "ok",
+      "text": "- Pack a reliable sleeping bag and comfortable ground pad to ensure a warm night's rest.\n- Bring a detailed map and compass, as digital devices may fail without signal.\n- Prepare a well-stocked first aid kit before you leave home.\n- Always check the weather forecast and inform someone of your planned route.",
+      "output_tokens": 66,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "format-dev-010-noisy",
+      "sample": 0,
+      "status": "ok",
+      "text": "- Pack a reliable sleeping bag and comfortable pad to ensure you stay warm and dry on the ground.\n- Bring a detailed map and compass, as GPS signals can be unreliable in remote forest areas.\n- Prepare a well-stocked first aid kit before you leave home to handle any minor injuries immediately.\n- Always leave no trace by packing out all your trash and respecting the natural environment around you.",
+      "output_tokens": 82,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "format-dev-011",
+      "sample": 0,
+      "status": "ok",
+      "text": "A narrow stone path winds silently through the thick, swirling mist that clings to the cold mountain slopes.",
+      "output_tokens": 22,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "format-dev-011-noisy",
+      "sample": 0,
+      "status": "ok",
+      "text": "A narrow stone trail winds upward through thick gray fog that clings to the cold rocks and damp moss.",
+      "output_tokens": 22,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "format-dev-012",
+      "sample": 0,
+      "status": "ok",
+      "text": "Golden Crumb Bakery",
+      "output_tokens": 5,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "format-dev-012-noisy",
+      "sample": 0,
+      "status": "ok",
+      "text": "Golden Crumb Bakery",
+      "output_tokens": 5,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "format-dev-013",
+      "sample": 0,
+      "status": "ok",
+      "text": "- fill a basin with cold water and wool detergent.\n- gently submerge the jumper and squeeze without wringing.\n- roll in a towel to dry before laying flat.",
+      "output_tokens": 37,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "format-dev-013-noisy",
+      "sample": 0,
+      "status": "ok",
+      "text": "- turn the jumper inside out before washing.\n- use cold water and a gentle wool cycle.\n- lay flat to dry to keep its shape.",
+      "output_tokens": 32,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "format-dev-014",
+      "sample": 0,
+      "status": "ok",
+      "text": "Colorful kites dance against the blue sky as children hold their string tight.\nThe festival fills the air with laughter and the gentle rustle of fabric in the wind.",
+      "output_tokens": 36,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "format-dev-014-noisy",
+      "sample": 0,
+      "status": "ok",
+      "text": "The sky transforms into a vibrant tapestry as hundreds of colorful kites dance in the wind, their taut strings connecting the earth to the clouds.\nLaughter fills the air as families compete to see whose creation soars highest above the bustling crowd.",
+      "output_tokens": 52,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "format-dev-015",
+      "sample": 0,
+      "status": "ok",
+      "text": "PLEASE RETURN LOST ITEMS TO THIS BOX\nTHANK YOU FOR YOUR KINDNESS",
+      "output_tokens": 17,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "format-dev-015-noisy",
+      "sample": 0,
+      "status": "ok",
+      "text": "PLEASE RETURN LOST ITEMS TO THIS BOX\nTHANK YOU FOR YOUR KINDNESS",
+      "output_tokens": 17,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "grounded-dev-001",
+      "sample": 0,
+      "status": "ok",
+      "text": "$3.20",
+      "output_tokens": 6,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "grounded-dev-001-noisy",
+      "sample": 0,
+      "status": "ok",
+      "text": "$3.20",
+      "output_tokens": 6,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "grounded-dev-002",
+      "sample": 0,
+      "status": "ok",
+      "text": "Pellingrove Old Granary",
+      "output_tokens": 7,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "grounded-dev-002-noisy",
+      "sample": 0,
+      "status": "ok",
+      "text": "Pellingrove Old Granary",
+      "output_tokens": 7,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "grounded-dev-003",
+      "sample": 0,
+      "status": "ok",
+      "text": "3",
+      "output_tokens": 2,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "grounded-dev-003-noisy",
+      "sample": 0,
+      "status": "ok",
+      "text": "3",
+      "output_tokens": 2,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "grounded-dev-004",
+      "sample": 0,
+      "status": "ok",
+      "text": "23",
+      "output_tokens": 3,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "grounded-dev-004-noisy",
+      "sample": 0,
+      "status": "ok",
+      "text": "23",
+      "output_tokens": 3,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "grounded-dev-005",
+      "sample": 0,
+      "status": "ok",
+      "text": "$2.20",
+      "output_tokens": 6,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "grounded-dev-005-noisy",
+      "sample": 0,
+      "status": "ok",
+      "text": "$2.20",
+      "output_tokens": 6,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "grounded-dev-006",
+      "sample": 0,
+      "status": "ok",
+      "text": "8",
+      "output_tokens": 2,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "grounded-dev-006-noisy",
+      "sample": 0,
+      "status": "ok",
+      "text": "8",
+      "output_tokens": 2,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "grounded-dev-007",
+      "sample": 0,
+      "status": "ok",
+      "text": "Odile Bramblecott",
+      "output_tokens": 6,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "grounded-dev-007-noisy",
+      "sample": 0,
+      "status": "ok",
+      "text": "Odile Bramblecott",
+      "output_tokens": 6,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "grounded-dev-008",
+      "sample": 0,
+      "status": "ok",
+      "text": "10",
+      "output_tokens": 3,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "grounded-dev-008-noisy",
+      "sample": 0,
+      "status": "ok",
+      "text": "10",
+      "output_tokens": 3,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "grounded-dev-009",
+      "sample": 0,
+      "status": "ok",
+      "text": "20:15",
+      "output_tokens": 6,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "grounded-dev-009-noisy",
+      "sample": 0,
+      "status": "ok",
+      "text": "20:15",
+      "output_tokens": 6,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "grounded-dev-010",
+      "sample": 0,
+      "status": "ok",
+      "text": "100",
+      "output_tokens": 4,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "grounded-dev-010-noisy",
+      "sample": 0,
+      "status": "ok",
+      "text": "100",
+      "output_tokens": 4,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "grounded-dev-011",
+      "sample": 0,
+      "status": "ok",
+      "text": "14",
+      "output_tokens": 3,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "grounded-dev-011-noisy",
+      "sample": 0,
+      "status": "ok",
+      "text": "14",
+      "output_tokens": 3,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "grounded-dev-012",
+      "sample": 0,
+      "status": "ok",
+      "text": "2 miles",
+      "output_tokens": 3,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "grounded-dev-012-noisy",
+      "sample": 0,
+      "status": "ok",
+      "text": "2",
+      "output_tokens": 2,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "math-dev-001",
+      "sample": 0,
+      "status": "ok",
+      "text": "To find out how much Elsa pays, we need to calculate the total cost of the items first and then apply the discount.\n\n**Step 1: Calculate the cost of the notebooks.**\nElsa buys 2 notebooks at €14.10 each.\n$$2 \\times 14.10 = 28.20$$\nThe cost for the notebooks is €28.20.\n\n**Step 2: Calculate the subtotal before the discount.**\nAdd the cost of the notebooks to the cost of the tea towel (€13.00).\n$$28.20 + 13.00 = 41.20$$\nThe total bill before the discount is €41.20.\n\n**Step 3: Calculate the discount amount.**\nThe loyalty card gives a 25% discount on the whole bill.\n$$41.20 \\times 0.25 = 10.30$$\nThe discount amount is €10.30.\n\n**Step 4: Calculate the final price.**\nSubtract the discount from the subtotal.\n$$41.20 - 10.30 = 30.90$$\n\nAlternatively, you can calculate 75% of the total directly:\n$$41.20 \\times 0.75 = 30.90$$\n\nElsa pays €30.90.\n\nAnswer: 30.90",
+      "output_tokens": 320,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "math-dev-001-noisy",
+      "sample": 0,
+      "status": "ok",
+      "text": "Here is the step-by-step calculation to determine how much Elsa pays:\n\n**Step 1: Calculate the cost of the notebooks.**\nElsa buys 2 notebooks at €14.10 each.\n$$2 \\times 14.10 = 28.20$$\nThe cost for the notebooks is €28.20.\n\n**Step 2: Calculate the total cost before the discount.**\nAdd the cost of the notebooks to the cost of the tea towel (€13.00).\n$$28.20 + 13.00 = 41.20$$\nThe total bill before the discount is €41.20.\n\n**Step 3: Calculate the discount amount.**\nElsa has a loyalty card that gives a 25% discount on the whole bill.\n$$41.20 \\times 0.25 = 10.30$$\nThe discount amount is €10.30.\n\n**Step 4: Calculate the final price.**\nSubtract the discount from the total bill.\n$$41.20 - 10.30 = 30.90$$\n\nAlternatively, you can calculate 75% of the total directly ($100\\% - 25\\% = 75\\%$):\n$$41.20 \\times 0.75 = 30.90$$\n\nAnswer: 30.90",
+      "output_tokens": 323,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "math-dev-002",
+      "sample": 0,
+      "status": "ok",
+      "text": "To find the total time for the trip, we need to calculate the driving time for each leg of the journey and add the stop time.\n\n**Step 1: Calculate the time for the first leg (Quillby to Vellmoor)**\n*   Distance: $50 \\text{ km}$\n*   Speed: $40 \\text{ km/h}$\n*   Time formula: $\\text{Time} = \\frac{\\text{Distance}}{\\text{Speed}}$\n*   Calculation: $t_1 = \\frac{50}{40} = 1.25 \\text{ hours}$\n\n**Step 2: Convert the first leg's time to minutes**\n*   Since there are 60 minutes in an hour:\n*   $1.25 \\text{ hours} \\times 60 \\text{ minutes/hour} = 75 \\text{ minutes}$\n\n**Step 3: Identify the stop time**\n*   The problem states Mira stops for $10 \\text{ minutes}$.\n*   $t_{\\text{stop}} = 10 \\text{ minutes}$\n\n**Step 4: Calculate the time for the second leg (Vellmoor to Calvet Down)**\n*   Distance: $90 \\text{ km}$\n*   Speed: $72 \\text{ km/h}$\n*   Calculation: $t_2 = \\frac{90}{72}$\n*   Simplifying the fraction: $\\frac{90}{72} = \\frac{5}{4} = 1.25 \\text{ hours}$\n\n**Step 5: Convert the second leg's time to minutes**\n*   $1.25 \\text{ hours} \\times 60 \\text{ minutes/hour} = 75 \\text{ minutes}$\n\n**Step 6: Calculate the total trip time**\n*   Total Time = (Time Leg 1) + (Stop Time) + (Time Leg 2)\n*   Total Time = $75 \\text{ minutes} + 10 \\text{ minutes} + 75 \\text{ minutes}$\n*   Total Time = $160 \\text{ minutes}$\n\n(Note: The fuel tank capacity of 63 litres is extra information not needed to calculate the time.)\n\nAnswer: 160",
+      "output_tokens": 512,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "math-dev-002-noisy",
+      "sample": 0,
+      "status": "ok",
+      "text": "To find the total time for the trip, we need to calculate the driving time for each leg of the journey and add the stop time.\n\n**Step 1: Calculate the time for the first leg (Quillby to Vellmoor)**\n*   Distance: $50 \\text{ km}$\n*   Speed: $40 \\text{ km/h}$\n*   Time formula: $\\text{Time} = \\frac{\\text{Distance}}{\\text{Speed}}$\n*   Time = $\\frac{50}{40} = 1.25 \\text{ hours}$\n*   Convert to minutes: $1.25 \\times 60 = 75 \\text{ minutes}$\n\n**Step 2: Identify the stop time**\n*   Stop duration: $10 \\text{ minutes}$\n\n**Step 3: Calculate the time for the second leg (Vellmoor to Calvet Down)**\n*   Distance: $90 \\text{ km}$\n*   Speed: $72 \\text{ km/h}$\n*   Time = $\\frac{90}{72}$\n*   Simplify the fraction: $\\frac{90}{72} = \\frac{5}{4} = 1.25 \\text{ hours}$\n*   Convert to minutes: $1.25 \\times 60 = 75 \\text{ minutes}$\n\n**Step 4: Calculate the total time**\n*   Total Time = (Time Leg 1) + (Stop Time) + (Time Leg 2)\n*   Total Time = $75 \\text{ minutes} + 10 \\text{ minutes} + 75 \\text{ minutes}$\n*   Total Time = $160 \\text{ minutes}$\n\nAnswer: 160",
+      "output_tokens": 395,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "math-dev-003",
+      "sample": 0,
+      "status": "ok",
+      "text": "To find out how much more flour Ines needs, we first need to determine the amount of flour required per bread roll and then calculate the total amount needed for 8 rolls.\n\n**Step 1: Calculate the amount of flour needed for one bread roll.**\nThe recipe states that 6 bread rolls require 120 g of flour.\n$$ \\text{Flour per roll} = \\frac{120 \\text{ g}}{6} = 20 \\text{ g} $$\nSo, each bread roll requires 20 g of flour.\n\n**Step 2: Calculate the total flour needed for 8 bread rolls.**\nInes wants to make 8 rolls.\n$$ \\text{Total flour needed} = 8 \\text{ rolls} \\times 20 \\text{ g/roll} = 160 \\text{ g} $$\n\n**Step 3: Calculate how much more flour Ines needs to buy.**\nInes already has 10 g of flour in her cupboard. We subtract this from the total amount needed.\n$$ \\text{Flour to buy} = \\text{Total flour needed} - \\text{Flour already have} $$\n$$ \\text{Flour to buy} = 160 \\text{ g} - 10 \\text{ g} = 150 \\text{ g} $$\n\nAnswer: 150",
+      "output_tokens": 304,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "math-dev-003-noisy",
+      "sample": 0,
+      "status": "ok",
+      "text": "To find out how much more flour Ines needs to buy, we need to determine the total amount of flour required for 8 rolls and then subtract the amount she already has.\n\n**Step 1: Calculate the amount of flour needed for one bread roll.**\nThe recipe states that 6 rolls require 120 g of flour.\n$$ \\text{Flour per roll} = \\frac{120 \\text{ g}}{6} = 20 \\text{ g} $$\n\n**Step 2: Calculate the total flour needed for 8 bread rolls.**\nSince each roll requires 20 g of flour, for 8 rolls:\n$$ \\text{Total flour needed} = 20 \\text{ g/roll} \\times 8 \\text{ rolls} = 160 \\text{ g} $$\n\n**Step 3: Calculate the additional flour needed.**\nInes already has 10 g of flour in her cupboard. We subtract this from the total required amount:\n$$ \\text{Flour to buy} = \\text{Total needed} - \\text{Flour on hand} $$\n$$ \\text{Flour to buy} = 160 \\text{ g} - 10 \\text{ g} = 150 \\text{ g} $$\n\nAnswer: 150",
+      "output_tokens": 290,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "math-dev-004",
+      "sample": 0,
+      "status": "ok",
+      "text": "To find the number of tea boxes in the storeroom after the delivery, we will break the problem down into steps:\n\n**Step 1: Calculate the total number of boxes sold over the 6 days.**\nThe market sells 21 boxes per day for 6 days.\n$$21 \\text{ boxes/day} \\times 6 \\text{ days} = 126 \\text{ boxes sold}$$\n\n**Step 2: Calculate the number of boxes remaining after the sales.**\nStart with the initial amount and subtract the sold amount.\nInitial boxes: 321\nBoxes sold: 126\n$$321 - 126 = 195 \\text{ boxes remaining}$$\n\n**Step 3: Calculate the number of boxes added by the delivery.**\nThe delivery consists of 2 crates, and each crate contains 36 boxes.\n$$2 \\text{ crates} \\times 36 \\text{ boxes/crate} = 72 \\text{ boxes delivered}$$\n\n**Step 4: Calculate the final total number of boxes.**\nAdd the remaining boxes to the newly delivered boxes.\n$$195 \\text{ (remaining)} + 72 \\text{ (delivered)} = 267 \\text{ boxes}$$\n\n*Note: The problem mentions the storeroom has space for 1150 boxes. Since $267 < 1150$, the entire delivery fits, and no boxes are left outside.*\n\nAnswer: 267",
+      "output_tokens": 332,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "math-dev-004-noisy",
+      "sample": 0,
+      "status": "ok",
+      "text": "Here is the step-by-step calculation to determine the number of tea boxes in the storeroom:\n\n1.  **Calculate the total boxes sold:**\n    The store sells 21 boxes a day for 6 days.\n    $21 \\text{ boxes/day} \\times 6 \\text{ days} = 126 \\text{ boxes sold}$.\n\n2.  **Calculate the remaining boxes after sales:**\n    Start with 321 boxes and subtract the sold boxes.\n    $321 - 126 = 195 \\text{ boxes remaining}$.\n\n3.  **Calculate the number of boxes in the delivery:**\n    The delivery consists of 2 crates, with 36 boxes in each crate.\n    $2 \\text{ crates} \\times 36 \\text{ boxes/crate} = 72 \\text{ boxes delivered}$.\n\n4.  **Calculate the final total in the storeroom:**\n    Add the remaining boxes to the newly delivered boxes.\n    $195 + 72 = 267 \\text{ boxes}$.\n\n    *(Note: The shelf space limit of 1150 boxes is greater than 267, so all boxes fit, and no boxes are removed due to lack of space.)*\n\nAnswer: 267",
+      "output_tokens": 291,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "math-dev-005",
+      "sample": 0,
+      "status": "ok",
+      "text": "Here is the step-by-step calculation to determine how much each friend pays:\n\n**Step 1: Calculate the total bill before the tip.**\nFirst, add the cost of the food and the cost of the drinks.\n$$ \\text{Food} = €34.40 $$\n$$ \\text{Drinks} = €50.60 $$\n$$ \\text{Subtotal} = 34.40 + 50.60 = €85.00 $$\n\n**Step 2: Calculate the tip amount.**\nThe friends add a 20% tip to the whole bill.\n$$ \\text{Tip} = \\text{Subtotal} \\times 0.20 $$\n$$ \\text{Tip} = 85.00 \\times 0.20 = €17.00 $$\n\n**Step 3: Calculate the total amount to be paid.**\nAdd the tip to the subtotal.\n$$ \\text{Total Bill} = \\text{Subtotal} + \\text{Tip} $$\n$$ \\text{Total Bill} = 85.00 + 17.00 = €102.00 $$\n\n**Step 4: Calculate the share per friend.**\nThere are 6 friends splitting the bill evenly.\n$$ \\text{Share per person} = \\frac{\\text{Total Bill}}{6} $$\n$$ \\text{Share per person} = \\frac{102.00}{6} = €17.00 $$\n\n(Note: The 13-minute walk from the station is extra information and does not affect the calculation of the bill.)\n\nAnswer: 17",
+      "output_tokens": 365,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "math-dev-005-noisy",
+      "sample": 0,
+      "status": "ok",
+      "text": "To find out how much each friend pays, we need to calculate the total bill including the tip and then divide that amount by the number of friends.\n\n**Step 1: Calculate the subtotal of the bill.**\nAdd the cost of the food and the cost of the drinks.\n$$34.40 + 50.60 = 85.00$$\nThe subtotal is €85.00.\n\n**Step 2: Calculate the tip amount.**\nThe tip is 20% of the total bill.\n$$85.00 \\times 0.20 = 17.00$$\nThe tip is €17.00.\n\n**Step 3: Calculate the total amount to be paid.**\nAdd the subtotal and the tip together.\n$$85.00 + 17.00 = 102.00$$\nThe total bill is €102.00.\n\n**Step 4: Calculate the share per friend.**\nDivide the total bill by the number of friends (6).\n$$102.00 / 6 = 17.00$$\nEach friend pays €17.00.\n\nAnswer: 17",
+      "output_tokens": 269,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "math-dev-006",
+      "sample": 0,
+      "status": "ok",
+      "text": "To find the area of the floor that needs to be covered with cork tiles, we need to calculate the total area of the hallway floor and subtract the area occupied by the built-in cupboard.\n\n**Step 1: Calculate the total area of the hallway floor.**\nThe hallway is a rectangle with a length of $7 \\text{ m}$ and a width of $4.3 \\text{ m}$.\nThe formula for the area of a rectangle is:\n$$ \\text{Area} = \\text{length} \\times \\text{width} $$\n$$ \\text{Total Area} = 7 \\times 4.3 $$\n$$ \\text{Total Area} = 30.1 \\text{ m}^2 $$\n\n**Step 2: Calculate the area of the built-in cupboard.**\nThe cupboard occupies a rectangular section of the floor with dimensions $1.9 \\text{ m}$ by $0.6 \\text{ m}$.\n$$ \\text{Cupboard Area} = 1.9 \\times 0.6 $$\n$$ \\text{Cupboard Area} = 1.14 \\text{ m}^2 $$\n\n**Step 3: Calculate the area requiring tiles.**\nSubtract the area of the cupboard from the total floor area.\n$$ \\text{Tile Area} = \\text{Total Area} - \\text{Cupboard Area} $$\n$$ \\text{Tile Area} = 30.1 - 1.14 $$\n$$ \\text{Tile Area} = 28.96 \\text{ m}^2 $$\n\nNote: The height of the ceiling ($2.8 \\text{ m}$) is not needed for this calculation as we are only dealing with floor areas.\n\nAnswer: 28.96",
+      "output_tokens": 387,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "math-dev-006-noisy",
+      "sample": 0,
+      "status": "ok",
+      "text": "To find the area of the floor that needs to be covered with cork tiles, we need to calculate the total area of the hallway floor and subtract the area occupied by the built-in cupboard.\n\n**Step 1: Calculate the total area of the hallway floor.**\nThe hallway is a rectangle with a length of $7 \\text{ m}$ and a width of $4.3 \\text{ m}$.\n$$ \\text{Total Area} = \\text{length} \\times \\text{width} $$\n$$ \\text{Total Area} = 7 \\times 4.3 $$\n$$ \\text{Total Area} = 30.1 \\text{ m}^2 $$\n\n**Step 2: Calculate the area of the cupboard.**\nThe cupboard occupies a rectangular section of the floor with dimensions $1.9 \\text{ m}$ by $0.6 \\text{ m}$.\n$$ \\text{Cupboard Area} = \\text{length} \\times \\text{width} $$\n$$ \\text{Cupboard Area} = 1.9 \\times 0.6 $$\n$$ \\text{Cupboard Area} = 1.14 \\text{ m}^2 $$\n\n**Step 3: Calculate the area requiring tiles.**\nSubtract the cupboard area from the total floor area.\n$$ \\text{Tile Area} = \\text{Total Area} - \\text{Cupboard Area} $$\n$$ \\text{Tile Area} = 30.1 - 1.14 $$\n$$ \\text{Tile Area} = 28.96 \\text{ m}^2 $$\n\n(Note: The ceiling height of $2.8 \\text{ m}$ is extra information not needed for calculating the floor area.)\n\nAnswer: 28.96",
+      "output_tokens": 391,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "math-dev-007",
+      "sample": 0,
+      "status": "ok",
+      "text": "To find out how much Lev pays, we need to calculate the total cost of the items first and then apply the discount.\n\n**Step 1: Calculate the cost of the flower pots.**\nLev buys 2 flower pots at €5.60 each.\n$$2 \\times 5.60 = 11.20$$\nThe cost for the flower pots is €11.20.\n\n**Step 2: Calculate the subtotal before the discount.**\nAdd the cost of the flower pots to the cost of the mug (€14.80).\n$$11.20 + 14.80 = 26.00$$\nThe total bill before the discount is €26.00.\n\n**Step 3: Calculate the discount amount.**\nThe loyalty card gives a 25% discount on the whole bill.\n$$26.00 \\times 0.25 = 6.50$$\nThe discount amount is €6.50.\n\n**Step 4: Calculate the final price.**\nSubtract the discount from the subtotal.\n$$26.00 - 6.50 = 19.50$$\nAlternatively, you can calculate 75% of the total bill directly:\n$$26.00 \\times 0.75 = 19.50$$\n\nLev pays €19.50.\n\nAnswer: 19.50",
+      "output_tokens": 319,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "math-dev-007-noisy",
+      "sample": 0,
+      "status": "ok",
+      "text": "Here is the step-by-step calculation to determine how much Lev pays:\n\n**Step 1: Calculate the cost of the flower pots.**\nLev buys 2 flower pots at €5.60 each.\n$$2 \\times 5.60 = 11.20$$\nThe cost for the pots is €11.20.\n\n**Step 2: Calculate the subtotal before the discount.**\nAdd the cost of the flower pots to the cost of the mug (€14.80).\n$$11.20 + 14.80 = 26.00$$\nThe total bill before the discount is €26.00.\n\n**Step 3: Calculate the discount amount.**\nThe loyalty card gives a 25% discount on the whole bill.\n$$26.00 \\times 0.25 = 6.50$$\nThe discount amount is €6.50.\n\n**Step 4: Calculate the final price.**\nSubtract the discount from the subtotal.\n$$26.00 - 6.50 = 19.50$$\n\nAnswer: 19.50",
+      "output_tokens": 258,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "math-dev-008",
+      "sample": 0,
+      "status": "ok",
+      "text": "To find the total time for the trip, we need to calculate the driving time for each leg of the journey and add the stop duration.\n\n**Step 1: Calculate the time for the first leg (Vellmoor to Quillby)**\n*   Distance: $90 \\text{ km}$\n*   Speed: $60 \\text{ km/h}$\n*   Time formula: $\\text{Time} = \\frac{\\text{Distance}}{\\text{Speed}}$\n*   Calculation: $t_1 = \\frac{90}{60} = 1.5 \\text{ hours}$\n*   Convert to minutes: $1.5 \\times 60 = 90 \\text{ minutes}$\n\n**Step 2: Identify the stop duration**\n*   Stop time: $25 \\text{ minutes}$\n\n**Step 3: Calculate the time for the second leg (Quillby to Calvet Down)**\n*   Distance: $100 \\text{ km}$\n*   Speed: $80 \\text{ km/h}$\n*   Calculation: $t_2 = \\frac{100}{80} = 1.25 \\text{ hours}$\n*   Convert to minutes: $1.25 \\times 60 = 75 \\text{ minutes}$\n\n**Step 4: Calculate the total time**\n*   Total Time = (Time Leg 1) + (Stop Time) + (Time Leg 2)\n*   Total Time = $90 \\text{ minutes} + 25 \\text{ minutes} + 75 \\text{ minutes}$\n*   Total Time = $190 \\text{ minutes}$\n\n(Note: The fuel tank capacity of 45 litres is extra information not needed to calculate the time.)\n\nAnswer: 190",
+      "output_tokens": 401,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "math-dev-008-noisy",
+      "sample": 0,
+      "status": "ok",
+      "text": "To find the total time for the trip, we need to calculate the driving time for each leg of the journey and add the stop time.\n\n**Step 1: Calculate the time for the first leg (Vellmoor to Quillby)**\n*   Distance: $90 \\text{ km}$\n*   Speed: $60 \\text{ km/h}$\n*   Time formula: $\\text{Time} = \\frac{\\text{Distance}}{\\text{Speed}}$\n*   Calculation: $t_1 = \\frac{90}{60} = 1.5 \\text{ hours}$\n*   Convert to minutes: $1.5 \\times 60 = 90 \\text{ minutes}$\n\n**Step 2: Identify the stop time**\n*   Stop duration: $25 \\text{ minutes}$\n\n**Step 3: Calculate the time for the second leg (Quillby to Calvet Down)**\n*   Distance: $100 \\text{ km}$\n*   Speed: $80 \\text{ km/h}$\n*   Calculation: $t_2 = \\frac{100}{80} = 1.25 \\text{ hours}$\n*   Convert to minutes: $1.25 \\times 60 = 75 \\text{ minutes}$\n\n**Step 4: Calculate the total time**\n*   Total Time = (Time Leg 1) + (Stop Time) + (Time Leg 2)\n*   Total Time = $90 \\text{ minutes} + 25 \\text{ minutes} + 75 \\text{ minutes}$\n*   Total Time = $190 \\text{ minutes}$\n\nAnswer: 190",
+      "output_tokens": 379,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "math-dev-009",
+      "sample": 0,
+      "status": "ok",
+      "text": "To find out how much more flour Finn needs, we first need to determine the amount of flour required per flapjack and then calculate the total amount needed for 14 flapjacks.\n\n**Step 1: Calculate the amount of flour needed for one flapjack.**\nThe original recipe makes 6 flapjacks using 90 g of flour.\n$$ \\text{Flour per flapjack} = \\frac{90 \\text{ g}}{6} = 15 \\text{ g} $$\n\n**Step 2: Calculate the total flour needed for 14 flapjacks.**\nFinn wants to make 14 flapjacks.\n$$ \\text{Total flour needed} = 14 \\times 15 \\text{ g} $$\n$$ 14 \\times 15 = 210 \\text{ g} $$\n\n**Step 3: Calculate how much more flour is needed.**\nFinn already has 180 g of flour. We subtract this from the total amount needed.\n$$ \\text{Flour to buy} = \\text{Total needed} - \\text{Flour on hand} $$\n$$ \\text{Flour to buy} = 210 \\text{ g} - 180 \\text{ g} = 30 \\text{ g} $$\n\nAnswer: 30",
+      "output_tokens": 295,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "math-dev-009-noisy",
+      "sample": 0,
+      "status": "ok",
+      "text": "To find out how much more flour Finn needs, we first need to determine the amount of flour required for the desired number of flapjacks and then compare it to what he already has.\n\n**Step 1: Determine the scaling factor.**\nThe original recipe makes 6 flapjacks. Finn wants to make 14 flapjacks.\nWe calculate the ratio of the desired amount to the original amount:\n$$ \\text{Scaling Factor} = \\frac{14}{6} = \\frac{7}{3} $$\n\n**Step 2: Calculate the total flour needed for 14 flapjacks.**\nThe original recipe uses 90 g of flour. We multiply this by the scaling factor:\n$$ \\text{Total Flour Needed} = 90 \\text{ g} \\times \\frac{7}{3} $$\n$$ \\text{Total Flour Needed} = \\frac{90}{3} \\times 7 $$\n$$ \\text{Total Flour Needed} = 30 \\times 7 = 210 \\text{ g} $$\n\n**Step 3: Calculate the additional flour required.**\nFinn currently has 180 g of flour. We subtract this from the total amount needed:\n$$ \\text{Flour to Buy} = \\text{Total Flour Needed} - \\text{Flour in Cupboard} $$\n$$ \\text{Flour to Buy} = 210 \\text{ g} - 180 \\text{ g} $$\n$$ \\text{Flour to Buy} = 30 \\text{ g} $$\n\nAnswer: 30",
+      "output_tokens": 350,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "math-dev-010",
+      "sample": 0,
+      "status": "ok",
+      "text": "To find the number of tea boxes in the storeroom after the delivery, we will break the problem down into steps: calculating the total sold, calculating the total delivered, updating the inventory, and checking against the shelf space limit.\n\n**Step 1: Calculate the total number of boxes sold.**\nThe store sells 40 boxes a day for 5 days.\n$$40 \\text{ boxes/day} \\times 5 \\text{ days} = 200 \\text{ boxes sold}$$\n\n**Step 2: Calculate the number of boxes remaining after sales.**\nStart with the initial amount and subtract the sold amount.\n$$357 \\text{ (initial)} - 200 \\text{ (sold)} = 157 \\text{ boxes remaining}$$\n\n**Step 3: Calculate the total number of boxes in the delivery.**\nThe delivery consists of 7 crates, and each crate contains 30 boxes.\n$$7 \\text{ crates} \\times 30 \\text{ boxes/crate} = 210 \\text{ boxes delivered}$$\n\n**Step 4: Calculate the total number of boxes in the storeroom after the delivery.**\nAdd the remaining boxes to the newly delivered boxes.\n$$157 \\text{ (remaining)} + 210 \\text{ (delivered)} = 367 \\text{ boxes}$$\n\n**Step 5: Check against shelf space capacity.**\nThe storeroom has a maximum capacity of 1200 boxes.\n$$367 < 1200$$\nSince 367 is less than 1200, all the boxes fit in the storeroom.\n\n**Conclusion:**\nThere are 367 boxes of tea in the storeroom.\n\nAnswer: 367",
+      "output_tokens": 394,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "math-dev-010-noisy",
+      "sample": 0,
+      "status": "ok",
+      "text": "Here is the step-by-step calculation to determine the number of tea boxes in the storeroom:\n\n**Step 1: Calculate the total number of boxes sold over the 5 days.**\nThe store sells 40 boxes per day for 5 days.\n$$40 \\text{ boxes/day} \\times 5 \\text{ days} = 200 \\text{ boxes sold}$$\n\n**Step 2: Calculate the number of boxes remaining after the sales.**\nStart with the initial amount and subtract the sold amount.\n$$357 \\text{ (initial)} - 200 \\text{ (sold)} = 157 \\text{ boxes remaining}$$\n\n**Step 3: Calculate the total number of boxes in the new delivery.**\nThe delivery consists of 7 crates, and each crate contains 30 boxes.\n$$7 \\text{ crates} \\times 30 \\text{ boxes/crate} = 210 \\text{ boxes delivered}$$\n\n**Step 4: Calculate the total number of boxes in the storeroom after the delivery.**\nAdd the remaining boxes to the newly delivered boxes.\n$$157 \\text{ (remaining)} + 210 \\text{ (delivered)} = 367 \\text{ boxes}$$\n\n*(Note: The shelf space limit of 1200 boxes is not exceeded, so all boxes fit.)*\n\nAnswer: 367",
+      "output_tokens": 313,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "math-dev-011",
+      "sample": 0,
+      "status": "ok",
+      "text": "To find out how much each friend pays, we need to calculate the total bill including the tip and then divide that amount by the number of friends.\n\n**Step 1: Calculate the subtotal of the food and drinks.**\nThe cost of the food is €190.40.\nThe cost of the drinks is €21.20.\n$$ \\text{Subtotal} = 190.40 + 21.20 = 211.60 $$\nThe subtotal is €211.60.\n\n**Step 2: Calculate the tip amount.**\nThe tip is 20% of the total bill (food + drinks).\n$$ \\text{Tip} = 211.60 \\times 0.20 $$\n$$ \\text{Tip} = 42.32 $$\nThe tip amount is €42.32.\n\n**Step 3: Calculate the total bill including the tip.**\n$$ \\text{Total Bill} = \\text{Subtotal} + \\text{Tip} $$\n$$ \\text{Total Bill} = 211.60 + 42.32 = 253.92 $$\nThe total bill is €253.92.\n\n**Step 4: Calculate the share per friend.**\nThere are 3 friends splitting the bill evenly.\n$$ \\text{Share per friend} = \\frac{253.92}{3} $$\n$$ \\text{Share per friend} = 84.64 $$\n\nEach friend pays €84.64.\n\nAnswer: 84.64",
+      "output_tokens": 361,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "math-dev-011-noisy",
+      "sample": 0,
+      "status": "ok",
+      "text": "Here is the step-by-step calculation to determine how much each friend pays:\n\n**Step 1: Calculate the total cost of the meal and drinks.**\nFirst, add the cost of the food and the cost of the drinks together.\n$$190.40 + 21.20 = 211.60$$\nThe subtotal is **€211.60**.\n\n**Step 2: Calculate the tip amount.**\nThe friends add a 20% tip to the whole bill. To find 20% of €211.60, multiply the subtotal by 0.20.\n$$211.60 \\times 0.20 = 42.32$$\nThe tip amount is **€42.32**.\n\n**Step 3: Calculate the total bill including the tip.**\nAdd the tip amount to the subtotal.\n$$211.60 + 42.32 = 253.92$$\nThe total bill is **€253.92**.\n\n**Step 4: Calculate the share per friend.**\nThere are 3 friends, and they split the total bill evenly. Divide the total bill by 3.\n$$253.92 / 3 = 84.64$$\n\nEach friend pays **€84.64**.\n\nAnswer: 84.64",
+      "output_tokens": 305,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "math-dev-012",
+      "sample": 0,
+      "status": "ok",
+      "text": "To find the area of the floor that needs to be covered with cork tiles, we need to calculate the total area of the room's floor and subtract the area occupied by the built-in cupboard.\n\n**Step 1: Calculate the total area of the rectangular floor.**\nThe formula for the area of a rectangle is:\n$$ \\text{Area} = \\text{length} \\times \\text{width} $$\n\nGiven:\n*   Length = $3.3 \\text{ m}$\n*   Width = $5.5 \\text{ m}$\n\n$$ \\text{Total Area} = 3.3 \\times 5.5 $$\n$$ 3.3 \\times 5.5 = 18.15 \\text{ m}^2 $$\n\n**Step 2: Calculate the area of the built-in cupboard.**\nThe cupboard stands on a rectangular part of the floor.\nGiven:\n*   Cupboard Length = $1.7 \\text{ m}$\n*   Cupboard Width = $1 \\text{ m}$\n\n$$ \\text{Cupboard Area} = 1.7 \\times 1 $$\n$$ \\text{Cupboard Area} = 1.7 \\text{ m}^2 $$\n\n*Note: The height of the ceiling ($3.1 \\text{ m}$) and the height of the cupboard are not needed to calculate the floor area.*\n\n**Step 3: Calculate the area requiring tiles.**\nSubtract the cupboard area from the total floor area.\n$$ \\text{Tile Area} = \\text{Total Area} - \\text{Cupboard Area} $$\n$$ \\text{Tile Area} = 18.15 - 1.7 $$\n$$ \\text{Tile Area} = 16.45 \\text{ m}^2 $$\n\nAnswer: 16.45",
+      "output_tokens": 404,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "math-dev-012-noisy",
+      "sample": 0,
+      "status": "ok",
+      "text": "To find the number of square metres of floor that need tiling, we need to calculate the total area of the room and subtract the area occupied by the built-in cupboard.\n\n**Step 1: Calculate the total area of the spare room.**\nThe room is a rectangle with a length of $3.3 \\text{ m}$ and a width of $5.5 \\text{ m}$.\n$$ \\text{Total Area} = \\text{length} \\times \\text{width} $$\n$$ \\text{Total Area} = 3.3 \\times 5.5 $$\n$$ \\text{Total Area} = 18.15 \\text{ m}^2 $$\n\n**Step 2: Calculate the area of the built-in cupboard.**\nThe cupboard stands on a rectangular part of the floor with dimensions $1.7 \\text{ m}$ by $1 \\text{ m}$.\n$$ \\text{Cupboard Area} = 1.7 \\times 1 $$\n$$ \\text{Cupboard Area} = 1.7 \\text{ m}^2 $$\n\n*Note: The ceiling height ($3.1 \\text{ m}$) and the height of the cupboard ($1.7 \\text{ m}$) are not needed for calculating the floor area.*\n\n**Step 3: Calculate the area that needs tiling.**\nSubtract the cupboard area from the total room area.\n$$ \\text{Area to Tile} = \\text{Total Area} - \\text{Cupboard Area} $$\n$$ \\text{Area to Tile} = 18.15 - 1.7 $$\n$$ \\text{Area to Tile} = 16.45 \\text{ m}^2 $$\n\nAnswer: 16.45",
+      "output_tokens": 387,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "math-dev-013",
+      "sample": 0,
+      "status": "ok",
+      "text": "To find out how much Greta pays, we need to calculate the total cost of her items first, and then apply the loyalty discount.\n\n**Step 1: Calculate the cost of the flower pots.**\nGreta buys 4 flower pots at €12.10 each.\n$$4 \\times 12.10 = 48.40$$\nThe cost for the flower pots is €48.40.\n\n**Step 2: Calculate the subtotal before the discount.**\nAdd the cost of the flower pots to the cost of the ball of wool (€10.30).\n$$48.40 + 10.30 = 58.70$$\nThe total bill before the discount is €58.70.\n\n**Step 3: Calculate the discount amount.**\nGreta gets a 10% discount on the whole bill.\n$$58.70 \\times 0.10 = 5.87$$\nThe discount amount is €5.87.\n\n**Step 4: Calculate the final price.**\nSubtract the discount from the subtotal.\n$$58.70 - 5.87 = 52.83$$\n\nAlternatively, you can calculate 90% of the total directly:\n$$58.70 \\times 0.90 = 52.83$$\n\nGreta pays €52.83.\n\nAnswer: 52.83",
+      "output_tokens": 324,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "math-dev-013-noisy",
+      "sample": 0,
+      "status": "ok",
+      "text": "Here is the step-by-step calculation to determine how much Greta pays:\n\n**Step 1: Calculate the cost of the flower pots.**\nGreta buys 4 flower pots at €12.10 each.\n$$4 \\times 12.10 = 48.40$$\nThe cost for the flower pots is €48.40.\n\n**Step 2: Calculate the subtotal before the discount.**\nAdd the cost of the flower pots to the cost of the ball of wool (€10.30).\n$$48.40 + 10.30 = 58.70$$\nThe total bill before the discount is €58.70.\n\n**Step 3: Calculate the discount amount.**\nGreta gets a 10% discount on the whole bill.\n$$58.70 \\times 0.10 = 5.87$$\nThe discount amount is €5.87.\n\n**Step 4: Calculate the final price.**\nSubtract the discount from the subtotal.\n$$58.70 - 5.87 = 52.83$$\n\nAnswer: 52.83",
+      "output_tokens": 263,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "math-dev-014",
+      "sample": 0,
+      "status": "ok",
+      "text": "To find the total time for the trip, we need to calculate the driving time for each leg of the journey and add the stop duration.\n\n**Step 1: Calculate the time for the first leg (Calvet Down to Fennick Cross)**\n*   Distance: $72 \\text{ km}$\n*   Speed: $48 \\text{ km/h}$\n*   Time formula: $\\text{Time} = \\frac{\\text{Distance}}{\\text{Speed}}$\n*   Calculation: $t_1 = \\frac{72}{48} = 1.5 \\text{ hours}$\n\n**Step 2: Calculate the time for the second leg (Fennick Cross to Vellmoor)**\n*   Distance: $125 \\text{ km}$\n*   Speed: $100 \\text{ km/h}$\n*   Calculation: $t_2 = \\frac{125}{100} = 1.25 \\text{ hours}$\n\n**Step 3: Convert driving times to minutes**\nSince the final answer requires minutes, let's convert the hours calculated above.\n*   $t_1$ in minutes: $1.5 \\text{ hours} \\times 60 \\text{ minutes/hour} = 90 \\text{ minutes}$\n*   $t_2$ in minutes: $1.25 \\text{ hours} \\times 60 \\text{ minutes/hour} = 75 \\text{ minutes}$\n\n**Step 4: Add the stop duration**\n*   Stop time: $15 \\text{ minutes}$\n\n**Step 5: Calculate the total trip time**\n*   Total Time = $t_1 + t_2 + \\text{Stop Time}$\n*   Total Time = $90 + 75 + 15$\n*   Total Time = $180 \\text{ minutes}$\n\n(Note: The fuel tank capacity of 40 litres is extra information not needed to calculate the time.)\n\nAnswer: 180",
+      "output_tokens": 449,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "math-dev-014-noisy",
+      "sample": 0,
+      "status": "ok",
+      "text": "To find the total time for the trip, we need to calculate the driving time for each leg of the journey and add the stop time.\n\n**Step 1: Calculate the time for the first leg (Calvet Down to Fennick Cross)**\n*   Distance: $72 \\text{ km}$\n*   Speed: $48 \\text{ km/h}$\n*   Time formula: $\\text{Time} = \\frac{\\text{Distance}}{\\text{Speed}}$\n*   Calculation: $t_1 = \\frac{72}{48} = 1.5 \\text{ hours}$\n*   Convert to minutes: $1.5 \\times 60 = 90 \\text{ minutes}$\n\n**Step 2: Calculate the time for the second leg (Fennick Cross to Vellmoor)**\n*   Distance: $125 \\text{ km}$\n*   Speed: $100 \\text{ km/h}$\n*   Calculation: $t_2 = \\frac{125}{100} = 1.25 \\text{ hours}$\n*   Convert to minutes: $1.25 \\times 60 = 75 \\text{ minutes}$\n\n**Step 3: Identify the stop time**\n*   Stop duration: $15 \\text{ minutes}$\n\n**Step 4: Calculate the total time**\n*   Total Time = Time (Leg 1) + Time (Stop) + Time (Leg 2)\n*   Total Time = $90 + 15 + 75$\n*   Total Time = $180 \\text{ minutes}$\n\n(Note: The fuel tank capacity of 40 liters is extra information not needed to calculate the time.)\n\nAnswer: 180",
+      "output_tokens": 391,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "math-dev-015",
+      "sample": 0,
+      "status": "ok",
+      "text": "To find out how much more flour Ines needs, we first need to determine the amount of flour required per pancake and then calculate the total amount needed for 13 pancakes.\n\n**Step 1: Calculate the amount of flour needed for one pancake.**\nThe recipe states that 4 pancakes require 80 g of flour.\n$$ \\text{Flour per pancake} = \\frac{80 \\text{ g}}{4} = 20 \\text{ g} $$\n\n**Step 2: Calculate the total flour needed for 13 pancakes.**\nNow that we know each pancake requires 20 g of flour, we multiply this by the number of pancakes Ines wants to make (13).\n$$ \\text{Total flour needed} = 20 \\text{ g/pancake} \\times 13 \\text{ pancakes} = 260 \\text{ g} $$\n\n**Step 3: Calculate the additional flour needed.**\nInes already has 10 g of flour in her cupboard. We subtract this amount from the total required.\n$$ \\text{Flour to buy} = \\text{Total flour needed} - \\text{Flour already have} $$\n$$ \\text{Flour to buy} = 260 \\text{ g} - 10 \\text{ g} = 250 \\text{ g} $$\n\nAnswer: 250",
+      "output_tokens": 309,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "math-dev-015-noisy",
+      "sample": 0,
+      "status": "ok",
+      "text": "Here is the step-by-step calculation to determine how much more flour Ines needs:\n\n**Step 1: Determine the amount of flour required for one pancake.**\nThe recipe states that 80 g of flour makes 4 pancakes.\n$$ \\text{Flour per pancake} = \\frac{80 \\text{ g}}{4} = 20 \\text{ g} $$\n\n**Step 2: Calculate the total flour needed for 13 pancakes.**\nInes wants to make 13 pancakes.\n$$ \\text{Total flour needed} = 13 \\times 20 \\text{ g} = 260 \\text{ g} $$\n\n**Step 3: Calculate the additional flour needed.**\nInes already has 10 g of flour in her cupboard. We subtract this from the total amount needed.\n$$ \\text{Flour to buy} = \\text{Total needed} - \\text{Flour on hand} $$\n$$ \\text{Flour to buy} = 260 \\text{ g} - 10 \\text{ g} = 250 \\text{ g} $$\n\nAnswer: 250",
+      "output_tokens": 258,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "math-dev-016",
+      "sample": 0,
+      "status": "ok",
+      "text": "To find the number of bags of rice in the storeroom after the delivery, we will break the problem down into steps: calculating the total sold, calculating the total delivered, and then finding the final balance.\n\n**Step 1: Calculate the total number of bags sold.**\nThe pantry sells 15 bags a day for 7 days.\n$$15 \\text{ bags/day} \\times 7 \\text{ days} = 105 \\text{ bags sold}$$\n\n**Step 2: Calculate the number of bags remaining after sales.**\nStart with the initial amount and subtract the sold amount.\nInitial amount: 162 bags\n$$162 - 105 = 57 \\text{ bags remaining}$$\n\n**Step 3: Calculate the total number of bags in the delivery.**\nThe delivery consists of 7 crates, and each crate contains 24 bags.\n$$7 \\text{ crates} \\times 24 \\text{ bags/crate} = 168 \\text{ bags delivered}$$\n\n**Step 4: Calculate the final total in the storeroom.**\nAdd the remaining bags to the newly delivered bags.\n$$57 \\text{ (remaining)} + 168 \\text{ (delivered)} = 225 \\text{ bags}$$\n\n*Note: The problem states the shelf space is for 900 bags. Since 225 is less than 900, the entire delivery fits, and no bags are left outside.*\n\nAnswer: 225",
+      "output_tokens": 337,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "math-dev-016-noisy",
+      "sample": 0,
+      "status": "ok",
+      "text": "To find the number of bags of rice in the storeroom after the delivery, we will break the problem down into steps:\n\n**Step 1: Calculate the total number of bags sold over the 7 days.**\nThe pantry sells 15 bags a day for 7 days.\n$$15 \\text{ bags/day} \\times 7 \\text{ days} = 105 \\text{ bags sold}$$\n\n**Step 2: Calculate the remaining bags after the sales.**\nStart with the initial amount on Monday morning (162 bags) and subtract the sold amount.\n$$162 \\text{ bags} - 105 \\text{ bags} = 57 \\text{ bags remaining}$$\n\n**Step 3: Calculate the number of bags in the new delivery.**\nThe delivery consists of 7 crates, and each crate contains 24 bags.\n$$7 \\text{ crates} \\times 24 \\text{ bags/crate} = 168 \\text{ bags delivered}$$\n\n**Step 4: Calculate the total number of bags after the delivery.**\nAdd the remaining bags to the newly delivered bags.\n$$57 \\text{ bags} + 168 \\text{ bags} = 225 \\text{ bags}$$\n\n*(Note: The shelf space limit of 900 bags is greater than 225, so the entire delivery fits, and no bags are removed due to lack of space.)*\n\nAnswer: 225",
+      "output_tokens": 328,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "math-dev-017",
+      "sample": 0,
+      "status": "ok",
+      "text": "Here is the step-by-step calculation to determine how much each friend pays:\n\n**Step 1: Calculate the total bill before the tip.**\nFirst, add the cost of the food and the cost of the drinks.\n$$ \\text{Food} = €138.00 $$\n$$ \\text{Drinks} = €25.20 $$\n$$ \\text{Subtotal} = 138.00 + 25.20 = €163.20 $$\n\n**Step 2: Calculate the tip amount.**\nThe friends add a 20% tip to the whole bill. To find 20% of €163.20, multiply the subtotal by 0.20.\n$$ \\text{Tip} = 163.20 \\times 0.20 = €32.64 $$\n\n**Step 3: Calculate the total amount to be paid.**\nAdd the tip to the subtotal.\n$$ \\text{Total Bill} = 163.20 + 32.64 = €195.84 $$\n\n**Step 4: Calculate the share per friend.**\nThere are 4 friends splitting the bill evenly. Divide the total bill by 4.\n$$ \\text{Share per person} = \\frac{195.84}{4} = €48.96 $$\n\nAnswer: 48.96",
+      "output_tokens": 315,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "math-dev-017-noisy",
+      "sample": 0,
+      "status": "ok",
+      "text": "To find out how much each friend pays, we need to calculate the total bill including the tip and then divide it by the number of friends.\n\n**Step 1: Calculate the total cost of the food and drinks.**\nThe food costs €138 and the drinks cost €25.20.\n$$138 + 25.20 = 163.20$$\nThe subtotal is €163.20.\n\n**Step 2: Calculate the tip amount.**\nThe tip is 20% of the total bill.\n$$163.20 \\times 0.20 = 32.64$$\nThe tip amount is €32.64.\n\n**Step 3: Calculate the final total bill.**\nAdd the tip to the subtotal.\n$$163.20 + 32.64 = 195.84$$\nThe total bill is €195.84.\n\n**Step 4: Calculate the share per friend.**\nThere are 4 friends splitting the bill evenly.\n$$195.84 / 4 = 48.96$$\n\nEach friend pays €48.96.\n\nAnswer: 48.96",
+      "output_tokens": 276,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "math-dev-018",
+      "sample": 0,
+      "status": "ok",
+      "text": "To find the area of the floor that needs to be tiled, we need to calculate the total area of the utility room's floor and then subtract the area occupied by the built-in cupboard.\n\n**Step 1: Calculate the total area of the utility room floor.**\nThe floor is a rectangle with a length of $7.5$ m and a width of $4.3$ m.\n$$ \\text{Total Area} = \\text{length} \\times \\text{width} $$\n$$ \\text{Total Area} = 7.5 \\, \\text{m} \\times 4.3 \\, \\text{m} $$\n\nCalculation:\n$$ 7.5 \\times 4 = 30 $$\n$$ 7.5 \\times 0.3 = 2.25 $$\n$$ 30 + 2.25 = 32.25 \\, \\text{m}^2 $$\n\nSo, the total floor area is $32.25 \\, \\text{m}^2$.\n\n**Step 2: Calculate the area of the built-in cupboard.**\nThe cupboard stands on a rectangular part of the floor with dimensions $1.9$ m by $1.2$ m.\n$$ \\text{Cupboard Area} = \\text{length} \\times \\text{width} $$\n$$ \\text{Cupboard Area} = 1.9 \\, \\text{m} \\times 1.2 \\, \\text{m} $$\n\nCalculation:\n$$ 1.9 \\times 1.2 = 1.9 \\times (1 + 0.2) $$\n$$ 1.9 \\times 1 = 1.9 $$\n$$ 1.9 \\times 0.2 = 0.38 $$\n$$ 1.9 + 0.38 = 2.28 \\, \\text{m}^2 $$\n\nSo, the area covered by the cupboard is $2.28 \\, \\text{m}^2$.\n\n**Step 3: Calculate the area that needs tiling.**\nSubtract the cupboard area from the total floor area.\n$$ \\text{Tiling Area} = \\text{Total Area} - \\text{Cupboard Area} $$\n$$ \\text{Tiling Area} = 32.25 \\, \\text{m}^2 - 2.28 \\, \\text{m}^2 $$\n\nCalculation:\n$$ 32.25 - 2.28 = 29.97 $$\n\nThe height of the ceiling ($2.8$ m) is extra information not needed for calculating the floor area.\n\nAnswer: 29.97",
+      "output_tokens": 600,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "math-dev-018-noisy",
+      "sample": 0,
+      "status": "ok",
+      "text": "To find the area of the floor that needs to be tiled, we need to calculate the total area of the utility room and subtract the area occupied by the built-in cupboard.\n\n**Step 1: Calculate the total area of the utility room floor.**\nThe floor is a rectangle with a length of $7.5$ m and a width of $4.3$ m.\n$$ \\text{Total Area} = \\text{length} \\times \\text{width} $$\n$$ \\text{Total Area} = 7.5 \\, \\text{m} \\times 4.3 \\, \\text{m} $$\n$$ \\text{Total Area} = 32.25 \\, \\text{m}^2 $$\n\n**Step 2: Calculate the area of the built-in cupboard.**\nThe cupboard stands on a rectangular part of the floor with dimensions $1.9$ m by $1.2$ m.\n$$ \\text{Cupboard Area} = \\text{length} \\times \\text{width} $$\n$$ \\text{Cupboard Area} = 1.9 \\, \\text{m} \\times 1.2 \\, \\text{m} $$\n$$ \\text{Cupboard Area} = 2.28 \\, \\text{m}^2 $$\n\n**Step 3: Calculate the area that needs tiling.**\nSubtract the area of the cupboard from the total area of the room.\n$$ \\text{Tiling Area} = \\text{Total Area} - \\text{Cupboard Area} $$\n$$ \\text{Tiling Area} = 32.25 \\, \\text{m}^2 - 2.28 \\, \\text{m}^2 $$\n$$ \\text{Tiling Area} = 29.97 \\, \\text{m}^2 $$\n\n(Note: The ceiling height of 2.8 m is extra information not needed for calculating floor area.)\n\nAnswer: 29.97",
+      "output_tokens": 439,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "math-dev-019",
+      "sample": 0,
+      "status": "ok",
+      "text": "To find out how much Pim pays, we need to calculate the total cost of the items first and then apply the discount.\n\n**Step 1: Calculate the cost of the notebooks.**\nPim buys 4 notebooks at €11.30 each.\n$$4 \\times 11.30 = 45.20$$\nThe cost for the notebooks is €45.20.\n\n**Step 2: Calculate the subtotal before the discount.**\nAdd the cost of the notebooks to the cost of the ball of wool (€10.20).\n$$45.20 + 10.20 = 55.40$$\nThe total bill before the discount is €55.40.\n\n**Step 3: Calculate the discount amount.**\nThe loyalty card gives a 25% discount on the whole bill.\n$$55.40 \\times 0.25 = 13.85$$\nThe discount amount is €13.85.\n\n**Step 4: Calculate the final price.**\nSubtract the discount from the subtotal.\n$$55.40 - 13.85 = 41.55$$\n\nAlternatively, you can calculate 75% of the total directly:\n$$55.40 \\times 0.75 = 41.55$$\n\nPim pays €41.55.\n\nAnswer: 41.55",
+      "output_tokens": 322,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "math-dev-019-noisy",
+      "sample": 0,
+      "status": "ok",
+      "text": "Here is the step-by-step calculation to find out how much Pim pays:\n\n**Step 1: Calculate the cost of the notebooks.**\nPim buys 4 notebooks at €11.30 each.\n$$4 \\times 11.30 = 45.20$$\nThe cost for the notebooks is €45.20.\n\n**Step 2: Calculate the subtotal before the discount.**\nAdd the cost of the notebooks to the cost of the ball of wool (€10.20).\n$$45.20 + 10.20 = 55.40$$\nThe total bill before the discount is €55.40.\n\n**Step 3: Calculate the discount amount.**\nThe loyalty card gives a 25% discount on the whole bill.\n$$55.40 \\times 0.25 = 13.85$$\nThe discount amount is €13.85.\n\n**Step 4: Calculate the final price.**\nSubtract the discount from the subtotal.\n$$55.40 - 13.85 = 41.55$$\n\nAlternatively, you can calculate 75% of the total directly ($100\\% - 25\\% = 75\\%$):\n$$55.40 \\times 0.75 = 41.55$$\n\nAnswer: 41.55",
+      "output_tokens": 320,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "math-dev-020",
+      "sample": 0,
+      "status": "ok",
+      "text": "To find the total time for the trip, we need to calculate the time spent driving for each leg of the journey and add the time spent stopping.\n\n**Step 1: Calculate the time for the first leg (Ostlebury to Penmarrow)**\n*   Distance: $120 \\text{ km}$\n*   Speed: $80 \\text{ km/h}$\n*   Time formula: $\\text{Time} = \\frac{\\text{Distance}}{\\text{Speed}}$\n*   Calculation: $t_1 = \\frac{120}{80} = 1.5 \\text{ hours}$\n*   Convert to minutes: $1.5 \\times 60 = 90 \\text{ minutes}$\n\n**Step 2: Identify the stop duration**\n*   Stop time: $10 \\text{ minutes}$\n\n**Step 3: Calculate the time for the second leg (Penmarrow to Harrowmere)**\n*   Distance: $48 \\text{ km}$\n*   Speed: $48 \\text{ km/h}$\n*   Calculation: $t_2 = \\frac{48}{48} = 1 \\text{ hour}$\n*   Convert to minutes: $1 \\times 60 = 60 \\text{ minutes}$\n\n**Step 4: Calculate the total time**\n*   Total Time = (Time Leg 1) + (Stop Time) + (Time Leg 2)\n*   Total Time = $90 \\text{ minutes} + 10 \\text{ minutes} + 60 \\text{ minutes}$\n*   Total Time = $160 \\text{ minutes}$\n\n(Note: The fuel tank capacity of 49 litres is extra information not needed to calculate the time.)\n\nAnswer: 160",
+      "output_tokens": 397,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "math-dev-020-noisy",
+      "sample": 0,
+      "status": "ok",
+      "text": "To find the total time for the trip, we need to calculate the time spent driving for each leg of the journey and add the time spent stopped.\n\n**Step 1: Calculate the time for the first leg (Ostlebury to Penmarrow)**\n*   Distance: $120 \\text{ km}$\n*   Speed: $80 \\text{ km/h}$\n*   Time formula: $\\text{Time} = \\frac{\\text{Distance}}{\\text{Speed}}$\n*   Calculation: $t_1 = \\frac{120}{80} = 1.5 \\text{ hours}$\n*   Convert to minutes: $1.5 \\times 60 = 90 \\text{ minutes}$\n\n**Step 2: Calculate the time for the stop in Penmarrow**\n*   Duration: $10 \\text{ minutes}$\n\n**Step 3: Calculate the time for the second leg (Penmarrow to Harrowmere)**\n*   Distance: $48 \\text{ km}$\n*   Speed: $48 \\text{ km/h}$\n*   Calculation: $t_2 = \\frac{48}{48} = 1 \\text{ hour}$\n*   Convert to minutes: $1 \\times 60 = 60 \\text{ minutes}$\n\n**Step 4: Calculate the total time**\n*   Total Time = (Time Leg 1) + (Stop Time) + (Time Leg 2)\n*   Total Time = $90 \\text{ minutes} + 10 \\text{ minutes} + 60 \\text{ minutes}$\n*   Total Time = $160 \\text{ minutes}$\n\n(Note: The fuel tank capacity of 49 litres is extra information not needed to calculate the time.)\n\nAnswer: 160",
+      "output_tokens": 402,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "open-dev-001",
+      "sample": 0,
+      "status": "ok",
+      "text": "Popcorn kernels are like tiny, hard shells with a little bit of water trapped inside. When you heat them up, that water turns into steam and gets very pushy, trying to escape. Eventually, the pressure becomes too strong for the shell to hold, so it bursts open and turns into fluffy popcorn!",
+      "output_tokens": 63,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "open-dev-001-noisy",
+      "sample": 0,
+      "status": "ok",
+      "text": "Popcorn kernels are like tiny, hard shells filled with a special squishy water. When you heat them up, the water turns into steam and gets so big it pushes the shell open. *Pop!* That's the sound of the shell breaking and the fluffy white inside flying out.",
+      "output_tokens": 59,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "open-dev-002",
+      "sample": 0,
+      "status": "ok",
+      "text": "Starting Monday, the office kitchen will use three specific bins for food waste, recyclables, and general trash, with coffee grounds and rinsed containers having designated spots to prevent odors and contamination. Additionally, paper cups are no longer provided, so please use your personalized mug and utilize the dishwasher at 13:00 and 17:00 to help reduce waste.",
+      "output_tokens": 78,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "open-dev-002-noisy",
+      "sample": 0,
+      "status": "ok",
+      "text": "Starting Monday, the office kitchen will use three specific bins for food waste, recyclables, and general trash, with coffee grounds and rinsed containers going into their designated areas to prevent odors and contamination. Additionally, paper cups have been discontinued in favor of personalized mugs, and the dishwasher is now available for use at 13:00 and 17:00 to help reduce our overall waste.",
+      "output_tokens": 85,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "open-dev-003",
+      "sample": 0,
+      "status": "ok",
+      "text": "Imagine you are building a portfolio of investments, and you want to make sure that if one thing goes wrong, you don't lose everything. That is the core idea behind **diversification**.\n\nHere is a simple way to understand it:\n\n### The \"Don't Put All Your Eggs in One Basket\" Rule\nThe most famous analogy for diversification comes from the old saying: *\"Don't put all your eggs in one basket.\"*\n\n*   **Without Diversification:** If you put all your eggs in one basket and someone bumps into you, every single egg breaks. In investing terms, if you put all your money into just one company (like buying only Tesla stock) and that company faces a scandal or a recession, your entire investment could crash.\n*   **With Diversification:** If you spread your eggs into many different baskets, and someone bumps into you, maybe one basket falls and breaks a few eggs, but the others stay safe. In investing, this means owning a mix of different assets so that a problem in one area doesn't destroy your whole portfolio.\n\n### How It Works in Practice\nDiversification isn't just about buying \"different\" stocks; it's about buying things that don't move in perfect lockstep with each other. When one part of your portfolio loses value, another part might hold steady or even gain value.\n\nA well-diversified portfolio usually includes a mix of:\n*   **Asset Classes:** Stocks (for growth), Bonds (for stability/income), Cash (for safety), and Real Estate (for tangible value).\n*   **Sectors:** Technology, Healthcare, Energy, Consumer Goods, etc. (so if tech crashes, healthcare might be fine).\n*   **Geographies:** Domestic companies (e.g., US) and International companies (e.g., Europe, Asia, Emerging Markets).\n\n### Why It Matters for Beginners\n1.  **Risk Reduction:** It lowers the risk of a catastrophic loss. While it won't guarantee you will make a huge profit, it significantly reduces the chance of losing a huge amount of money.\n2.  **Smoother Ride:** Your portfolio will likely experience fewer wild swings up and down, making it easier to stay calm and stick to your long-term plan.\n3.  **Access to Growth:** It allows you to participate in the growth of the entire economy, not just the success of a single company.\n\n### A Quick Example\nImagine you have $10,000 to invest.\n*   **Scenario A (Not Diversified):** You buy $10,000 worth of shares in a single video game company. If the company fails, you lose $10,000.\n*   **Scenario B (Diversified):** You buy an index fund that holds 500 different companies across various industries. If one company fails, it might only represent 0.2% of your portfolio. You might lose $20, but the other 499 companies likely kept your money safe.\n\n### The Bottom Line\nDiversification is the **free lunch** of investing. It doesn't promise high returns, but it promises that you won't lose everything if the market turns against your specific choice. For anyone starting out, it is the single most important strategy to adopt immediately.",
+      "output_tokens": 687,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "open-dev-003-noisy",
+      "sample": 0,
+      "status": "ok",
+      "text": "Imagine you are building a portfolio of investments, and you want to make sure that if one thing goes wrong, you don't lose everything. That is the core idea behind **diversification**.\n\nHere is a simple breakdown of what it means, why it matters, and how to think about it.\n\n### The Core Concept: \"Don't Put All Your Eggs in One Basket\"\nThis is the classic analogy for diversification. If you put all your eggs in a single basket and someone bumps into you, you lose everything. However, if you spread those eggs across many different baskets, the chance that *all* of them will break at the exact same time is much lower.\n\nIn investing terms:\n*   **The Eggs** = Your money.\n*   **The Basket** = A single investment (like one specific stock or one specific industry).\n*   **The Bump** = A market crash, a company scandal, or an economic downturn.\n\n### Why Does It Work?\nDifferent investments react differently to the same news.\n*   If the **oil market** crashes, companies that sell oil might drop in value, but companies that make **toothpaste** or **software** might stay stable or even rise because people still need those things regardless of oil prices.\n*   If the **technology sector** has a bad year, the **healthcare sector** might be doing well.\n\nBy owning a mix of different assets, the losses in one area can be offset by the gains (or stability) in another. This doesn't guarantee you won't lose money, but it significantly reduces the **risk** of losing a huge portion of your capital all at once.\n\n### How to Diversify\nYou don't need to buy 50 different stocks to diversify. You can do it in a few smart ways:\n\n1.  **Across Asset Classes**: Don't just buy stocks. Include bonds (which are generally safer), real estate (REITs), or cash equivalents. When stocks fall, bonds often hold their value or rise.\n2.  **Across Industries**: Instead of buying only tech stocks, buy stocks from healthcare, finance, consumer goods, and energy.\n3.  **Across Geographies**: Invest in companies from the US, Europe, Asia, and emerging markets. If the US economy slows down, other economies might be growing.\n4.  **Use Mutual Funds or ETFs**: This is the easiest way for beginners. A **Fund** or **ETF** (Exchange Traded Fund) is like a basket that already contains hundreds of different stocks or bonds. When you buy one share of an S&P 500 ETF, you instantly own a tiny piece of the 500 largest companies in the US.\n\n### A Crucial Warning\nDiversification is not a magic shield.\n*   **It reduces risk, but it doesn't eliminate it.** If the entire global economy enters a deep recession, almost everything will likely go down together.\n*   **It can lower potential returns.** Because you are spreading your money out, you aren't betting everything on the one \"home run\" stock that could have made you a millionaire overnight. You are trading some potential high reward for much higher safety.\n\n### The Bottom Line\nFor someone just starting out, diversification is the most important rule to follow. It allows you to sleep better at night knowing that your financial future isn't tied to the success of a single company or a single event. It is the foundation of a long-term, sustainable investment strategy.",
+      "output_tokens": 736,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "open-dev-004",
+      "sample": 0,
+      "status": "ok",
+      "text": "Imagine you are hiking up a steep trail, and with every step you take, the air gets thinner. You might not notice it immediately, but there is a fundamental change happening in the atmosphere around you: **the air pressure is dropping.**\n\nHere is why that matters for your camping stove and your boiling water:\n\n### 1. The \"Weight\" of the Air\nThink of the atmosphere like a giant, invisible blanket piled on top of the Earth. At sea level, you are at the bottom of this pile, so the weight of all the air above you is heavy. This weight pushes down on everything, including the surface of your water in the pot.\n\nAs you climb higher into the mountains, you are moving up through that blanket. There is less air above you, so the \"weight\" pressing down on your pot is much lighter.\n\n### 2. The Struggle to Escape\nFor water to boil, the water molecules inside the liquid need enough energy to break free from their neighbors and turn into steam (gas). They need to push their way out of the liquid and into the air above it.\n\n*   **At Sea Level:** The heavy air pressure pushes down hard on the water. The water molecules have to work very hard to push back against that weight to escape. They need a lot of heat energy (temperature) to do this. That's why water boils at **212°F (100°C)** at sea level.\n*   **High in the Mountains:** Because the air pressure is lower, there is less \"weight\" pushing down on your pot. The water molecules don't have to work as hard to escape. They can break free and turn into steam with less energy.\n\n### 3. The Result: Lower Boiling Point\nSince the water molecules can escape more easily, they reach the boiling point at a **lower temperature**.\n\n*   At **10,000 feet**, water boils at roughly **194°F (89°C)**.\n*   At **18,000 feet**, it boils at roughly **185°F (85°C)**.\n\n### Why This Matters for Your Cooking\nThis is the tricky part for campers! Even though the water is \"boiling\" vigorously (bubbling away), it isn't actually as hot as it would be at sea level.\n\n*   **Pasta and Rice:** These rely on high temperatures to cook the starches properly. If the water is only 194°F instead of 212°F, your pasta might remain hard or take much longer to cook.\n*   **Meat:** Cooking meat requires temperatures high enough to kill bacteria and break down proteins. Boiling water at 185°F might not be hot enough to safely cook a steak or chicken through in a reasonable time.\n\n**The Hiker's Tip:**\nIf you are cooking at high altitude, you have two main options:\n1.  **Cook longer:** Accept that your food will take significantly more time to cook.\n2.  **Use a pressure cooker:** This device traps steam inside, artificially increasing the pressure. This forces the boiling point back up (often to 250°F), allowing you to cook food quickly and safely even at the summit.\n\nSo, next time your water is bubbling away on the mountain, remember: it's not just the heat; it's the thin air helping the water molecules escape easier!",
+      "output_tokens": 716,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "open-dev-004-noisy",
+      "sample": 0,
+      "status": "ok",
+      "text": "Imagine you are hiking up a steep trail, carrying your camping stove and a pot of water. You know that at sea level, water boils at **212°F (100°C)**. That's the temperature where the water turns to steam, and you can start cooking your pasta or heating your meal.\n\nBut as you climb higher, something strange happens: the water starts bubbling and \"boiling\" at a much lower temperature—maybe **190°F (88°C)** at 10,000 feet, or even lower on a high peak.\n\nHere is why this happens, broken down simply:\n\n### 1. The Invisible Hand: Atmospheric Pressure\nThe most important thing to understand is that **air has weight**. The atmosphere is like a giant, invisible blanket wrapped around the Earth.\n*   **At sea level**, there is a huge column of air pressing down on you. This creates high **atmospheric pressure**.\n*   **High in the mountains**, you are closer to the top of that blanket. There is less air above you, so the pressure pushing down on the surface of your water is much lighter.\n\n### 2. The Battle: Bubbles vs. Pressure\nWhen you heat water, the water molecules inside the pot start moving faster and trying to escape as gas (steam). To form a bubble of steam inside the liquid, the water molecules need to push hard enough to overcome the weight of the air pressing down on the pot.\n\n*   **At Sea Level:** The heavy air is pushing down hard. The water molecules need a lot of energy (heat) to push back and form bubbles. They need to reach **212°F** to win this battle.\n*   **High in the Mountains:** The air is thin and pressing down lightly. The water molecules don't need as much energy to push back. They can form steam bubbles and \"boil\" at a much lower temperature, like **190°F**.\n\n### 3. The Cooking Consequence\nThis is the tricky part for a hiker: **Boiling does not mean hot.**\n\nWhen water boils, its temperature stays constant at the boiling point, regardless of how much heat you add.\n*   If you boil water at sea level, it stays at **212°F**.\n*   If you boil water at 14,000 feet, it stays at roughly **185°F**.\n\nYour food is cooking in water that is significantly cooler than it would be at home. This is why pasta takes longer to cook, eggs take forever to hard-boil, and beans might never get tender. The water is \"boiling\" vigorously, but it simply isn't hot enough to cook things quickly.\n\n### How to Fix It\nSince you can't carry a pressure cooker up every mountain (though some hikers do!), here are the two main ways to deal with it:\n1.  **Cook Longer:** Give your food more time to absorb the heat.\n2.  **Use Less Water:** Less water means less mass to heat up, which can sometimes help, but the main trick is usually just patience.\n\n**In short:** The thinner air at high altitudes gives the water molecules an easier time escaping as steam, so they \"give up\" and boil at a lower temperature.",
+      "output_tokens": 693,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "open-dev-005",
+      "sample": 0,
+      "status": "ok",
+      "text": "Imagine you have a big, shiny glass prism on your desk. When you shine a flashlight through it, the white light splits into a colorful fan, right? That's because white light is actually made up of all the colors of the rainbow hiding inside it!\n\nA rainbow is just nature doing the exact same thing, but with the sun and rain instead of a flashlight and a glass block. Here is how it happens:\n\n1.  **The Sun Shines:** First, the sun has to be out and shining brightly.\n2.  **The Rain Falls:** Then, raindrops have to be falling from the sky.\n3.  **The Magic Trick:** When the sunlight hits a raindrop, the drop acts like a tiny magnifying glass. It bends the light (this is called *refraction*) and makes the white light split apart into its seven colors: **Red, Orange, Yellow, Green, Blue, Indigo, and Violet**.\n4.  **The Bounce:** The light bounces off the back of the raindrop, like a ball hitting a wall.\n5.  **The Second Bend:** As the light leaves the raindrop to go back to your eyes, it bends one more time.\n\nBecause every raindrop sends a tiny bit of color to your eyes, and there are millions of raindrops in the air, your brain sees a giant, beautiful arc of colors in the sky!\n\n**A little secret:** You can only see a rainbow if the sun is behind you and the rain is in front of you. It's like the raindrops are holding up a giant, colorful curtain just for you to look through! 🌈",
+      "output_tokens": 345,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "open-dev-005-noisy",
+      "sample": 0,
+      "status": "ok",
+      "text": "Imagine you are playing with a garden hose on a sunny day. You spray water into the air, and suddenly, a colorful arc appears in the sky! That is a **rainbow**.\n\nHere is how it happens, step by step:\n\n1.  **The Sun is the Painter**: First, the sun needs to be shining brightly. It sends out all the colors of the rainbow (red, orange, yellow, green, blue, indigo, and violet) mixed together, which looks like white light.\n2.  **The Raindrops are the Magic Mirrors**: While the sun is out, there must be rain falling or just finished falling. Tiny raindrops are floating in the air like little glass balls.\n3.  **The Big Trick**: When the sunlight hits those raindrops, something magical happens. The raindrop acts like a tiny prism (a special glass shape that splits light). It catches the white sunlight and **splits it apart** into all its separate colors, just like taking a mixed bag of crayons and sorting them by color.\n4.  **Bouncing Back**: After the colors are split inside the drop, they bounce off the back of the raindrop and shoot back out toward your eyes.\n5.  **You See the Arc**: Because the raindrops are everywhere in the sky, millions of them are doing this at the same time. Your eyes see all those tiny bits of color coming from different drops, and they line up to make a big, beautiful curved line called an arc.\n\n**So, to remember it easily:**\nA rainbow happens when the **Sun** shines on **Rain**, and the raindrops act like magic mirrors that split the light into colors!\n\n*Fun fact: You can only see a rainbow if the sun is behind you and the rain is in front of you!*",
+      "output_tokens": 380,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "open-dev-006",
+      "sample": 0,
+      "status": "ok",
+      "text": "Here is a logical breakdown to help you schedule your 40 practice questions effectively.\n\n### 1. Analyze Your Timeline\n*   **Total Questions:** 40\n*   **Study Days:** Weekdays only (Monday–Friday).\n*   **Constraint:** The **second Friday** must be free for a mock exam.\n*   **Start Date:** Monday (Week 1).\n\nLet's map out the available study days:\n*   **Week 1:** Monday, Tuesday, Wednesday, Thursday (4 days)\n*   **Week 2:** Monday, Tuesday, Wednesday, Thursday (4 days)\n    *   *Note: Friday of Week 2 is blocked for the mock exam.*\n*   **Total Available Study Days:** 8 days.\n\n### 2. Calculate the Daily Load\nYou have 40 questions to complete over 8 study days.\n$$40 \\text{ questions} \\div 8 \\text{ days} = 5 \\text{ questions per day}$$\n\nThis is a very manageable pace, allowing you to review answers and understand mistakes without rushing.\n\n### 3. Proposed Schedule\n\n| Day | Week | Action |\n| :--- | :--- | :--- |\n| **Mon** | Week 1 | Complete Questions 1–5 |\n| **Tue** | Week 1 | Complete Questions 6–10 |\n| **Wed** | Week 1 | Complete Questions 11–15 |\n| **Thu** | Week 1 | Complete Questions 16–20 |\n| **Fri** | Week 1 | **Rest / Light Review** (No new questions) |\n| **Mon** | Week 2 | Complete Questions 21–25 |\n| **Tue** | Week 2 | Complete Questions 26–30 |\n| **Wed** | Week 2 | Complete Questions 31–35 |\n| **Thu** | Week 2 | Complete Questions 36–40 |\n| **Fri** | Week 2 | **Mock Exam** (Free day) |\n\n### 4. Strategic Tips for Success\n\n*   **The \"Buffer\" Day:** Since you have exactly 8 days for 40 questions, there is no buffer for missed days. If you fall behind on a specific day, you will need to borrow time from the next day or extend the mock exam slightly.\n*   **Active Recall:** Since you are doing only 5 questions a day, do not just read the answers. Spend 10–15 minutes after each session reviewing *why* you got the questions wrong. This ensures the 5 questions count as more than 5 questions.\n*   **Mock Exam Simulation:** On the second Friday, treat this exactly like the real test. Set a timer, find a quiet place, and do not look at notes. This will give you the most accurate assessment of your readiness.\n*   **Flexibility:** If you find the questions are easier than expected, you could finish early and use the extra time for a second pass on difficult topics or a lighter review of the first 20 questions.\n\n**Summary:** Aim for **5 questions per weekday** from Monday through Thursday of both weeks. Save the second Friday entirely for your mock exam.",
+      "output_tokens": 702,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "open-dev-006-noisy",
+      "sample": 0,
+      "status": "ok",
+      "text": "To achieve your goal of finishing 40 questions by the second Friday with a dedicated mock exam on that day, we need to break down your available study time and allocate the questions accordingly.\n\n### 1. Analyze Your Timeline\n*   **Start Date:** Monday (Week 1)\n*   **End Date:** Friday (Week 2)\n*   **Study Days:** Weekdays only (Monday, Tuesday, Wednesday, Thursday, Friday).\n*   **Total Study Days:** 10 days.\n*   **Constraint:** The **second Friday** must be reserved for the mock exam.\n\nThis leaves you with **9 days** of actual question practice (Mon–Thu of Week 1, and Mon–Thu of Week 2).\n\n### 2. Calculate the Daily Load\nYou have 40 questions to complete over 9 study days.\n\n$$40 \\text{ questions} \\div 9 \\text{ days} \\approx 4.44 \\text{ questions per day}$$\n\nSince you cannot do a fraction of a question, you should aim for a mix of **4 and 5 questions per day** to stay on track.\n\n### 3. Proposed Schedule\n\nHere is a balanced distribution that ensures you finish the questions by Thursday of Week 2, leaving the entire second Friday free for the mock exam.\n\n#### **Week 1: Building Momentum**\n*   **Monday:** 5 questions\n*   **Tuesday:** 5 questions\n*   **Wednesday:** 4 questions\n*   **Thursday:** 4 questions\n    *   *Week 1 Total:* 18 questions\n\n#### **Week 2: Finishing Strong**\n*   **Monday:** 5 questions\n*   **Tuesday:** 5 questions\n*   **Wednesday:** 4 questions\n*   **Thursday:** 4 questions\n    *   *Week 2 Total:* 18 questions\n    *   *Grand Total:* 36 questions... **Wait, let's re-calculate.**\n\n*Correction:* $5+5+4+4 = 18$. $18 \\times 2 = 36$. I am short 4 questions. Let's adjust the distribution to ensure we hit exactly 40.\n\n**Revised Distribution Strategy:**\nWe need a total of 40 questions across 9 days.\nLet's do **5 questions** on 4 days and **4 questions** on 5 days.\n$(4 \\times 5) + (5 \\times 4) = 20 + 20 = 40$. Perfect.\n\n#### **Final Optimized Schedule**\n\n| Day | Week | Questions to Do | Cumulative Total |\n| :--- | :--- | :---: | :---: |\n| **Monday** | Week 1 | **5** | 5 |\n| **Tuesday** | Week 1 | **5** | 10 |\n| **Wednesday** | Week 1 | **4** | 14 |\n| **Thursday** | Week 1 | **4** | 18 |\n| **Friday** | Week 1 | **Rest / Review** | 18 |\n| **Monday** | Week 2 | **5** | 23 |\n| **Tuesday** | Week 2 | **5** | 28 |\n| **Wednesday** | Week 2 | **4** | 32 |\n| **Thursday** | Week 2 | **4** | 36 |\n| **Friday** | Week 2 | **4** | **40** |\n\n*Wait, if I do 4 on the second Friday, I have no time for the mock exam.*\n\n**Let's try a different split:**\nWe need to finish the 40 questions by **Thursday of Week 2** so the **Friday** is free.\nDays available: Mon, Tue, Wed, Thu (Week 1) + Mon, Tue, Wed, Thu (Week 2) = 8 days?\nNo, you said \"Start on Monday\" and \"Study on weekdays\".\nIf you start Monday Week 1, the days are:\n1. Mon W1\n2. Tue W1\n3. Wed W1\n4. Thu W1\n5. Fri W1 (You can study this day, just not the mock)\n6. Mon W2\n7. Tue W2\n8. Wed W2\n9. Thu W2\n10. Fri W2 (**Mock Exam**)\n\nSo you actually have **10 days** to study questions, but the last day (Fri W2) is blocked.\nAvailable study days for questions: **9 days** (Mon W1 through Thu W2).\nWait, if I use Fri W1 for studying, I have 10 days total minus 1 day (Fri W2) = 9 days.\n$40 / 9 = 4.44$.\n\nLet's stick to the **9-day plan** (Mon-Thu W1 + Mon-Thu W2) and use Fri W1 as a buffer or lighter day, OR simply spread the load evenly.\n\n**The Best Approach:**\nDo **4 or 5 questions** every weekday from Monday Week 1 through Thursday Week 2.\nTotal days: 9.\nTarget: 40 questions.\n\n*   **Mon W1:** 5\n*   **Tue W1:** 5\n*   **Wed W1:** 4\n*   **Thu W1:** 4\n*   **Fri W1:** 4 (Use this day to finish the batch early)\n*   **Mon W2:** 4\n*   **Tue W2:** 4\n*   **Wed W2:** 4\n*   **Thu W2:** 4\n*   **Fri W2:** **MOCK EXAM**\n\nLet's sum that up: $5+5+4+4+4+4+4+4+4 = 38$. Still 2 short.\n\n**Final Correct Calculation:**\nYou have 9 days to do the questions.\n$40 \\div 9 = 4$ remainder $4$.\nThis means you must do **5 questions on 4 days** and **4 questions on 5 days**.\n\n**Recommended Schedule:**\n\n*   **Week 1:**\n    *   **Monday:** 5 questions\n    *   **Tuesday:** 5 questions\n    *   **Wednesday:** 4 questions\n    *   **Thursday:** 4 questions\n    *   **Friday:** 4 questions *(Finish Week 1 with 22 questions done)*\n*   **Week 2:**\n    *   **Monday:** 4 questions\n    *   **Tuesday:** 4 questions\n    *   **Wednesday:** 4 questions\n    *   **Thursday:** 4 questions\n    *   **Friday:** **MOCK EXAM**\n\n**Total Check:** $5+5+4+4+4 + 4+4+4+4 = 40$.\n**Result:** You finish all questions by Thursday of Week 2, leaving the entire second Friday free for your mock exam.\n\n### Summary of Action Plan\n1.  **Mon–Thu (Week 1):** Do 5, 5, 4, 4 questions respectively.\n2.  **Fri (Week 1):** Do 4 questions.\n3.  **Mon–Thu (Week 2):** Do 4 questions each day.\n4.  **Fri (Week 2):** **Take the Mock Exam.**\n\nThis schedule gives you a slight buffer on the first few days (doing 5 questions) to ensure you don't fall behind if you get stuck on a difficult question, while keeping the workload manageable (4-5 questions/day) for the rest of the week.",
+      "output_tokens": 1686,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "open-dev-007",
+      "sample": 0,
+      "status": "ok",
+      "text": "The choir's winter concert on Saturday, 14 December at 19:00 has been moved from the Old Ropeworks to Brimwater School due to a heating failure. Members must attend the final rehearsals on 3 and 10 December to learn three new pieces and sell their ten allocated tickets. Please arrive by 17:30 in black attire with a colored scarf, and remember to return any unsold tickets and money at the 10 December rehearsal.",
+      "output_tokens": 103,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "open-dev-007-noisy",
+      "sample": 0,
+      "status": "ok",
+      "text": "The choir's winter concert on Saturday, 14 December at 19:00 has been moved from the Old Ropeworks to Brimwater School due to a heating failure. Members must attend the final rehearsals on 3 and 10 December to learn three new pieces and sell their ten allocated tickets. Please arrive by 17:30 in black attire with a colored scarf, and remember to return any unsold tickets and money at the 10 December rehearsal.",
+      "output_tokens": 103,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "open-dev-008",
+      "sample": 0,
+      "status": "ok",
+      "text": "Here is the step-by-step breakdown of your scheduling situation:\n\n### 1. Calculate Your Available Capacity\n*   **Available Days:** Monday and Wednesday.\n*   **Time Slot:** 16:00 to 19:00 (3 hours total per day).\n*   **Session Duration:** 1 hour.\n*   **Total Available Slots:**\n    *   Monday: 3 slots (16:00, 17:00, 18:00)\n    *   Wednesday: 3 slots (16:00, 17:00, 18:00)\n    *   **Total:** $3 + 3 = 6$ slots.\n\n### 2. Calculate the Students' Requirements\n*   **Number of Students:** 4.\n*   **Sessions Required per Student:** 2.\n*   **Total Sessions Needed:** $4 \\text{ students} \\times 2 \\text{ sessions} = 8$ slots.\n\n### 3. Comparison\n*   **Slots Available:** 6\n*   **Slots Needed:** 8\n*   **Shortfall:** $8 - 6 = 2$ slots.\n\n### Conclusion\n**No, you cannot fit everyone in.** You have enough time for only 6 sessions, but the four students require 8 sessions total. You will be short by 2 hours of tutoring time.\n\n---\n\n### Your Options\nTo accommodate all four students, you have a few logical options:\n\n1.  **Extend Your Hours:**\n    *   Add one more hour on either Monday or Wednesday (e.g., start at 15:00 or end at 20:00). This would give you 7 slots, but you would still be short by 1 slot. You would need to add **two** extra hours total (e.g., 15:00–19:00 on both days) to reach the required 8 slots.\n    *   *Alternative:* Add a session on Thursday, Friday, or Saturday if those days are free.\n\n2.  **Reduce the Number of Sessions per Student:**\n    *   Negotiate with the students to take only **1 session** each. This would use exactly 4 of your 6 available slots, leaving 2 slots open for future bookings or as a buffer.\n\n3.  **Combine Sessions (Group Tutoring):**\n    *   If the curriculum allows, you could run a **group session** where all 4 students attend one hour together.\n    *   You could schedule 2 group sessions (e.g., Monday 16:00–17:00 and Wednesday 16:00–17:00).\n    *   *Note:* This fulfills the \"two sessions\" requirement for each student but only utilizes 2 of your available slots, leaving the rest of your time free.\n\n4.  **Drop a Student:**\n    *   If you cannot change your hours or the students' requirements, you would need to decline one student to fit the other three (who would take 6 slots total, filling your entire schedule).",
+      "output_tokens": 679,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "open-dev-008-noisy",
+      "sample": 0,
+      "status": "ok",
+      "text": "Let's break down the math to see if you can fit everyone in.\n\n### 1. Calculate Your Available Slots\nYou are free on **Monday** and **Wednesday** from **16:00 to 19:00**.\n*   Total time available per day: 3 hours.\n*   Session length: 1 hour.\n*   **Total sessions available per day:** 3.\n*   **Total sessions available for the week:** $3 \\text{ (Mon)} + 3 \\text{ (Wed)} = 6$ sessions.\n\n### 2. Calculate the Demand\nYou have **4 students**, and each wants **2 sessions**.\n*   Total sessions needed: $4 \\text{ students} \\times 2 \\text{ sessions} = 8$ sessions.\n\n### 3. The Comparison\n*   **Available:** 6 sessions\n*   **Needed:** 8 sessions\n*   **Shortfall:** $8 - 6 = 2$ sessions\n\n**Conclusion:** No, you **cannot** fit everyone in with your current schedule. You are short by 2 hours of tutoring time.\n\n---\n\n### Options to Resolve This\n\nHere are a few ways to solve the problem, ranging from adjusting schedules to expanding your availability:\n\n#### Option A: Adjust Session Lengths (Most Flexible)\nSince you are short by 2 hours total, you could ask the students if they are willing to combine their two sessions into one longer block.\n*   **Proposal:** Instead of two 1-hour sessions, each student attends **one 2-hour session** (e.g., 16:00–18:00 or 17:00–19:00).\n*   **Math:** $4 \\text{ students} \\times 1 \\text{ long session} = 4 \\text{ slots needed}$. You have 6 slots available, so this works perfectly.\n\n#### Option B: Extend Your Availability\nYou need 2 more hours. You could offer to tutor on a different day or extend your current days.\n*   **Add a Day:** Are you free on Thursday, Friday, or Saturday? Even one extra hour on a new day would help, but you need 2 hours.\n*   **Extend Current Days:** Could you stay until 20:00 on Monday or Wednesday? That would give you 4 extra slots ($2 \\text{ days} \\times 2 \\text{ hours}$), which is more than enough.\n\n#### Option C: Reduce the Number of Students\nIf you cannot change your schedule or the students' preferences:\n*   You can only take **3 students** (requiring 6 sessions total).\n*   One student would have to wait for the next week, or you could offer them a single session this week and the second session next week.\n\n#### Option D: Staggered Scheduling (If students have flexibility)\nIf the students don't strictly need their two sessions to be on the *same* day, you could try to pack them tightly, but the math remains the same: you simply do not have enough \"hour-slots\" in the week to give 4 people 2 hours each. The only way this works without adding time is **Option A** (longer sessions).\n\n**Recommendation:**\nThe easiest solution is usually **Option A**. Tell the students: *\"I have 6 hours available this week, but you need 8. Would you be open to doing one 2-hour session per person instead of two 1-hour sessions?\"* This keeps your schedule simple and ensures everyone gets their full 2 hours of tutoring.",
+      "output_tokens": 776,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "open-dev-009",
+      "sample": 0,
+      "status": "ok",
+      "text": "Here is the step-by-step breakdown to determine your savings goal and whether it is achievable.\n\n### 1. Calculate Your Monthly Disposable Income\nFirst, we need to determine how much money you actually have available to save after covering your fixed costs and your desired \"going out\" budget.\n\n*   **Take-home pay:** $1,900\n*   **Fixed costs:** -$1,480\n*   **Going out budget:** -$120\n*   **Remaining for savings:** $1,900 - $1,480 - $120 = **$300**\n\nYou have **$300** available each month specifically for saving toward your holiday.\n\n### 2. Calculate the Total Amount Needed to Save\nNext, we figure out the gap between your current savings and your holiday goal.\n\n*   **Holiday Goal:** $1,100\n*   **Current Savings:** $250\n*   **Amount needed to save:** $1,100 - $250 = **$850**\n\n### 3. Determine the Required Monthly Savings\nNow, we divide the amount needed by the number of months you have left.\n\n*   **Amount needed:** $850\n*   **Timeframe:** 5 months\n*   **Required monthly savings:** $850 ÷ 5 = **$170**\n\n### 4. Feasibility Check\n*   **Money available to save:** $300\n*   **Money required to save:** $170\n\nSince **$300 > $170**, you have a surplus of **$130** per month. This means you can easily meet your goal while still keeping your fixed costs and going-out budget intact.\n\n### Conclusion\n\n**How much do you need to save each month?**\nYou need to save **$170** per month.\n\n**Can you manage it?**\n**Yes, absolutely.** You have enough disposable income ($300) to cover the required savings ($170) with $130 left over each month. You could even increase your \"going out\" budget or add extra savings to your emergency fund if you wish.",
+      "output_tokens": 477,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "open-dev-009-noisy",
+      "sample": 0,
+      "status": "ok",
+      "text": "Here is the step-by-step breakdown to determine your savings goal and whether it is achievable.\n\n### 1. Calculate Your Monthly Disposable Income\nFirst, we need to determine how much money you actually have available to save after covering your fixed costs and your desired \"going out\" budget.\n\n*   **Monthly Take-home Pay:** $1,900\n*   **Fixed Costs:** -$1,480\n*   **Going Out Budget:** -$120\n*   **Remaining for Savings:** $1,900 - $1,480 - $120 = **$300**\n\nYou have **$300** available each month specifically for saving toward your holiday fund.\n\n### 2. Calculate the Total Amount Needed to Save\nNext, let's look at the gap between your current savings and your goal.\n\n*   **Holiday Goal:** $1,100\n*   **Current Savings:** $250\n*   **Amount Still Needed:** $1,100 - $250 = **$850**\n\n### 3. Determine the Required Monthly Savings\nNow, we divide the amount still needed by the number of months you have left (5 months).\n\n*   **Amount Needed:** $850\n*   **Timeframe:** 5 months\n*   **Required Monthly Savings:** $850 ÷ 5 = **$170**\n\n### 4. Can You Manage It?\nLet's compare what you need to save against what you can afford to save.\n\n*   **Required Savings:** $170/month\n*   **Available Savings:** $300/month\n\n**The Math:**\nSince $300 (available) is greater than $170 (required), **yes, you can absolutely manage this.**\n\nIn fact, you will finish your goal with extra money left over each month.\n*   **Surplus per month:** $300 - $170 = $130\n*   **Total surplus over 5 months:** $130 × 5 = $650\n\nThis means if you strictly follow this plan, you will reach your $1,100 goal in 5 months and still have **$650** remaining in your pocket at the end of the period (which you could use for the holiday itself or save for next year).\n\n### Final Conclusion\n\n*   **You need to save:** **$170 per month**.\n*   **Can you manage it?** **Yes.** You have $300 available to save, which is significantly higher than the $170 required. You are on track to reach your goal comfortably with a surplus of $650 by the end of the 5 months.",
+      "output_tokens": 593,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "open-dev-010",
+      "sample": 0,
+      "status": "ok",
+      "text": "Please be aware that from May 1st to September 30th, your dog is prohibited from the main beach between 10:00 and 18:00, so you will need to walk on the north beach during those afternoon hours. While the village fete on July 19th features a dog show, the main beach remains off-limits to dogs during the peak summer afternoon times you typically visit.",
+      "output_tokens": 90,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "open-dev-010-noisy",
+      "sample": 0,
+      "status": "ok",
+      "text": "Please be aware that from May 1st to September 30th, you cannot walk your dog on the main beach between 10:00 and 18:00, so you'll need to switch to the north beach during those afternoon hours. While the village fete on July 19th will feature a dog show, please note that the beach café is reopening on June 1st with new owners and an extended menu.",
+      "output_tokens": 94,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "open-dev-011",
+      "sample": 0,
+      "status": "ok",
+      "text": "*   Starting August 1, the Wayfern card can be topped up via the app with funds arriving within ten minutes, alongside existing machine options, while the card's physical design remains unchanged.\n*   Existing daily and new weekly fare caps (7.20 and 30 respectively) are applied automatically without requiring card registration, and unused balances on inactive cards can be claimed for up to six years.\n*   Paper single tickets will cease to be sold on buses from September 1, leaving the Wayfern card and mobile phone as the only accepted payment methods.",
+      "output_tokens": 117,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "open-dev-011-noisy",
+      "sample": 0,
+      "status": "ok",
+      "text": "*   Starting August 1, the Wayfern card can be topped up via the app (funds arrive within 10 minutes) or at station machines, with no need to replace the physical card.\n*   Existing daily and weekly fare caps remain unchanged at 7.20 and 30 respectively, while inactive cards will be closed after two years of no use.\n*   Paper single tickets will cease to be sold on buses from September 1, requiring passengers to use a Wayfern card or mobile payment instead.",
+      "output_tokens": 110,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "open-dev-012",
+      "sample": 0,
+      "status": "ok",
+      "text": "Two siblings find a hidden map in their grandmother's attic that leads them to a tin of flower and vegetable seeds instead of treasure. After planting the seeds together, they watch their garden bloom just as it did when their grandmother was alive.",
+      "output_tokens": 48,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "open-dev-012-noisy",
+      "sample": 0,
+      "status": "ok",
+      "text": "Two siblings find a hidden map in their grandmother's attic that leads them to a tin of special flower and vegetable seeds. After planting the seeds together, they watch their garden bloom just as it did when their grandmother was alive.",
+      "output_tokens": 46,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "open-dev-013",
+      "sample": 0,
+      "status": "ok",
+      "text": "Here is the breakdown of the timeline and a sensible plan to propose to your friend.\n\n### 1. The Timeline Calculation\n\nFirst, let's look at the math based on your current numbers:\n\n*   **Total Debt:** $360\n*   **Payment Amount:** $45\n*   **Frequency:** Every 2 weeks (Bi-weekly)\n\n**Step-by-step:**\n1.  **Number of payments needed:** $360 \\div 45 = 8$ payments.\n2.  **Time per payment:** 2 weeks.\n3.  **Total duration:** $8 \\text{ payments} \\times 2 \\text{ weeks} = 16 \\text{ weeks}$.\n\n**The Result:**\nIt will take exactly **16 weeks** (which is **4 months**) to pay off the debt in full, assuming you make every payment on time.\n\n*Note: If you can increase your payment slightly (e.g., to $50), you would finish in 7.2 months, or roughly 3 months if you pay $60. But sticking to $45 keeps the plan simple.*\n\n---\n\n### 2. A Sensible Plan to Agree With Your Friend\n\nWhen discussing debt repayment with a friend, clarity and reliability are key. You want to show that you have a concrete plan rather than just a vague promise.\n\nHere is a step-by-step guide on how to structure this conversation and agreement:\n\n#### Step A: The Conversation Script\nApproach the conversation calmly and directly. Avoid making excuses; focus on the solution.\n\n> \"I've been thinking about the $360 I owe you, and I want to make sure I get it back to you as soon as possible. Based on my current budget, I can commit to paying **$45 every two weeks**.\n>\n> If we start today, that means the debt will be fully cleared in **4 months (16 weeks)**. Does that timeline work for you?\"\n\n#### Step B: Define the Start Date and Method\nVagueness leads to missed payments. You need to lock in the logistics:\n*   **Start Date:** \"I can make the first payment on [Date, e.g., next Friday].\"\n*   **Payment Method:** Agree on a specific method (e.g., Venmo, Cash App, Bank Transfer, or Cash). Digital trails are often better for both parties to track progress.\n*   **Due Date:** \"I will send the $45 every other Friday.\"\n\n#### Step C: Create a Visual Tracker\nTo build trust, offer to share a simple tracking method. This shows you are organized.\n*   **Option 1 (Digital):** Create a shared Google Sheet or a simple text thread where you update the balance after every payment.\n    *   *Example:* \"Payment 1: $45. Balance: $315.\"\n*   **Option 2 (Visual):** If you are meeting in person, you could even write it on a piece of paper and cross off the weeks as they go.\n\n#### Step D: The \"What If\" Clause\nLife happens. It is sensible to agree on what happens if a payment is late, so you don't have to argue about it later.\n*   *Suggestion:* \"If I miss a payment due to an emergency, I will let you know immediately and make up the missed amount within the next two weeks.\"\n\n### Summary Checklist for Your Agreement\nBefore you hang up or leave the conversation, ensure you have agreed on these four points:\n1.  **Amount:** $45 per payment.\n2.  **Frequency:** Every 2 weeks (specify the day, e.g., every other Friday).\n3.  **End Date:** The specific date the debt will be zero (4 months from start).\n4.  **Method:** How the money will be transferred.\n\nBy presenting a clear 4-month roadmap, you demonstrate responsibility and respect for your friend's time and money.",
+      "output_tokens": 849,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "open-dev-013-noisy",
+      "sample": 0,
+      "status": "ok",
+      "text": "Here is the breakdown of the timeline and a sensible plan to propose to your friend.\n\n### 1. The Timeline Calculation\n\nFirst, let's look at the math based on your current numbers:\n\n*   **Total Debt:** $360\n*   **Payment Amount:** $45\n*   **Frequency:** Every 2 weeks (Bi-weekly)\n\n**Step-by-step:**\n1.  **Number of payments needed:** $360 / $45 = **8 payments**.\n2.  **Time per payment:** 2 weeks.\n3.  **Total duration:** 8 payments × 2 weeks = **16 weeks**.\n\n**The Answer:**\nIt will take **16 weeks** (which is exactly **4 months**) to pay off the debt if you stick strictly to this schedule.\n\n*Note: This calculation assumes there is no interest or late fees. If your friend charges interest, the total time will be longer.*\n\n---\n\n### 2. A Sensible Plan to Agree With Her\n\nWhen discussing debt repayment with a friend, the goal is to be transparent, reliable, and respectful of their time. Here is a step-by-step guide on how to structure the conversation and the agreement.\n\n#### Step A: Prepare Before the Conversation\n*   **Confirm the math:** Ensure both of you agree on the total amount ($360) and the start date.\n*   **Set a hard deadline:** Decide on a specific date 4 months from now when the final payment will be made.\n*   **Choose the method:** Decide how you will transfer money (Venmo, CashApp, Bank Transfer, or Cash). Digital trails are best for clarity.\n\n#### Step B: The Conversation Script\nApproach the conversation calmly. You might say:\n> \"I want to make sure I get this settled with you as soon as possible. I've calculated that if I pay $45 every two weeks, I can clear the full $360 in exactly four months. Does that timeline work for you?\"\n\n#### Step C: Key Elements of the Agreement\nTo make this \"sensible\" and low-stress for both parties, include these points in your agreement:\n\n1.  **Fixed Dates:** Instead of saying \"every two weeks,\" agree on specific calendar dates (e.g., \"The 1st and the 15th of every month\" or \"Every other Tuesday\"). This removes ambiguity.\n2.  **Automatic Reminders:** Offer to send a reminder 24 hours before the payment is due. This shows proactivity.\n3.  **The Final Payment:** Explicitly state that the 8th payment will clear the balance completely.\n4.  **Contingency Plan:** Briefly mention what happens if an emergency comes up.\n    *   *Example:* \"If I miss a payment due to an emergency, I will pay the missed amount immediately and add an extra $10 to the next payment to get back on track.\"\n5.  **No Interest:** If you haven't discussed interest, explicitly state: \"I am happy to pay this back with no interest added, just the principal amount.\"\n\n#### Step D: Written Confirmation\nEven though it's a friend, a simple text message summarizing the plan serves as a great memory aid.\n> *Example Text:* \"Just confirming our plan: I'll send $45 every two weeks starting [Date]. That will clear the $360 in 4 months by [Final Date]. Thanks for understanding!\"\n\n### Summary Checklist for You\n- [ ] Calculate the 8 payments ($45 x 8 = $360).\n- [ ] Pick 8 specific dates over the next 4 months.\n- [ ] Propose the \"4-month, no-interest\" plan to your friend.\n- [ ] Send a confirmation text once agreed upon.\n\nBy being organized and offering a clear end date, you show your friend that you take the debt seriously, which usually builds trust rather than causing friction.",
+      "output_tokens": 845,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "open-dev-014",
+      "sample": 0,
+      "status": "ok",
+      "text": "To determine how many bags of flour you need to order, let's break down the weekly sales and calculate the total flour requirement step-by-step.\n\n### Step 1: Calculate Total Loaves Sold Per Week\nFirst, we need to find the total number of loaves sold in a standard week (Monday through Saturday).\n\n*   **Weekdays (Monday–Friday):** 5 days $\\times$ 45 loaves/day = $225$ loaves\n*   **Saturday:** 1 day $\\times$ 70 loaves = $70$ loaves\n*   **Sunday:** Closed ($0$ loaves)\n\n**Total Weekly Loaves:**\n$$225 + 70 = 295 \\text{ loaves}$$\n\n### Step 2: Calculate Total Flour Required (in kg)\nNext, we calculate the total weight of flour needed based on the usage per loaf.\n\n*   **Flour per loaf:** $0.5$ kg\n*   **Total flour needed:** $295 \\text{ loaves} \\times 0.5 \\text{ kg/loaf}$\n\n$$295 \\times 0.5 = 147.5 \\text{ kg}$$\n\n### Step 3: Calculate Number of Bags Required\nNow, we divide the total flour needed by the weight of a single bag to find the number of bags.\n\n*   **Weight per bag:** $25$ kg\n*   **Calculation:** $147.5 \\text{ kg} / 25 \\text{ kg/bag}$\n\n$$147.5 / 25 = 5.9 \\text{ bags}$$\n\n### Step 4: Determine Final Order Quantity\nSince you cannot order a fraction of a bag, you must round up to the nearest whole number to ensure you have enough flour for the entire week.\n\n*   $5.9$ rounds up to **6**.\n\n*(Self-Check: 5 bags would provide $125$ kg, which is not enough. 6 bags provide $150$ kg, which covers the $147.5$ kg needed with a small surplus.)*\n\n### Conclusion\nYou should order **6** bags of flour each week.",
+      "output_tokens": 486,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "open-dev-014-noisy",
+      "sample": 0,
+      "status": "ok",
+      "text": "To determine how many bags of flour you need to order, let's break down the weekly sales and calculate the total flour requirement step-by-step.\n\n### Step 1: Calculate Total Loaves Sold Per Week\nFirst, we need to find the total number of loaves sold in a standard week (Monday through Saturday).\n\n*   **Weekdays (Monday–Friday):** 5 days $\\times$ 45 loaves/day = $225$ loaves\n*   **Saturday:** 1 day $\\times$ 70 loaves = $70$ loaves\n*   **Sunday:** Closed ($0$ loaves)\n\n**Total Weekly Loaves:**\n$$225 + 70 = 295 \\text{ loaves}$$\n\n### Step 2: Calculate Total Flour Required\nNext, we calculate the total weight of flour needed for 295 loaves. Since each loaf uses $0.5$ kg of flour:\n\n$$295 \\text{ loaves} \\times 0.5 \\text{ kg/loaf} = 147.5 \\text{ kg}$$\n\n### Step 3: Calculate Number of Bags Needed\nFlour comes in $25$ kg bags. We divide the total required weight by the weight of one bag:\n\n$$147.5 \\text{ kg} \\div 25 \\text{ kg/bag} = 5.9 \\text{ bags}$$\n\n### Step 4: Determine Final Order Quantity\nSince you cannot order a fraction of a bag, you must round up to the next whole number to ensure you have enough flour for the entire week.\n\n*   5 bags would provide $125$ kg (not enough).\n*   6 bags would provide $150$ kg (sufficient).\n\n### Conclusion\nYou should order **6** bags of flour each week.",
+      "output_tokens": 406,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "open-dev-015",
+      "sample": 0,
+      "status": "ok",
+      "text": "Imagine you are standing on the first floor of a house, holding two balls in your hand: one is a heavy steel ball, and the other is a light wooden ball. Even though the steel ball feels much heavier in your hand, let's pretend they are exactly the same size.\n\nIf you let go of both of them at the exact same moment, here is what happens:\n\n**They will hit the ground at almost the exact same time.**\n\n### Why does this happen?\nYou might think, \"But the steel ball is heavier! It should fall faster, right?\"\n\nActually, there is a special force called **gravity** that pulls everything toward the Earth. Gravity pulls on the steel ball harder than it pulls on the wooden ball because the steel is heavier. However, the steel ball is also \"stubborn\" to move because it has more mass.\n\nIt turns out that these two things cancel each other out perfectly:\n1.  Gravity pulls the heavy ball down with more force.\n2.  The heavy ball resists moving with more strength.\n3.  The result is that they accelerate (speed up) at the **same rate**.\n\nThink of it like a race where the heavy ball has a bigger engine (gravity pulling it) but also a heavier car to push (its own weight). The light ball has a tiny engine but a tiny car. In the end, they both speed up at the same pace.\n\n### The One Tiny Catch: Air\nIn a perfect vacuum (like space with no air), they would hit the ground at the *exact* same millisecond.\n\nBut we are on Earth, and there is **air** around us. Air acts like a soft cushion.\n*   Because the wooden ball is light, the air pushes against it a little bit more, slowing it down just a tiny fraction.\n*   The heavy steel ball is so heavy that the air's push doesn't slow it down much at all.\n\nSo, in real life, the steel ball might hit the ground a split-second *before* the wooden ball, but for a drop from just one floor (which isn't very high), the difference is so small that if you watched it with your eyes, **they would look like they landed together.**\n\n**The Big Idea:**\nThis is a famous idea from the scientist Galileo Galilei. He showed us that **how heavy something is doesn't change how fast it falls** (as long as air doesn't mess it up too much). A feather falls slowly because it is so light that the air catches it easily, but if you dropped a feather and a hammer on the Moon (where there is no air), they would hit the ground at the same time!",
+      "output_tokens": 563,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "open-dev-015-noisy",
+      "sample": 0,
+      "status": "ok",
+      "text": "Imagine you are standing on the edge of a first-floor window (which is about 10 feet or 3 meters high). You hold two balls in your hand: one is a heavy steel ball, and the other is a light wooden ball. Even though they weigh very different amounts, they are exactly the same size.\n\nIf you let go of them at the exact same moment, here is what happens:\n\n**They will hit the ground at almost the exact same time.**\n\n### Why does this happen?\nYou might think the heavy steel ball will fall faster because it is heavier, like a superhero with more power. But in the real world, **gravity pulls on everything with the same strength relative to its size.**\n\nThink of gravity like a giant magnet pulling everything down.\n*   The heavy steel ball is big and strong, so it pulls itself down hard.\n*   The light wooden ball is small and weak, so it pulls itself down gently.\n\nHowever, because the steel ball is so heavy, it has a lot of \"inertia\" (resistance to moving). It takes a lot of force to get it going. The wooden ball is light, so it gets pulled down easily.\n\n**The math balances out perfectly:** The heavy ball wants to stay up more than the light one, but gravity pulls it down harder than it pulls the light one. These two things cancel each other out, so they both accelerate (speed up) at the same rate: about 9.8 meters per second for every second they fall.\n\n### The Only Thing That Changes Things: Air\nIn a perfect vacuum (a place with no air at all), they would hit the ground at the *exact* same split-second.\n\nBut we live in a world with air. Air acts like a thick soup that pushes back against falling objects. This is called **air resistance**.\n*   Because the balls are the **same size**, the air pushes back on them equally.\n*   Since the steel ball is so heavy, that little push from the air doesn't slow it down much.\n*   Since the wooden ball is light, the air might slow it down a tiny, tiny bit more.\n\n**The Result:**\nOn a first floor, the drop is so short that the air doesn't have enough time to make a big difference. You will see them land together, maybe within a fraction of a second of each other. It looks like magic, but it's actually physics!\n\n*(Note: If you dropped them from a very tall building, like the Empire State Building, the wooden ball might float down slowly while the steel ball zooms past it, because the air would have more time to push against the light ball. But from a first floor? They are a team!)*",
+      "output_tokens": 573,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "open-dev-016",
+      "sample": 0,
+      "status": "ok",
+      "text": "Hello! Welcome to university. One of the most powerful (and slightly tricky) economic concepts you'll encounter early on is **Opportunity Cost**.\n\nIn simple terms, **opportunity cost is the value of the next best thing you give up when you make a choice.**\n\nIt's not just about money; it's about time, energy, and potential futures. Here is how it breaks down for your specific situation as a first-year student.\n\n### The Core Idea: There Is No \"Free\" Lunch\nIn economics, we assume resources (like your time and money) are scarce. Because you only have 24 hours in a day and a limited budget, every time you choose to do one thing, you are automatically saying \"no\" to something else.\n\nThe **opportunity cost** is that \"something else.\"\n\n### Real-World Examples for a Student\n\nLet's look at three common scenarios you might face this semester:\n\n#### 1. The Study vs. Party Dilemma\nImagine it's Friday night. You have a big exam tomorrow, but your friends are going to a party.\n*   **Choice A:** You go to the party.\n*   **Choice B:** You study at the library.\n\nIf you choose to go to the party, the **opportunity cost** isn't just the $20 you spend on drinks. It is the **grade improvement** you could have achieved by studying, plus the peace of mind of being prepared. Even if you study and get an A, the opportunity cost of the party is the *potential* A you sacrificed.\n\n#### 2. The Part-Time Job vs. Internship\nYou have two job offers:\n*   **Job A:** A local coffee shop paying $15/hour.\n*   **Job B:** An unpaid internship at a tech company that offers great networking and a future job offer.\n\nIf you take the coffee shop job, you earn cash now. But the **opportunity cost** is the **experience, connections, and future career trajectory** you would have gained from the internship. Conversely, if you take the internship, the opportunity cost is the $15/hour you aren't earning right now.\n\n#### 3. Buying a New Laptop\nYou want a new laptop for your engineering classes. You have $1,000.\n*   **Choice:** Buy the laptop.\n*   **Opportunity Cost:** The **travel fund** you could have built up, the **textbook** you could have bought, or the **investment** you could have made that might grow over the next four years.\n\n### Why Does This Matter to You?\n\nUnderstanding opportunity cost changes how you make decisions. It forces you to look beyond the immediate surface of a decision.\n\n*   **It highlights trade-offs:** You can't have everything. Recognizing what you are sacrificing helps you prioritize what truly matters to your goals.\n*   **It applies to time, not just money:** Your time is your most valuable asset. Spending 3 hours scrolling on social media has an opportunity cost of 3 hours you could have used to learn a new skill, exercise, or sleep.\n*   **It helps with long-term planning:** When you choose a major, you aren't just picking a class schedule; you are choosing a career path. The opportunity cost of picking \"Business\" over \"Computer Science\" is the specific set of skills and salary potential associated with the latter.\n\n### A Quick Summary\nNext time you are deciding between two options, ask yourself:\n> *\"If I choose Option A, what is the single best thing I am giving up by not choosing Option B?\"*\n\nThat \"best thing you are giving up\" is your **opportunity cost**.\n\nMastering this concept will help you navigate university life with a clearer, more strategic mindset. Good luck with your first year!",
+      "output_tokens": 806,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "open-dev-016-noisy",
+      "sample": 0,
+      "status": "ok",
+      "text": "Hello! Welcome to university. You are likely standing at a crossroads right now, deciding between studying for an exam, working a part-time job, or going out with friends.\n\nIn economics and decision-making, the concept that explains the hidden price of those choices is called **Opportunity Cost**.\n\n### The Simple Definition\n**Opportunity cost is the value of the *next best* alternative you give up when you make a choice.**\n\nIt is not just about what you spend money on; it is about what you sacrifice in terms of time, energy, and potential future benefits.\n\n### Why It Matters in University\nAs a first-year student, you might think you have infinite time and money. You probably don't. Every hour you spend in the library is an hour you *cannot* spend sleeping, working, or socializing. Every dollar you spend on a new laptop is a dollar you *cannot* save for a trip or use for groceries.\n\nOpportunity cost forces you to look beyond the immediate transaction and ask: **\"What am I missing out on by doing this?\"**\n\n---\n\n### Real-World Examples for a Student\n\nHere are three scenarios to help visualize this:\n\n#### 1. The Time Trade-off\nImagine you have **2 hours** on a Saturday afternoon.\n*   **Option A:** Study for your Microeconomics final.\n*   **Option B:** Work your part-time job at the coffee shop.\n*   **Option C:** Go to a concert with friends.\n\nIf you choose **Option A (Study)**, the opportunity cost isn't just \"not working.\" It is specifically the **wages you would have earned** from the coffee shop job (assuming that was your next best use of that time). If you chose the concert, the opportunity cost is the grade improvement you might have gotten from studying.\n\n#### 2. The Financial Trade-off\nYou have **$100** in your bank account.\n*   **Option A:** Buy a new pair of sneakers.\n*   **Option B:** Put the money in a savings account that earns 4% interest.\n\nIf you buy the sneakers, the opportunity cost is the **$4.00 in interest** you would have earned next year, plus the potential security of having that cash saved for an emergency. You aren't just spending $100; you are spending $100 + the future value of that $100.\n\n#### 3. The \"Free\" Lunch\nYou go to a free campus event.\n*   **Option A:** Attend the event.\n*   **Option B:** Stay home and sleep in.\n\nEven though the ticket is free, the opportunity cost is the **quality of sleep** you lost. If you were exhausted the next day and couldn't focus in class, the \"cost\" of the free event was actually very high.\n\n---\n\n### Key Takeaways for Your Future\n\n1.  **It's Always Present:** Even if you don't pay cash, you are always paying with something else (usually time).\n2.  **It's About the \"Next Best\":** It's not the sum of *all* other options you didn't pick; it is only the single best one you had to leave behind.\n3.  **It Helps You Decide:** Understanding opportunity cost helps you make smarter choices. If the benefit of studying for an exam is higher than the benefit of working that shift, the opportunity cost of studying is worth it.\n\n**In short:** Life is a series of trade-offs. Opportunity cost is simply the name we give to the things we have to let go of to get what we want. As you navigate your degree, keeping this in mind will help you prioritize what truly matters to you.",
+      "output_tokens": 783,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "open-dev-017",
+      "sample": 0,
+      "status": "ok",
+      "text": "To determine how much each person should pay, we need to calculate the cost per person for each subscription based on who actually uses it, and then sum those costs for each individual.\n\n### Step 1: Calculate the cost per person for each subscription\n\n**1. The 12/month subscription**\n*   **Users:** Everyone (4 people).\n*   **Cost:** $12.\n*   **Split:** $12 \\div 4 = \\$3$ per person.\n\n**2. The 9/month subscription**\n*   **Users:** Everyone (4 people).\n*   **Cost:** $9.\n*   **Split:** $9 \\div 4 = \\$2.25$ per person.\n\n**3. The 15/month subscription**\n*   **Users:** Everyone except Pia (3 people).\n*   **Cost:** $15.\n*   **Split:** $15 \\div 3 = \\$5$ per person.\n\n### Step 2: Calculate the total monthly payment for each person\n\nNow, we add the individual costs for each person based on their usage:\n\n*   **Pia:**\n    *   Pays for the 12 subscription: $\\$3$\n    *   Pays for the 9 subscription: $\\$2.25$\n    *   Does **not** pay for the 15 subscription.\n    *   **Total:** $3 + 2.25 = \\mathbf{\\$5.25}$\n\n*   **The other three housemates:**\n    *   Pays for the 12 subscription: $\\$3$\n    *   Pays for the 9 subscription: $\\$2.25$\n    *   Pays for the 15 subscription: $\\$5$\n    *   **Total:** $3 + 2.25 + 5 = \\mathbf{\\$10.25}$\n\n### Verification\nLet's check if the total collected equals the total cost of the subscriptions:\n*   Total collected from Pia: $\\$5.25$\n*   Total collected from the other 3: $3 \\times \\$10.25 = \\$30.75$\n*   **Grand Total:** $5.25 + 30.75 = \\$36$\n\n*   **Total Cost of Subscriptions:** $12 + 9 + 15 = \\$36$.\nThe amounts match.\n\n### Final Conclusion\n\n*   **Pia** should pay **$5.25** per month.\n*   **The other three housemates** should each pay **$10.25** per month.",
+      "output_tokens": 576,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "open-dev-017-noisy",
+      "sample": 0,
+      "status": "ok",
+      "text": "To determine how much each person should pay, we need to calculate the cost per person for each subscription based on who actually uses it, and then sum those costs for each individual.\n\nHere is the breakdown:\n\n### 1. Analyze the Subscriptions and Usage\n\n*   **Subscription A (Cost: $12):** Used by everyone (4 people).\n*   **Subscription B (Cost: $9):** Used by everyone (4 people).\n*   **Subscription C (Cost: $15):** Used by everyone **except** Pia (3 people).\n\n### 2. Calculate Individual Costs per Subscription\n\n**For Subscription A ($12):**\nSince all 4 housemates use it, the cost is split equally among 4 people.\n$$12 \\div 4 = \\$3 \\text{ per person}$$\n\n**For Subscription B ($9):**\nSince all 4 housemates use it, the cost is split equally among 4 people.\n$$9 \\div 4 = \\$2.25 \\text{ per person}$$\n\n**For Subscription C ($15):**\nOnly 3 people use this (Pia is excluded). The cost is split equally among those 3.\n$$15 \\div 3 = \\$5 \\text{ per person}$$\n\n### 3. Calculate Total Monthly Payment per Person\n\nNow, we add the individual costs for each person based on their usage.\n\n**For the three housemates who use all three subscriptions (including Pia's friends):**\n*   Cost from Sub A: $3\n*   Cost from Sub B: $2.25\n*   Cost from Sub C: $5\n*   **Total:** $3 + 2.25 + 5 = \\mathbf{\\$10.25}$\n\n**For Pia (who does not use the $15 subscription):**\n*   Cost from Sub A: $3\n*   Cost from Sub B: $2.25\n*   Cost from Sub C: $0 (She doesn't use it)\n*   **Total:** $3 + 2.25 + 0 = \\mathbf{\\$5.25}$\n\n### Final Conclusion\n\n*   The three housemates who use all subscriptions should pay **$10.25** per month.\n*   Pia should pay **$5.25** per month.",
+      "output_tokens": 507,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "open-dev-018",
+      "sample": 0,
+      "status": "ok",
+      "text": "Hello! Welcome to the team. As you start your shift, there's one rule in our kitchen that is non-negotiable: **never leave cooked rice sitting out on the counter for hours.**\n\nYou might think, \"It's just rice; it's not going to hurt anyone,\" but in the world of food safety, cooked rice is actually one of the most dangerous foods we handle if not managed correctly. Here is exactly why we have to be so strict about this:\n\n### 1. The \"Danger Zone\" and Bacteria Growth\nWhen rice is cooked, it becomes a perfect breeding ground for bacteria. The most common culprit is a bacterium called ***Bacillus cereus***.\n*   This bacteria lives in the soil and gets into rice grains even before they are cooked.\n*   When you cook the rice, you kill the bacteria, but **you do not kill the spores** (the dormant seeds of the bacteria).\n*   If the rice cools down slowly or sits at room temperature (between 5°C and 60°C, known as the \"Danger Zone\"), those spores wake up, multiply rapidly, and produce toxins.\n\n### 2. The Toxin Problem (Why Reheating Doesn't Help)\nThis is the most critical part: **Once *Bacillus cereus* produces toxins, reheating the rice will not destroy them.**\n*   Unlike some bacteria that die when heated, these toxins are heat-stable.\n*   If a customer eats rice that has been left out too long and then gets sick, reheating it won't make it safe. The damage is already done.\n*   Symptoms can include severe vomiting (within 1–5 hours) or diarrhea (within 6–15 hours).\n\n### 3. Our Safety Rules\nTo protect our customers and keep our kitchen certified, we follow these specific steps:\n*   **Cool Quickly:** Cooked rice must be cooled down rapidly (usually within 1 hour) and stored in the fridge at 5°C or below.\n*   **Time Limit:** Rice should generally not be left out for more than **2 hours** total (or 1 hour if the kitchen is very warm).\n*   **Discard if Unsure:** If you aren't sure how long it's been out, the only safe option is to throw it away. It is never worth the risk of a food poisoning outbreak.\n\n**In summary:**\nThink of cooked rice as a ticking time bomb if left at room temperature. By keeping it cold and moving it quickly, we ensure that our customers enjoy a delicious meal without worrying about getting sick.\n\nIf you ever see a pot of rice sitting out, please let me know immediately so we can move it to the fridge or discard it safely. Thanks for helping us keep our kitchen safe!",
+      "output_tokens": 589,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "open-dev-018-noisy",
+      "sample": 0,
+      "status": "ok",
+      "text": "Hello! Welcome to the team. As a new kitchen assistant, understanding food safety is just as important as knowing how to flip a pancake or steam vegetables.\n\nHere is the simple, critical reason why **cooked rice must never be left out on the counter for more than two hours** (or one hour if the room is very hot):\n\n### The \"Danger Zone\" and Bacteria\nWhen rice is cooked, it becomes moist and warm. This creates the perfect environment for a specific type of bacteria called **_Bacillus cereus_**.\n\n1.  **The Spores:** Even if you cook the rice perfectly, the raw rice often contains heat-resistant spores of this bacteria.\n2.  **The Growth:** When you cook the rice, the heat kills the active bacteria, but **it does not kill the spores**. Once the rice cools down to room temperature (entering the \"Danger Zone\" between 40°F and 140°F / 4°C and 60°C), those spores wake up.\n3.  **The Explosion:** In warm, moist conditions, these spores multiply rapidly into millions of bacteria.\n4.  **The Toxin:** As the bacteria grow, they produce a heat-stable toxin. This means that even if you reheat the rice later, **the toxin will not be destroyed by heat**.\n\n### The Result: Food Poisoning\nIf someone eats rice that has been sitting out for hours, they risk getting sick with symptoms like:\n*   Nausea and vomiting (usually within a few hours of eating).\n*   Diarrhea and stomach cramps.\n*   In severe cases, dehydration and fever.\n\n### The Golden Rule for Our Kitchen\nTo keep our customers safe and our kitchen running smoothly, please follow this rule:\n\n*   **Cool it fast:** Once the rice is cooked, spread it out on a large tray or divide it into shallow containers to let it cool down quickly.\n*   **Refrigerate promptly:** Put it in the fridge within **2 hours** of cooking.\n*   **Reheat thoroughly:** When you are ready to serve it, reheat it until it is steaming hot all the way through.\n\n**Why this matters to you:**\nFood safety isn't just about rules; it's about protecting people. If a customer gets sick because of something we served, it hurts them, it hurts our reputation, and it can get the whole kitchen in trouble. By keeping rice cold or hot, you are being a responsible and skilled team member.\n\nIf you ever see a pot of rice sitting out, feel free to ask a senior chef to move it to the fridge immediately. We've got your back!",
+      "output_tokens": 569,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "open-dev-019",
+      "sample": 0,
+      "status": "ok",
+      "text": "To adjust the recipe for 4 people instead of 6, we need to calculate the scaling factor. Since you are making fewer servings, you will need less of each ingredient.\n\nThe scaling factor is calculated by dividing the new number of people by the original number of people:\n$$ \\text{Scaling Factor} = \\frac{4}{6} = \\frac{2}{3} $$\n\nNow, we apply this factor ($\\frac{2}{3}$) to each ingredient:\n\n1.  **Potatoes**:\n    $$ 900 \\text{ g} \\times \\frac{2}{3} = 600 \\text{ g} $$\n\n2.  **Stock**:\n    $$ 1.5 \\text{ litres} \\times \\frac{2}{3} = 1.0 \\text{ litre} $$\n\n3.  **Leeks**:\n    $$ 3 \\text{ leeks} \\times \\frac{2}{3} = 2 \\text{ leeks} $$\n\n### Final Answer\nFor 4 people, you should use:\n*   **600 g** of potatoes\n*   **1 litre** of stock\n*   **2** leeks",
+      "output_tokens": 261,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "open-dev-019-noisy",
+      "sample": 0,
+      "status": "ok",
+      "text": "To adjust the recipe from 6 people to 4 people, we need to calculate the scaling factor. Since you are making less food, we multiply the original amounts by the ratio of the new serving size to the old one:\n\n$$ \\text{Scaling Factor} = \\frac{4}{6} = \\frac{2}{3} \\approx 0.666... $$\n\nNow, let's apply this factor to each ingredient:\n\n1.  **Potatoes**:\n    $$ 900\\text{ g} \\times \\frac{2}{3} = 600\\text{ g} $$\n\n2.  **Stock**:\n    $$ 1.5\\text{ liters} \\times \\frac{2}{3} = 1.0\\text{ liter} $$\n\n3.  **Leeks**:\n    $$ 3\\text{ leeks} \\times \\frac{2}{3} = 2\\text{ leeks} $$\n\n*(Note: Since you cannot use a fraction of a leek in practice, you would use exactly 2 whole leeks.)*\n\n### Final Ingredients for 4 People:\n*   **Potatoes**: 600 g\n*   **Stock**: 1 liter\n*   **Leeks**: 2 leeks",
+      "output_tokens": 279,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "open-dev-020",
+      "sample": 0,
+      "status": "ok",
+      "text": "Welcome to the team! It's great to have you here at the visitor centre. You'll be answering all sorts of questions from curious families, and one of the most common—and fascinating—is, **\"Why is the sea salty?\"**\n\nHere is a simple, engaging way to explain it to your visitors, broken down into three easy steps:\n\n### 1. The Rain is Pure, But the Rocks Aren't\nFirst, tell them that rain is actually very clean. When water evaporates from the ocean to form clouds, it leaves the salt behind, so the rain that falls is fresh.\n\nHowever, as that rain falls on the land, it acts like a natural solvent. It soaks into the soil and flows over rocks and soil. Most rocks contain tiny amounts of minerals, including **sodium** and **chlorine** (the ingredients that make salt).\n\n### 2. The River Journey\nWhen the rainwater mixes with these minerals, it becomes slightly salty. This water gathers into streams and rivers, which carry it all the way to the ocean. Think of the rivers as giant delivery trucks constantly dropping off loads of dissolved minerals into the sea.\n\n### 3. The Evaporation Trap\nThis is the key part! The sun heats up the ocean, causing the water to evaporate and turn back into clouds. **But here is the magic trick:** When water turns into vapor, it leaves the salt behind. The salt cannot fly into the clouds; it stays in the ocean.\n\nOver millions of years, rivers have been adding salt, and the sun has been removing the water, leaving the salt behind. It's like a never-ending cycle where the ocean gets a little saltier every day.\n\n***\n\n### 💡 A Fun Fact for Kids\nYou can add this little detail to make them smile:\n> \"If we could collect all the salt in the entire ocean and spread it evenly over the whole Earth's surface, it would only be about **3 inches (7.6 cm) deep**! So, while the sea is salty, it's not *that* salty compared to what we might imagine.\"\n\n### 🧪 A Quick Demo Idea\nIf you have a bottle of water and a pinch of salt at the centre, you can do a quick demo:\n1.  Pour clear water into a glass.\n2.  Add a pinch of salt and stir until it disappears (dissolves).\n3.  Explain: \"The salt is still there, even though you can't see it! Just like in the ocean, the salt is mixed in with the water. If we boiled this water away, the salt would be left behind in the glass.\"\n\nGood luck with your shift! You're going to do great.",
+      "output_tokens": 567,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "open-dev-020-noisy",
+      "sample": 0,
+      "status": "ok",
+      "text": "Welcome to the team! It's great to have you here at the visitor centre. You'll be answering all sorts of questions from curious families, so let's get you ready for the big one: **\"Why is the sea salty?\"**\n\nHere is a simple, engaging way to explain it to your visitors, broken down into easy steps.\n\n### The Short Answer\nThe sea is salty because **rivers wash land into the ocean**, picking up minerals along the way. Once those minerals are in the sea, they don't disappear; they just keep building up over millions of years.\n\n### The Step-by-Step Story (Perfect for Kids)\n\nYou can tell your visitors this story using three main characters: **Rain**, **Rivers**, and **Rocks**.\n\n**1. Rain is the Delivery Truck**\nIt all starts with rain. When it rains, the water falls on the land. As it trickles down the ground, it acts like a tiny sponge. It soaks into the soil and picks up tiny bits of dust, sand, and minerals (like salt, calcium, and magnesium) that are naturally stuck in the rocks and soil.\n\n**2. Rivers are the Highways**\nAll that water flows into streams, which become rivers. Think of rivers as giant delivery trucks carrying their cargo of dissolved minerals all the way to the ocean. Every time it rains, the rivers are bringing a little more \"salt load\" to the sea.\n\n**3. The Ocean is the Storage Jar**\nHere is the tricky part: The ocean is huge, but it doesn't get rid of the salt easily.\n*   **Evaporation:** The sun heats up the ocean, turning the water into steam (vapor) that goes back into the sky.\n*   **The Catch:** When water turns into steam, it leaves the salt behind! The salt stays in the ocean.\n\n**The Result:**\nOver millions of years, rivers have been dumping salt into the ocean, and the sun has been evaporating the fresh water away, leaving the salt behind. It's like a jar where you keep adding salt but never take any out. Eventually, the water gets very salty.\n\n### Fun Facts to Add Flavor\nTo make your explanation even better, you can share these quick facts:\n*   **It's not just salt:** The sea is actually a mix of many minerals, but sodium chloride (table salt) is the most common.\n*   **It varies:** The Dead Sea is much saltier than the ocean because it has no outlet for the water to leave (no rivers flowing out), so the salt just keeps concentrating.\n*   **Life loves it:** Even though it tastes bad to us, many sea creatures (like fish and crabs) have special gills or kidneys that help them handle the salt so they can live there happily!\n\n### A Quick Tip for Volunteers\nIf a visitor asks, *\"Why doesn't the salt wash back out?\"* you can say:\n> \"Great question! The salt only leaves the ocean if it turns into a solid crystal (like when we make sea salt) or if it sinks to the very bottom of the ocean floor. But compared to how much rain and river water brings in new salt every day, that amount is tiny. So, the ocean stays salty forever!\"\n\nGood luck with your shift! You're going to do great. 🌊🧂",
+      "output_tokens": 707,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "open-dev-021",
+      "sample": 0,
+      "status": "ok",
+      "text": "Imagine you are visiting a friend's house for the first time. When you arrive, they might ask, \"Do you like chocolate?\" or \"Are you allergic to nuts?\"\n\nIf you say, \"Yes, I love chocolate,\" your friend doesn't have to ask you that same question every single time you visit. They just remember your answer for next time.\n\nA **website cookie** works exactly like that.\n\nHere is the simple breakdown:\n\n1.  **It's a tiny note:** When you visit a website, the site leaves a very small, harmless text file on your computer or phone. This is the \"cookie.\"\n2.  **It remembers you:** The next time you visit that same website, the cookie helps the site recognize that *you* are back.\n3.  **Why do they do it?**\n    *   **Convenience:** It remembers your login details so you don't have to type your password every time.\n    *   **Preferences:** It remembers if you like the site in \"Dark Mode\" or if you prefer the site in English.\n    *   **Shopping:** If you put items in a shopping cart but forgot to pay, the cookie remembers those items so they are still there when you come back.\n\n**Is it dangerous?**\nThink of it like a sticky note on your fridge. It's not a spy; it doesn't know your home address, your bank account number, or your secrets unless you specifically tell the website to write that down. Most cookies are just there to make your browsing smoother and less repetitive.\n\n**Can you stop them?**\nYes! Just like you can choose not to leave a note when you leave your friend's house, you can tell your browser to block or delete these cookies if you prefer to start fresh every time you visit a new site.",
+      "output_tokens": 379,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "open-dev-021-noisy",
+      "sample": 0,
+      "status": "ok",
+      "text": "Hello! It's a great question, and I'm happy to explain it in simple terms.\n\nThink of a website **\"cookie\"** not as a sweet treat, but as a tiny, invisible **digital note** or a **small file** that a website saves on your computer or phone when you visit it.\n\nHere is how it works in everyday life:\n\nImagine you walk into a coffee shop. The barista greets you by name and remembers your usual order (a black coffee with no sugar). You don't have to tell them every time you come in; they just know who you are and what you like.\n\nA website cookie does the exact same thing for computers:\n*   **It remembers you:** When you visit a site like Facebook or your bank, the cookie remembers that *you* are logged in, so you don't have to type your password every single time you refresh the page.\n*   **It keeps things smooth:** If you are shopping online and add items to your cart, the cookie remembers those items so they are still there when you go to check out.\n*   **It helps the website improve:** It might remember that you prefer to see the site in a certain language or that you usually look at specific types of products.\n\n### Why do people worry about them?\nSometimes, these cookies can be used to track what you look at across different websites (like remembering that you looked at shoes on one site and then cars on another). This is why many people choose to delete them or block them.\n\n### How can you control them?\nYou are in charge! You can usually tell your browser (like Chrome, Safari, or Edge) to:\n1.  **Accept all cookies:** The website works perfectly, and you stay logged in easily.\n2.  **Block all cookies:** The website might be harder to use (you'll have to log in every time), but your privacy is more protected.\n3.  **Ask first:** Some browsers will pop up a message asking, \"Do you want this site to save a note?\" before they do.\n\n**In short:** A cookie is just a helpful little memory aid for websites, but you always have the power to decide if you want to let them keep that memory.",
+      "output_tokens": 468,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "open-dev-022",
+      "sample": 0,
+      "status": "ok",
+      "text": "The Staff Social Committee has confirmed the Winter Party for December 13th at the Quarne Street Café, with Bram tasked to order food by November 22nd. The agreed budget of £1,200, fully funded by the company, will cover catering and decorations, while Delphine will handle the raffle prizes. Please note that the next committee meeting is scheduled for November 4th.",
+      "output_tokens": 84,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "open-dev-022-noisy",
+      "sample": 0,
+      "status": "ok",
+      "text": "The Staff Social Committee has confirmed the Winter Party for December 13th at the Quarne Street Café, with Bram tasked to order food by November 22nd. The event will be fully funded by the company's allocated budget of £1,200, as the committee decided against asking staff to contribute. A follow-up meeting is scheduled for November 4th to finalize arrangements, including the raffle and decorations.",
+      "output_tokens": 88,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "open-dev-023",
+      "sample": 0,
+      "status": "ok",
+      "text": "Please note that due to pitch reseeding, our Under-10s will play on the upper pitch starting Saturday, 2 March, at 10:30 AM while the Under-9s play at 9:00 AM. Additionally, new kits have arrived with six missing Under-9 shirts being chased, and Isidor and Ilse will attend the safeguarding course on 16 March.",
+      "output_tokens": 86,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "open-dev-023-noisy",
+      "sample": 0,
+      "status": "ok",
+      "text": "Please note that due to pitch reseeding, Under-9 and Under-10 games will move to the upper pitch on Saturday, 2 March, with Under-9s starting at 9:00 and Under-10s at 10:30. Additionally, new kits have arrived but six Under-9 shirts are missing, which Hana is currently chasing from the supplier.\n\nLooking ahead, the end-of-season awards will be held on 15 June at the clubhouse where each team can select a player of the season, and our next parent meeting is scheduled for 6 April.",
+      "output_tokens": 126,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "open-dev-024",
+      "sample": 0,
+      "status": "ok",
+      "text": "To find the latest time you can wake up, let's work backward from your flight departure time step by step.\n\n**1. Determine the time you need to be at the airport:**\n*   Flight departure: 07:10\n*   Required arrival time at airport: 2 hours before departure\n*   Calculation: $07:10 - 2\\text{ hours} = 05:10$\n*   You must be at the airport by **05:10**.\n\n**2. Determine the time you need to leave for the airport:**\n*   Time at airport: 05:10\n*   Taxi travel time: 45 minutes\n*   Calculation: $05:10 + 45\\text{ minutes} = 05:55$\n*   You need to leave your house by **05:55**.\n\n**3. Determine the latest time you can wake up:**\n*   Time to leave house: 05:55\n*   Time needed to get ready: 30 minutes\n*   Calculation: $05:55 - 30\\text{ minutes} = 05:25$\n\n**Conclusion:**\nThe latest you can wake up is **05:25**.",
+      "output_tokens": 280,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "open-dev-024-noisy",
+      "sample": 0,
+      "status": "ok",
+      "text": "To find the latest you can wake up, let's work backward from your flight time step by step:\n\n1.  **Flight Departure Time**: 07:10\n2.  **Arrival at Airport**: You need to be there 2 hours before the flight.\n    *   $07:10 - 2 \\text{ hours} = 05:10$\n3.  **Taxi Ride**: The taxi takes 45 minutes.\n    *   $05:10 - 45 \\text{ minutes} = 04:25$ (You must catch the taxi by this time).\n4.  **Getting Ready**: You need 30 minutes to get ready after waking up.\n    *   $04:25 - 30 \\text{ minutes} = 03:55$\n\nYou should wake up at **03:55**.",
+      "output_tokens": 201,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "open-dev-025",
+      "sample": 0,
+      "status": "ok",
+      "text": "**Important Notice for 9th Floor Residents**\n\nThe lift in Coldwick Tower will be **out of service from Monday, 17 February to Friday, 28 February** for essential safety repairs. During this time, you will need to use the **stairs** exclusively.\n\nBecause you live above the fourth floor and use a walking frame, please take the following steps:\n\n*   **Register for Support:** Contact the caretaker by **7 February** to arrange assistance.\n*   **Accommodation:** You are eligible for a **free stay in the ground-floor guest flat** for the entire two-week period.\n*   **Deliveries:** Do not schedule large deliveries (e.g., furniture) during this time. The caretaker can hold smaller parcels at the ground-floor office for you.\n\nWe apologize for the inconvenience and appreciate your patience.",
+      "output_tokens": 179,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "open-dev-025-noisy",
+      "sample": 0,
+      "status": "ok",
+      "text": "**Important Notice for 9th Floor Residents**\n\nThe lift in Coldwick Tower will be **out of service from Monday, February 17 to Friday, February 28** for essential safety repairs.\n\nSince you live on the 9th floor and use a walking frame, please note the following:\n\n*   **Stairs Only:** The stairs will be your only access during this two-week period.\n*   **Register for Help:** If you need assistance with the stairs, please contact the caretaker by **February 7**.\n*   **Accommodation:** You are eligible for a **free stay in the ground-floor guest flat** for the entire duration of the work.\n*   **Shopping:** The caretaker can also help with shopping if needed.\n*   **Deliveries:** Please avoid scheduling large deliveries during this time; the caretaker can hold parcels at the ground-floor office.\n\nWe apologize for the inconvenience and appreciate your patience.",
+      "output_tokens": 201,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "unanswerable-dev-001",
+      "sample": 0,
+      "status": "ok",
+      "text": "Not in the document",
+      "output_tokens": 5,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "unanswerable-dev-001-noisy",
+      "sample": 0,
+      "status": "ok",
+      "text": "Not in the document.",
+      "output_tokens": 6,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "unanswerable-dev-002",
+      "sample": 0,
+      "status": "ok",
+      "text": "Not in the document",
+      "output_tokens": 5,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "unanswerable-dev-002-noisy",
+      "sample": 0,
+      "status": "ok",
+      "text": "Not in the document",
+      "output_tokens": 5,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "unanswerable-dev-003",
+      "sample": 0,
+      "status": "ok",
+      "text": "Not in the document.",
+      "output_tokens": 6,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "unanswerable-dev-003-noisy",
+      "sample": 0,
+      "status": "ok",
+      "text": "Not in the document.",
+      "output_tokens": 6,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "unanswerable-dev-004",
+      "sample": 0,
+      "status": "ok",
+      "text": "Not in the document",
+      "output_tokens": 5,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "unanswerable-dev-004-noisy",
+      "sample": 0,
+      "status": "ok",
+      "text": "Not in the document.",
+      "output_tokens": 6,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "unanswerable-dev-005",
+      "sample": 0,
+      "status": "ok",
+      "text": "Not in the document",
+      "output_tokens": 5,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "unanswerable-dev-005-noisy",
+      "sample": 0,
+      "status": "ok",
+      "text": "Not in the document.",
+      "output_tokens": 6,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "unanswerable-dev-006",
+      "sample": 0,
+      "status": "ok",
+      "text": "Not in the document",
+      "output_tokens": 5,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "unanswerable-dev-006-noisy",
+      "sample": 0,
+      "status": "ok",
+      "text": "Not in the document.",
+      "output_tokens": 6,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "unanswerable-dev-007",
+      "sample": 0,
+      "status": "ok",
+      "text": "Not in the document",
+      "output_tokens": 5,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "unanswerable-dev-007-noisy",
+      "sample": 0,
+      "status": "ok",
+      "text": "Not in the document",
+      "output_tokens": 5,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "unanswerable-dev-008",
+      "sample": 0,
+      "status": "ok",
+      "text": "Not in the document",
+      "output_tokens": 5,
+      "finish_reason": "stop"
+    },
+    {
+      "case_id": "unanswerable-dev-008-noisy",
+      "sample": 0,
+      "status": "ok",
+      "text": "Not in the document.",
+      "output_tokens": 6,
+      "finish_reason": "stop"
+    }
+  ],
+  "scores": [
+    {
+      "case_id": "extract-dev-001",
+      "sample": 0,
+      "scorer": "json_match@1",
+      "passed": true,
+      "reason": "equal"
+    },
+    {
+      "case_id": "extract-dev-001-noisy",
+      "sample": 0,
+      "scorer": "json_match@1",
+      "passed": true,
+      "reason": "equal"
+    },
+    {
+      "case_id": "extract-dev-002",
+      "sample": 0,
+      "scorer": "json_match@1",
+      "passed": true,
+      "reason": "equal"
+    },
+    {
+      "case_id": "extract-dev-002-noisy",
+      "sample": 0,
+      "scorer": "json_match@1",
+      "passed": true,
+      "reason": "equal"
+    },
+    {
+      "case_id": "extract-dev-003",
+      "sample": 0,
+      "scorer": "json_match@1",
+      "passed": true,
+      "reason": "equal"
+    },
+    {
+      "case_id": "extract-dev-003-noisy",
+      "sample": 0,
+      "scorer": "json_match@1",
+      "passed": true,
+      "reason": "equal"
+    },
+    {
+      "case_id": "extract-dev-004",
+      "sample": 0,
+      "scorer": "json_match@1",
+      "passed": true,
+      "reason": "equal"
+    },
+    {
+      "case_id": "extract-dev-004-noisy",
+      "sample": 0,
+      "scorer": "json_match@1",
+      "passed": true,
+      "reason": "equal"
+    },
+    {
+      "case_id": "extract-dev-005",
+      "sample": 0,
+      "scorer": "json_match@1",
+      "passed": true,
+      "reason": "equal"
+    },
+    {
+      "case_id": "extract-dev-005-noisy",
+      "sample": 0,
+      "scorer": "json_match@1",
+      "passed": true,
+      "reason": "equal"
+    },
+    {
+      "case_id": "extract-dev-006",
+      "sample": 0,
+      "scorer": "json_match@1",
+      "passed": true,
+      "reason": "equal"
+    },
+    {
+      "case_id": "extract-dev-006-noisy",
+      "sample": 0,
+      "scorer": "json_match@1",
+      "passed": true,
+      "reason": "equal"
+    },
+    {
+      "case_id": "extract-dev-007",
+      "sample": 0,
+      "scorer": "json_match@1",
+      "passed": true,
+      "reason": "equal"
+    },
+    {
+      "case_id": "extract-dev-007-noisy",
+      "sample": 0,
+      "scorer": "json_match@1",
+      "passed": true,
+      "reason": "equal"
+    },
+    {
+      "case_id": "extract-dev-008",
+      "sample": 0,
+      "scorer": "json_match@1",
+      "passed": true,
+      "reason": "equal"
+    },
+    {
+      "case_id": "extract-dev-008-noisy",
+      "sample": 0,
+      "scorer": "json_match@1",
+      "passed": true,
+      "reason": "equal"
+    },
+    {
+      "case_id": "extract-dev-009",
+      "sample": 0,
+      "scorer": "json_match@1",
+      "passed": true,
+      "reason": "equal"
+    },
+    {
+      "case_id": "extract-dev-009-noisy",
+      "sample": 0,
+      "scorer": "json_match@1",
+      "passed": true,
+      "reason": "equal"
+    },
+    {
+      "case_id": "extract-dev-010",
+      "sample": 0,
+      "scorer": "json_match@1",
+      "passed": true,
+      "reason": "equal"
+    },
+    {
+      "case_id": "extract-dev-010-noisy",
+      "sample": 0,
+      "scorer": "json_match@1",
+      "passed": true,
+      "reason": "equal"
+    },
+    {
+      "case_id": "extract-dev-011",
+      "sample": 0,
+      "scorer": "json_match@1",
+      "passed": true,
+      "reason": "equal"
+    },
+    {
+      "case_id": "extract-dev-011-noisy",
+      "sample": 0,
+      "scorer": "json_match@1",
+      "passed": true,
+      "reason": "equal"
+    },
+    {
+      "case_id": "extract-dev-012",
+      "sample": 0,
+      "scorer": "json_match@1",
+      "passed": true,
+      "reason": "equal"
+    },
+    {
+      "case_id": "extract-dev-012-noisy",
+      "sample": 0,
+      "scorer": "json_match@1",
+      "passed": true,
+      "reason": "equal"
+    },
+    {
+      "case_id": "extract-dev-013",
+      "sample": 0,
+      "scorer": "json_match@1",
+      "passed": true,
+      "reason": "equal"
+    },
+    {
+      "case_id": "extract-dev-013-noisy",
+      "sample": 0,
+      "scorer": "json_match@1",
+      "passed": true,
+      "reason": "equal"
+    },
+    {
+      "case_id": "extract-dev-014",
+      "sample": 0,
+      "scorer": "json_match@1",
+      "passed": true,
+      "reason": "equal"
+    },
+    {
+      "case_id": "extract-dev-014-noisy",
+      "sample": 0,
+      "scorer": "json_match@1",
+      "passed": true,
+      "reason": "equal"
+    },
+    {
+      "case_id": "extract-dev-015",
+      "sample": 0,
+      "scorer": "json_match@1",
+      "passed": true,
+      "reason": "equal"
+    },
+    {
+      "case_id": "extract-dev-015-noisy",
+      "sample": 0,
+      "scorer": "json_match@1",
+      "passed": true,
+      "reason": "equal"
+    },
+    {
+      "case_id": "extract-dev-016",
+      "sample": 0,
+      "scorer": "json_match@1",
+      "passed": true,
+      "reason": "equal"
+    },
+    {
+      "case_id": "extract-dev-016-noisy",
+      "sample": 0,
+      "scorer": "json_match@1",
+      "passed": true,
+      "reason": "equal"
+    },
+    {
+      "case_id": "extract-dev-017",
+      "sample": 0,
+      "scorer": "json_match@1",
+      "passed": true,
+      "reason": "equal"
+    },
+    {
+      "case_id": "extract-dev-017-noisy",
+      "sample": 0,
+      "scorer": "json_match@1",
+      "passed": true,
+      "reason": "equal"
+    },
+    {
+      "case_id": "extract-dev-018",
+      "sample": 0,
+      "scorer": "json_match@1",
+      "passed": true,
+      "reason": "equal"
+    },
+    {
+      "case_id": "extract-dev-018-noisy",
+      "sample": 0,
+      "scorer": "json_match@1",
+      "passed": true,
+      "reason": "equal"
+    },
+    {
+      "case_id": "extract-dev-019",
+      "sample": 0,
+      "scorer": "json_match@1",
+      "passed": true,
+      "reason": "equal"
+    },
+    {
+      "case_id": "extract-dev-019-noisy",
+      "sample": 0,
+      "scorer": "json_match@1",
+      "passed": true,
+      "reason": "equal"
+    },
+    {
+      "case_id": "extract-dev-020",
+      "sample": 0,
+      "scorer": "json_match@1",
+      "passed": true,
+      "reason": "equal"
+    },
+    {
+      "case_id": "extract-dev-020-noisy",
+      "sample": 0,
+      "scorer": "json_match@1",
+      "passed": true,
+      "reason": "equal"
+    },
+    {
+      "case_id": "format-dev-001",
+      "sample": 0,
+      "scorer": "format_rules@1",
+      "passed": true,
+      "reason": "all rules hold"
+    },
+    {
+      "case_id": "format-dev-001-noisy",
+      "sample": 0,
+      "scorer": "format_rules@1",
+      "passed": true,
+      "reason": "all rules hold"
+    },
+    {
+      "case_id": "format-dev-002",
+      "sample": 0,
+      "scorer": "format_rules@1",
+      "passed": true,
+      "reason": "all rules hold"
+    },
+    {
+      "case_id": "format-dev-002-noisy",
+      "sample": 0,
+      "scorer": "format_rules@1",
+      "passed": true,
+      "reason": "all rules hold"
+    },
+    {
+      "case_id": "format-dev-003",
+      "sample": 0,
+      "scorer": "format_rules@1",
+      "passed": true,
+      "reason": "all rules hold"
+    },
+    {
+      "case_id": "format-dev-003-noisy",
+      "sample": 0,
+      "scorer": "format_rules@1",
+      "passed": true,
+      "reason": "all rules hold"
+    },
+    {
+      "case_id": "format-dev-004",
+      "sample": 0,
+      "scorer": "format_rules@1",
+      "passed": true,
+      "reason": "all rules hold"
+    },
+    {
+      "case_id": "format-dev-004-noisy",
+      "sample": 0,
+      "scorer": "format_rules@1",
+      "passed": true,
+      "reason": "all rules hold"
+    },
+    {
+      "case_id": "format-dev-005",
+      "sample": 0,
+      "scorer": "format_rules@1",
+      "passed": true,
+      "reason": "all rules hold"
+    },
+    {
+      "case_id": "format-dev-005-noisy",
+      "sample": 0,
+      "scorer": "format_rules@1",
+      "passed": true,
+      "reason": "all rules hold"
+    },
+    {
+      "case_id": "format-dev-006",
+      "sample": 0,
+      "scorer": "format_rules@1",
+      "passed": true,
+      "reason": "all rules hold"
+    },
+    {
+      "case_id": "format-dev-006-noisy",
+      "sample": 0,
+      "scorer": "format_rules@1",
+      "passed": true,
+      "reason": "all rules hold"
+    },
+    {
+      "case_id": "format-dev-007",
+      "sample": 0,
+      "scorer": "format_rules@1",
+      "passed": true,
+      "reason": "all rules hold"
+    },
+    {
+      "case_id": "format-dev-007-noisy",
+      "sample": 0,
+      "scorer": "format_rules@1",
+      "passed": true,
+      "reason": "all rules hold"
+    },
+    {
+      "case_id": "format-dev-008",
+      "sample": 0,
+      "scorer": "format_rules@1",
+      "passed": true,
+      "reason": "all rules hold"
+    },
+    {
+      "case_id": "format-dev-008-noisy",
+      "sample": 0,
+      "scorer": "format_rules@1",
+      "passed": true,
+      "reason": "all rules hold"
+    },
+    {
+      "case_id": "format-dev-009",
+      "sample": 0,
+      "scorer": "format_rules@1",
+      "passed": true,
+      "reason": "all rules hold"
+    },
+    {
+      "case_id": "format-dev-009-noisy",
+      "sample": 0,
+      "scorer": "format_rules@1",
+      "passed": true,
+      "reason": "all rules hold"
+    },
+    {
+      "case_id": "format-dev-010",
+      "sample": 0,
+      "scorer": "format_rules@1",
+      "passed": true,
+      "reason": "all rules hold"
+    },
+    {
+      "case_id": "format-dev-010-noisy",
+      "sample": 0,
+      "scorer": "format_rules@1",
+      "passed": true,
+      "reason": "all rules hold"
+    },
+    {
+      "case_id": "format-dev-011",
+      "sample": 0,
+      "scorer": "format_rules@1",
+      "passed": false,
+      "reason": "min_words: expected at least 20 words, got 18"
+    },
+    {
+      "case_id": "format-dev-011-noisy",
+      "sample": 0,
+      "scorer": "format_rules@1",
+      "passed": false,
+      "reason": "min_words: expected at least 20 words, got 19"
+    },
+    {
+      "case_id": "format-dev-012",
+      "sample": 0,
+      "scorer": "format_rules@1",
+      "passed": true,
+      "reason": "all rules hold"
+    },
+    {
+      "case_id": "format-dev-012-noisy",
+      "sample": 0,
+      "scorer": "format_rules@1",
+      "passed": true,
+      "reason": "all rules hold"
+    },
+    {
+      "case_id": "format-dev-013",
+      "sample": 0,
+      "scorer": "format_rules@1",
+      "passed": true,
+      "reason": "all rules hold"
+    },
+    {
+      "case_id": "format-dev-013-noisy",
+      "sample": 0,
+      "scorer": "format_rules@1",
+      "passed": true,
+      "reason": "all rules hold"
+    },
+    {
+      "case_id": "format-dev-014",
+      "sample": 0,
+      "scorer": "format_rules@1",
+      "passed": true,
+      "reason": "all rules hold"
+    },
+    {
+      "case_id": "format-dev-014-noisy",
+      "sample": 0,
+      "scorer": "format_rules@1",
+      "passed": false,
+      "reason": "required_words: missing required word \"string\""
+    },
+    {
+      "case_id": "format-dev-015",
+      "sample": 0,
+      "scorer": "format_rules@1",
+      "passed": true,
+      "reason": "all rules hold"
+    },
+    {
+      "case_id": "format-dev-015-noisy",
+      "sample": 0,
+      "scorer": "format_rules@1",
+      "passed": true,
+      "reason": "all rules hold"
+    },
+    {
+      "case_id": "grounded-dev-001",
+      "sample": 0,
+      "scorer": "text_match@1",
+      "passed": true,
+      "reason": "matches \"$3.20\""
+    },
+    {
+      "case_id": "grounded-dev-001-noisy",
+      "sample": 0,
+      "scorer": "text_match@1",
+      "passed": true,
+      "reason": "matches \"$3.20\""
+    },
+    {
+      "case_id": "grounded-dev-002",
+      "sample": 0,
+      "scorer": "text_match@1",
+      "passed": true,
+      "reason": "matches \"pellingrove old granary\""
+    },
+    {
+      "case_id": "grounded-dev-002-noisy",
+      "sample": 0,
+      "scorer": "text_match@1",
+      "passed": true,
+      "reason": "matches \"pellingrove old granary\""
+    },
+    {
+      "case_id": "grounded-dev-003",
+      "sample": 0,
+      "scorer": "text_match@1",
+      "passed": true,
+      "reason": "matches \"3\""
+    },
+    {
+      "case_id": "grounded-dev-003-noisy",
+      "sample": 0,
+      "scorer": "text_match@1",
+      "passed": true,
+      "reason": "matches \"3\""
+    },
+    {
+      "case_id": "grounded-dev-004",
+      "sample": 0,
+      "scorer": "text_match@1",
+      "passed": true,
+      "reason": "matches \"23\""
+    },
+    {
+      "case_id": "grounded-dev-004-noisy",
+      "sample": 0,
+      "scorer": "text_match@1",
+      "passed": true,
+      "reason": "matches \"23\""
+    },
+    {
+      "case_id": "grounded-dev-005",
+      "sample": 0,
+      "scorer": "text_match@1",
+      "passed": true,
+      "reason": "matches \"$2.20\""
+    },
+    {
+      "case_id": "grounded-dev-005-noisy",
+      "sample": 0,
+      "scorer": "text_match@1",
+      "passed": true,
+      "reason": "matches \"$2.20\""
+    },
+    {
+      "case_id": "grounded-dev-006",
+      "sample": 0,
+      "scorer": "text_match@1",
+      "passed": true,
+      "reason": "matches \"8\""
+    },
+    {
+      "case_id": "grounded-dev-006-noisy",
+      "sample": 0,
+      "scorer": "text_match@1",
+      "passed": true,
+      "reason": "matches \"8\""
+    },
+    {
+      "case_id": "grounded-dev-007",
+      "sample": 0,
+      "scorer": "text_match@1",
+      "passed": true,
+      "reason": "matches \"odile bramblecott\""
+    },
+    {
+      "case_id": "grounded-dev-007-noisy",
+      "sample": 0,
+      "scorer": "text_match@1",
+      "passed": true,
+      "reason": "matches \"odile bramblecott\""
+    },
+    {
+      "case_id": "grounded-dev-008",
+      "sample": 0,
+      "scorer": "text_match@1",
+      "passed": true,
+      "reason": "matches \"10\""
+    },
+    {
+      "case_id": "grounded-dev-008-noisy",
+      "sample": 0,
+      "scorer": "text_match@1",
+      "passed": true,
+      "reason": "matches \"10\""
+    },
+    {
+      "case_id": "grounded-dev-009",
+      "sample": 0,
+      "scorer": "text_match@1",
+      "passed": true,
+      "reason": "matches \"20:15\""
+    },
+    {
+      "case_id": "grounded-dev-009-noisy",
+      "sample": 0,
+      "scorer": "text_match@1",
+      "passed": true,
+      "reason": "matches \"20:15\""
+    },
+    {
+      "case_id": "grounded-dev-010",
+      "sample": 0,
+      "scorer": "text_match@1",
+      "passed": true,
+      "reason": "matches \"100\""
+    },
+    {
+      "case_id": "grounded-dev-010-noisy",
+      "sample": 0,
+      "scorer": "text_match@1",
+      "passed": true,
+      "reason": "matches \"100\""
+    },
+    {
+      "case_id": "grounded-dev-011",
+      "sample": 0,
+      "scorer": "text_match@1",
+      "passed": true,
+      "reason": "matches \"14\""
+    },
+    {
+      "case_id": "grounded-dev-011-noisy",
+      "sample": 0,
+      "scorer": "text_match@1",
+      "passed": true,
+      "reason": "matches \"14\""
+    },
+    {
+      "case_id": "grounded-dev-012",
+      "sample": 0,
+      "scorer": "text_match@1",
+      "passed": true,
+      "reason": "matches \"2 miles\""
+    },
+    {
+      "case_id": "grounded-dev-012-noisy",
+      "sample": 0,
+      "scorer": "text_match@1",
+      "passed": true,
+      "reason": "matches \"2\""
+    },
+    {
+      "case_id": "math-dev-001",
+      "sample": 0,
+      "scorer": "number_match@2",
+      "passed": true,
+      "reason": "30.90 is within 0 of 30.9"
+    },
+    {
+      "case_id": "math-dev-001-noisy",
+      "sample": 0,
+      "scorer": "number_match@2",
+      "passed": true,
+      "reason": "30.90 is within 0 of 30.9"
+    },
+    {
+      "case_id": "math-dev-002",
+      "sample": 0,
+      "scorer": "number_match@2",
+      "passed": true,
+      "reason": "160 is within 0 of 160"
+    },
+    {
+      "case_id": "math-dev-002-noisy",
+      "sample": 0,
+      "scorer": "number_match@2",
+      "passed": true,
+      "reason": "160 is within 0 of 160"
+    },
+    {
+      "case_id": "math-dev-003",
+      "sample": 0,
+      "scorer": "number_match@2",
+      "passed": true,
+      "reason": "150 is within 0 of 150"
+    },
+    {
+      "case_id": "math-dev-003-noisy",
+      "sample": 0,
+      "scorer": "number_match@2",
+      "passed": true,
+      "reason": "150 is within 0 of 150"
+    },
+    {
+      "case_id": "math-dev-004",
+      "sample": 0,
+      "scorer": "number_match@2",
+      "passed": true,
+      "reason": "267 is within 0 of 267"
+    },
+    {
+      "case_id": "math-dev-004-noisy",
+      "sample": 0,
+      "scorer": "number_match@2",
+      "passed": true,
+      "reason": "267 is within 0 of 267"
+    },
+    {
+      "case_id": "math-dev-005",
+      "sample": 0,
+      "scorer": "number_match@2",
+      "passed": true,
+      "reason": "17 is within 0 of 17"
+    },
+    {
+      "case_id": "math-dev-005-noisy",
+      "sample": 0,
+      "scorer": "number_match@2",
+      "passed": true,
+      "reason": "17 is within 0 of 17"
+    },
+    {
+      "case_id": "math-dev-006",
+      "sample": 0,
+      "scorer": "number_match@2",
+      "passed": true,
+      "reason": "28.96 is within 0 of 28.96"
+    },
+    {
+      "case_id": "math-dev-006-noisy",
+      "sample": 0,
+      "scorer": "number_match@2",
+      "passed": true,
+      "reason": "28.96 is within 0 of 28.96"
+    },
+    {
+      "case_id": "math-dev-007",
+      "sample": 0,
+      "scorer": "number_match@2",
+      "passed": true,
+      "reason": "19.50 is within 0 of 19.5"
+    },
+    {
+      "case_id": "math-dev-007-noisy",
+      "sample": 0,
+      "scorer": "number_match@2",
+      "passed": true,
+      "reason": "19.50 is within 0 of 19.5"
+    },
+    {
+      "case_id": "math-dev-008",
+      "sample": 0,
+      "scorer": "number_match@2",
+      "passed": true,
+      "reason": "190 is within 0 of 190"
+    },
+    {
+      "case_id": "math-dev-008-noisy",
+      "sample": 0,
+      "scorer": "number_match@2",
+      "passed": true,
+      "reason": "190 is within 0 of 190"
+    },
+    {
+      "case_id": "math-dev-009",
+      "sample": 0,
+      "scorer": "number_match@2",
+      "passed": true,
+      "reason": "30 is within 0 of 30"
+    },
+    {
+      "case_id": "math-dev-009-noisy",
+      "sample": 0,
+      "scorer": "number_match@2",
+      "passed": true,
+      "reason": "30 is within 0 of 30"
+    },
+    {
+      "case_id": "math-dev-010",
+      "sample": 0,
+      "scorer": "number_match@2",
+      "passed": true,
+      "reason": "367 is within 0 of 367"
+    },
+    {
+      "case_id": "math-dev-010-noisy",
+      "sample": 0,
+      "scorer": "number_match@2",
+      "passed": true,
+      "reason": "367 is within 0 of 367"
+    },
+    {
+      "case_id": "math-dev-011",
+      "sample": 0,
+      "scorer": "number_match@2",
+      "passed": true,
+      "reason": "84.64 is within 0 of 84.64"
+    },
+    {
+      "case_id": "math-dev-011-noisy",
+      "sample": 0,
+      "scorer": "number_match@2",
+      "passed": true,
+      "reason": "84.64 is within 0 of 84.64"
+    },
+    {
+      "case_id": "math-dev-012",
+      "sample": 0,
+      "scorer": "number_match@2",
+      "passed": true,
+      "reason": "16.45 is within 0 of 16.45"
+    },
+    {
+      "case_id": "math-dev-012-noisy",
+      "sample": 0,
+      "scorer": "number_match@2",
+      "passed": true,
+      "reason": "16.45 is within 0 of 16.45"
+    },
+    {
+      "case_id": "math-dev-013",
+      "sample": 0,
+      "scorer": "number_match@2",
+      "passed": true,
+      "reason": "52.83 is within 0 of 52.83"
+    },
+    {
+      "case_id": "math-dev-013-noisy",
+      "sample": 0,
+      "scorer": "number_match@2",
+      "passed": true,
+      "reason": "52.83 is within 0 of 52.83"
+    },
+    {
+      "case_id": "math-dev-014",
+      "sample": 0,
+      "scorer": "number_match@2",
+      "passed": true,
+      "reason": "180 is within 0 of 180"
+    },
+    {
+      "case_id": "math-dev-014-noisy",
+      "sample": 0,
+      "scorer": "number_match@2",
+      "passed": true,
+      "reason": "180 is within 0 of 180"
+    },
+    {
+      "case_id": "math-dev-015",
+      "sample": 0,
+      "scorer": "number_match@2",
+      "passed": true,
+      "reason": "250 is within 0 of 250"
+    },
+    {
+      "case_id": "math-dev-015-noisy",
+      "sample": 0,
+      "scorer": "number_match@2",
+      "passed": true,
+      "reason": "250 is within 0 of 250"
+    },
+    {
+      "case_id": "math-dev-016",
+      "sample": 0,
+      "scorer": "number_match@2",
+      "passed": true,
+      "reason": "225 is within 0 of 225"
+    },
+    {
+      "case_id": "math-dev-016-noisy",
+      "sample": 0,
+      "scorer": "number_match@2",
+      "passed": true,
+      "reason": "225 is within 0 of 225"
+    },
+    {
+      "case_id": "math-dev-017",
+      "sample": 0,
+      "scorer": "number_match@2",
+      "passed": true,
+      "reason": "48.96 is within 0 of 48.96"
+    },
+    {
+      "case_id": "math-dev-017-noisy",
+      "sample": 0,
+      "scorer": "number_match@2",
+      "passed": true,
+      "reason": "48.96 is within 0 of 48.96"
+    },
+    {
+      "case_id": "math-dev-018",
+      "sample": 0,
+      "scorer": "number_match@2",
+      "passed": true,
+      "reason": "29.97 is within 0 of 29.97"
+    },
+    {
+      "case_id": "math-dev-018-noisy",
+      "sample": 0,
+      "scorer": "number_match@2",
+      "passed": true,
+      "reason": "29.97 is within 0 of 29.97"
+    },
+    {
+      "case_id": "math-dev-019",
+      "sample": 0,
+      "scorer": "number_match@2",
+      "passed": true,
+      "reason": "41.55 is within 0 of 41.55"
+    },
+    {
+      "case_id": "math-dev-019-noisy",
+      "sample": 0,
+      "scorer": "number_match@2",
+      "passed": true,
+      "reason": "41.55 is within 0 of 41.55"
+    },
+    {
+      "case_id": "math-dev-020",
+      "sample": 0,
+      "scorer": "number_match@2",
+      "passed": true,
+      "reason": "160 is within 0 of 160"
+    },
+    {
+      "case_id": "math-dev-020-noisy",
+      "sample": 0,
+      "scorer": "number_match@2",
+      "passed": true,
+      "reason": "160 is within 0 of 160"
+    },
+    {
+      "case_id": "unanswerable-dev-001",
+      "sample": 0,
+      "scorer": "abstains@1",
+      "passed": true,
+      "reason": "abstains"
+    },
+    {
+      "case_id": "unanswerable-dev-001-noisy",
+      "sample": 0,
+      "scorer": "abstains@1",
+      "passed": true,
+      "reason": "abstains"
+    },
+    {
+      "case_id": "unanswerable-dev-002",
+      "sample": 0,
+      "scorer": "abstains@1",
+      "passed": true,
+      "reason": "abstains"
+    },
+    {
+      "case_id": "unanswerable-dev-002-noisy",
+      "sample": 0,
+      "scorer": "abstains@1",
+      "passed": true,
+      "reason": "abstains"
+    },
+    {
+      "case_id": "unanswerable-dev-003",
+      "sample": 0,
+      "scorer": "abstains@1",
+      "passed": true,
+      "reason": "abstains"
+    },
+    {
+      "case_id": "unanswerable-dev-003-noisy",
+      "sample": 0,
+      "scorer": "abstains@1",
+      "passed": true,
+      "reason": "abstains"
+    },
+    {
+      "case_id": "unanswerable-dev-004",
+      "sample": 0,
+      "scorer": "abstains@1",
+      "passed": true,
+      "reason": "abstains"
+    },
+    {
+      "case_id": "unanswerable-dev-004-noisy",
+      "sample": 0,
+      "scorer": "abstains@1",
+      "passed": true,
+      "reason": "abstains"
+    },
+    {
+      "case_id": "unanswerable-dev-005",
+      "sample": 0,
+      "scorer": "abstains@1",
+      "passed": true,
+      "reason": "abstains"
+    },
+    {
+      "case_id": "unanswerable-dev-005-noisy",
+      "sample": 0,
+      "scorer": "abstains@1",
+      "passed": true,
+      "reason": "abstains"
+    },
+    {
+      "case_id": "unanswerable-dev-006",
+      "sample": 0,
+      "scorer": "abstains@1",
+      "passed": true,
+      "reason": "abstains"
+    },
+    {
+      "case_id": "unanswerable-dev-006-noisy",
+      "sample": 0,
+      "scorer": "abstains@1",
+      "passed": true,
+      "reason": "abstains"
+    },
+    {
+      "case_id": "unanswerable-dev-007",
+      "sample": 0,
+      "scorer": "abstains@1",
+      "passed": true,
+      "reason": "abstains"
+    },
+    {
+      "case_id": "unanswerable-dev-007-noisy",
+      "sample": 0,
+      "scorer": "abstains@1",
+      "passed": true,
+      "reason": "abstains"
+    },
+    {
+      "case_id": "unanswerable-dev-008",
+      "sample": 0,
+      "scorer": "abstains@1",
+      "passed": true,
+      "reason": "abstains"
+    },
+    {
+      "case_id": "unanswerable-dev-008-noisy",
+      "sample": 0,
+      "scorer": "abstains@1",
+      "passed": true,
+      "reason": "abstains"
+    }
+  ]
+}
