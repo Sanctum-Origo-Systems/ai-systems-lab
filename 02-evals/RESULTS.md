@@ -309,7 +309,8 @@ line fails too, and `**Answer: 214**.`, where a full stop follows the closing bo
 fail under `number_match@3`: units stay a failure, and a full stop after the bold is text after
 the answer, not decoration before the marker.
 
-**Cost and teardown:** pending, run by the maintainer. Each run's output tokens cost about
+**Cost and teardown:** the stack was torn down with round 2's; see the end of the next section.
+Cost is pending until Cost Explorer shows these days (#338). Each run's output tokens cost about
 $0.08 to $0.10 at Bedrock's list price.
 
 ## Round 2 on AWS: vLLM on the L4
@@ -387,5 +388,14 @@ format, 2 and 2 in grounded.
 about 18 were spent waiting for `g6.xlarge` capacity in the stack's two zones: 13 launches failed
 before one succeeded. The questions took 49 minutes.
 
-**Cost and teardown:** pending, run by the maintainer. Cost Explorer hadn't shown these days yet
-when the run was sent back.
+**Cost and teardown:** teardown is done. `make tf-destroy-all` ran from 06:25 to 06:46 UTC
+on 2026-12-23 and exited 0, destroying 87 resources across `01-app`, `01-platform`, `01-data`
+and `base`. Then 01's leftover checks printed 0 for NAT gateways, instances, volumes, VPC
+endpoints, Elastic IPs, load balancers, active ECS clusters, log groups and the GPU group, and
+no Prometheus workspace was left. What's left is kept on purpose: the Terraform state bucket and
+the weights bucket, about $0.44 a month. The resource tagging API still listed deleted resources
+for a while afterwards, as it does. The GPU server ran from 04:46 UTC until `01-platform` was
+destroyed during that teardown, just under 2 hours: about $1.50 at the guide's rates, within
+its estimate. The teardown started about 35 minutes after E2.6 instead of right after it,
+which added about $0.50 of GPU time. Cost is pending until Cost Explorer shows these days
+(#338).
