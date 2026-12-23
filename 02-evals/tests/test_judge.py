@@ -141,11 +141,11 @@ def sections(user_message):
 
 def test_the_name_holds_the_model_the_revision_and_the_rubric_version():
     # 2 since the token comes from the texts: verdicts from the random token aren't mixed in.
-    assert RUBRIC_VERSION == 2
-    assert judge_name("example:7b", "6f0a1c2d") == "judge@example:7b/6f0a1c2d/r2"
+    assert RUBRIC_VERSION == 3
+    assert judge_name("example:7b", "6f0a1c2d") == "judge@example:7b/6f0a1c2d/r3"
 
     judge: Judge = new_judge()
-    assert judge.name == "judge@example:7b/6f0a1c2d/r2"
+    assert judge.name == "judge@example:7b/6f0a1c2d/r3"
 
 
 @pytest.mark.parametrize(
@@ -370,7 +370,7 @@ def test_a_good_reply_is_the_score():
 
     assert score.case_id == CASE.id
     assert score.sample == 0
-    assert score.scorer == "judge@example:7b/6f0a1c2d/r2"
+    assert score.scorer == "judge@example:7b/6f0a1c2d/r3"
     assert score.passed is True
     assert score.reason == "It says the steam whistles at 100 degrees."
     assert len(model.requests) == 1
@@ -483,7 +483,34 @@ def test_an_answer_that_never_came_fails_without_a_request(status):
 
     assert model.requests == []
     assert (score.passed, score.reason, score.sample) == (False, f"no answer ({status})", 1)
-    assert score.scorer == "judge@example:7b/6f0a1c2d/r2"
+    assert score.scorer == "judge@example:7b/6f0a1c2d/r3"
+
+
+def test_an_answer_cut_off_at_max_tokens_fails_without_a_request():
+    # The fictitious answer stops mid-sentence, as one cut off by its limit does.
+    answer = Answer(
+        case_id=CASE.id,
+        sample=2,
+        status="ok",
+        text="Steam escapes through the spout at 100 degrees, and the narrow opening",
+        output_tokens=CASE.max_tokens,
+        finish_reason="length",
+    )
+    assert answer.cut_off
+    score, model = grade(verdict(True), answer=answer)
+
+    assert model.requests == []
+    assert (score.passed, score.sample) == (False, 2)
+    # The same reason score_run gives a code-graded answer that was cut off.
+    assert score.reason == "cut off at max_tokens (256)"
+    assert score.scorer == "judge@example:7b/6f0a1c2d/r3"
+
+
+def test_an_answer_that_stopped_by_itself_is_still_asked_about():
+    score, model = grade(verdict(True), answer=ANSWER)
+    assert ANSWER.finish_reason == "stop" and not ANSWER.cut_off
+    assert len(model.requests) == 1
+    assert score.passed is True
 
 
 def test_an_answer_to_another_case_is_refused():

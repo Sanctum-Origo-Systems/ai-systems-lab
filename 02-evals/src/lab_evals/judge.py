@@ -14,6 +14,10 @@ token.
 A reply counts only if it is exactly that object. Anything else, an HTTP error or a timeout is
 no verdict, and the judge asks again, up to ``MAX_ATTEMPTS`` times in all, then raises
 JudgeError. It never guesses: a garbled reply is the judge's fault, not the answer's.
+
+Two kinds of answer fail without a request: one whose status isn't ``ok``, and one cut off at
+its question's ``max_tokens``. A cut-off answer is unfinished, and a user who got it got a
+failure, so it fails with the same reason ``score_run`` gives a code-graded one.
 """
 
 import hashlib
@@ -25,10 +29,12 @@ import httpx
 
 from lab_evals.types import JUDGE, Answer, Case, Score
 
-RUBRIC_VERSION = 2
-"""Change it whenever SYSTEM_PROMPT or the user message changes: a new wording is a new judge.
+RUBRIC_VERSION = 3
+"""Change it whenever SYSTEM_PROMPT, the user message or which answers are asked about changes:
+a new wording or a new rule is a new judge.
 
 2: the markers' token comes from the texts, no longer from an rng.
+3: an answer cut off at ``max_tokens`` fails without a request, as code-graded ones do (#335).
 """
 
 MAX_ATTEMPTS = 3
@@ -121,7 +127,10 @@ class ChatJudge:
         self._model = model
 
     async def grade(self, case: Case, answer: Answer) -> Score:
-        """The verdict on answer. An answer whose status isn't ``ok`` fails without a request.
+        """The verdict on answer.
+
+        An answer whose status isn't ``ok``, or that was cut off at ``max_tokens``, fails
+        without a request.
 
         Raises JudgeError after MAX_ATTEMPTS requests without a verdict, and ValueError for a
         case without a rule or an answer to another case.
@@ -133,6 +142,11 @@ class ChatJudge:
             raise ValueError(f"case {case.id} has no rubric to grade against")
         if answer.status != "ok":
             return self._score(answer, passed=False, reason=f"no answer ({answer.status})")
+        if answer.cut_off:
+            # The same reason as score_run's: one rule for every category.
+            return self._score(
+                answer, passed=False, reason=f"cut off at max_tokens ({case.max_tokens})"
+            )
         problem = ""
         for _ in range(MAX_ATTEMPTS):
             try:

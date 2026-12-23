@@ -52,7 +52,7 @@ FLAKY = 59
 BROKEN = 60
 """The sum the admission app turns away every time."""
 ENGINE = "lookup"
-JUDGE = "judge@example:7b/6f0a1c2d/r2"
+JUDGE = "judge@example:7b/6f0a1c2d/r3"
 NOW = datetime(2026, 3, 4, 5, 6, 7, tzinfo=UTC)
 HEAD = "0123456789abcdef0123456789abcdef01234567"
 
