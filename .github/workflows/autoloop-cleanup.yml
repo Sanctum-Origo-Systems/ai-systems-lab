@@ -86,7 +86,7 @@ jobs:
         with:
           python-version: "3.13"
       - name: Install autoloop
-        run: pip install git+https://github.com/Sanctum-Origo-Systems/autoloop@v0.31.0
+        run: pip install git+https://github.com/Sanctum-Origo-Systems/autoloop@v0.32.0
       - name: Auto-close parent issue
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -117,7 +117,7 @@ jobs:
         with:
           python-version: "3.13"
       - name: Install autoloop
-        run: pip install git+https://github.com/Sanctum-Origo-Systems/autoloop@v0.31.0
+        run: pip install git+https://github.com/Sanctum-Origo-Systems/autoloop@v0.32.0
       - name: Refresh review queue
         env:
           GH_TOKEN: ${{ github.token }}
